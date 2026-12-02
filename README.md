@@ -10,7 +10,8 @@ generation. Only the spelling changes.
 ```
 use std.collections.HashMap
 
-struct Cache[a, V] derive Debug
+@derive(Debug)
+struct Cache[a, V]
   name: &a str
   entries: HashMap[String, V]
 
@@ -57,7 +58,7 @@ fn parse_all(lines: &[&str]) -> Result<Vec<i32>, std::num::ParseIntError> {
 | `Option<T>`, `Result<T, E>` | `T?`, `T ! E` |
 | `&self`, `&mut self`, `self` | `self`, `mut self`, `own self` |
 | `struct` + `impl` + `impl Trait for` | one `struct` body |
-| `#[derive(Debug)]`, `#[tokio::main]` | `derive Debug`, `@tokio.main` |
+| `#[derive(Debug)]`, `#[tokio::main]` | `@derive(Debug)`, `@tokio.main` |
 | `\|x\| x + 1` | `x => x + 1` |
 | `&&`, `\|\|`, `!x` | `and`, `or`, `not x` |
 | `println!("{}", a.len())` | `println("{a.len()}")` |
@@ -92,6 +93,7 @@ Add dependencies to `Cargo.toml` as you would in Rust.
 | `rim new <name> [--lib]` | create a project |
 | `rim run`, `rim build`, `rim check` | as in cargo |
 | `rim test` | run `test` blocks |
+| `rim fmt` | format `.rim` files |
 | `rim emit <file>` | print the Rust generated for one file |
 | `rim eject <dir>` | write the project out as a plain Rust crate |
 
@@ -118,7 +120,16 @@ error[E0382]: borrow of moved value: `name`
 - Any Rust can be written inline in a `rust` block.
 - `.rim` and `.rs` files can sit side by side in the same crate.
 - `rim eject` turns the whole project into formatted Rust with no dependency
-  on Rustim.
+  on Rustim. Comments and blank lines come along.
+
+## Editor support
+
+`editors/vscode` has a VS Code extension with syntax highlighting. Install it
+from this repository with:
+
+```
+ln -s "$(pwd)/editors/vscode" ~/.vscode/extensions/rustim-0.1.0
+```
 
 ## Examples
 
@@ -146,6 +157,7 @@ and translates the locations in rustc's diagnostics back to the `.rim` files.
 ```
 crates/rustim   the compiler as a library: lexer, parser, emitter, source map
 crates/rim      the command line tool
+editors/vscode  syntax highlighting for VS Code
 docs/spec.md    language reference
 examples/       runnable projects
 tests/golden/   .rim inputs with their expected .rs output
@@ -156,9 +168,9 @@ example, so the first run downloads the `json` example's dependencies.
 
 ## Status
 
-Version 0.1. The compiler covers the language described in the spec, but
-there is no formatter, editor support or language server yet, and Cargo
-workspaces are not supported. Section 13 of the spec lists the Rust
+Version 0.1. The compiler covers the language described in the spec, and
+there is a formatter and syntax highlighting. There is no language server
+yet, and Cargo workspaces are not supported. Section 13 of the spec lists the Rust
 constructs that still need a `rust` block.
 
 ## Related work

@@ -66,6 +66,16 @@ enum Cmd {
         #[arg(long, default_value = ".")]
         path: PathBuf,
     },
+    /// Format .rim files: two-space indentation and consistent spacing
+    Fmt {
+        /// Files to format. Without any, every .rim file of the project.
+        files: Vec<PathBuf>,
+        /// Change nothing; exit with an error if a file is not formatted
+        #[arg(long)]
+        check: bool,
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
     /// Print the Rust generated for a single .rim file
     Emit {
         file: PathBuf,
@@ -139,6 +149,34 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
                     Ok(1)
                 }
             }
+        }
+        Cmd::Fmt { files, check, path } => {
+            let files = if files.is_empty() { project::rim_files(&project::find_root(&path)?) } else { files };
+            let (mut changed, mut failed) = (0, 0);
+            for file in &files {
+                let name = file.display().to_string();
+                let source = fs::read_to_string(file).map_err(|e| format!("cannot read {name}: {e}"))?;
+                match rustim::fmt::format(&source) {
+                    Ok(formatted) if formatted == source => {}
+                    Ok(formatted) => {
+                        changed += 1;
+                        if check {
+                            println!("would reformat {name}");
+                        } else {
+                            fs::write(file, formatted).map_err(|e| format!("cannot write {name}: {e}"))?;
+                            println!("formatted {name}");
+                        }
+                    }
+                    Err(diag) => {
+                        failed += 1;
+                        report::syntax_error(&name, &source, &diag);
+                    }
+                }
+            }
+            if changed == 0 && failed == 0 {
+                println!("{} file(s) already formatted", files.len());
+            }
+            Ok(if failed > 0 || (check && changed > 0) { 1 } else { 0 })
         }
         Cmd::Emit { file, raw } => {
             let source = fs::read_to_string(&file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;

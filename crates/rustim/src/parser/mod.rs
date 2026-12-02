@@ -11,7 +11,7 @@ mod pattern;
 mod ty;
 
 use crate::ast::*;
-use crate::lexer::{Tok, Token, lex};
+use crate::lexer::{Comment, Tok, Token, lex, lex_with_comments};
 use crate::span::{Diag, Span};
 
 pub type PResult<T> = Result<T, Diag>;
@@ -54,8 +54,13 @@ pub struct Parser {
 }
 
 pub fn parse(src: &str) -> Result<File, Diag> {
-    let toks = lex(src)?;
-    Parser::new(toks).file()
+    parse_with_comments(src).map(|(file, _)| file)
+}
+
+/// Parse a file and also return its comments, which are not part of the tree.
+pub fn parse_with_comments(src: &str) -> Result<(File, Vec<Comment>), Diag> {
+    let (toks, comments) = lex_with_comments(src)?;
+    Ok((Parser::new(toks).file()?, comments))
 }
 
 /// Parse a single expression, as found inside a `{...}` of a format string.
@@ -89,8 +94,14 @@ impl Parser {
         self.toks[self.pos].span
     }
 
+    /// The span of the last real token consumed. Layout tokens are skipped,
+    /// so a node that ends with an indented block ends at its last word.
     fn prev_span(&self) -> Span {
-        self.toks[self.pos.saturating_sub(1)].span
+        let mut i = self.pos.saturating_sub(1);
+        while i > 0 && matches!(self.toks[i].tok, Tok::Newline | Tok::Indent | Tok::Dedent) {
+            i -= 1;
+        }
+        self.toks[i].span
     }
 
     fn bump(&mut self) -> Token {

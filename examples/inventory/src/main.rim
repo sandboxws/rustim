@@ -4,11 +4,13 @@
 use std.collections.HashMap
 use std.fmt.{self, Display}
 
-enum StockError derive Debug
+@derive(Debug)
+enum StockError
   Unknown
   Short { have: u32, want: u32 }
 
-struct Inventory[a] derive Debug
+@derive(Debug)
+struct Inventory[a]
   name: &a str
   stock: HashMap[String, u32]
 

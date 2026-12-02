@@ -11,14 +11,16 @@ trait Shape
   fn describe(self) -> String
     f"{self.name()} with area {self.area():.2}"
 
-struct Circle derive Debug, Clone, Copy
+@derive(Debug, Clone, Copy)
+struct Circle
   radius: f64
 
   impl Shape
     fn area(self) -> f64 = std.f64.consts.PI * self.radius * self.radius
     fn name(self) -> String = "circle".to_string()
 
-struct Rect derive Debug, Clone, Copy
+@derive(Debug, Clone, Copy)
+struct Rect
   w: f64
   h: f64
 
@@ -46,7 +48,8 @@ struct Stack[T]
   /// `own self` takes the stack by value, like `self` in Rust.
   fn into_vec(own self) -> Vec[T] = self.items
 
-struct Point[T] derive Debug, Clone, Copy, PartialEq
+@derive(Debug, Clone, Copy, PartialEq)
+struct Point[T]
   x: T
   y: T
 

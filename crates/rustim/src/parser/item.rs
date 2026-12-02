@@ -311,22 +311,13 @@ impl Parser {
         Ok((name, generics))
     }
 
-    fn derive_clause(&mut self) -> PResult<Vec<String>> {
-        let mut derives = Vec::new();
-        if self.eat_kw("derive") {
-            loop {
-                let mut path = self.ident_any()?;
-                while self.eat(".") || self.eat("::") {
-                    path.push_str("::");
-                    path.push_str(&self.ident_any()?);
-                }
-                derives.push(path);
-                if !self.eat(",") {
-                    break;
-                }
-            }
+    /// The `derive` header clause was removed: derives are ordinary attributes.
+    fn reject_derive_clause(&self) -> PResult<()> {
+        if self.at_kw("derive") {
+            return Err(Diag::new("derives are written as an attribute", self.span())
+                .with_help("put `@derive(Debug, Clone)` on the line above the type"));
         }
-        Ok(derives)
+        Ok(())
     }
 
     fn at_member_start(&self) -> bool {
@@ -355,10 +346,11 @@ impl Parser {
         self.expect("(")?;
         let mut fields = Vec::new();
         while !self.at(")") {
+            let start = self.span();
             let meta = self.meta();
             let vis = self.vis()?;
             let ty = self.ty()?;
-            fields.push(Field { meta, vis, name: None, ty });
+            fields.push(Field { meta, vis, name: None, ty, span: start.to(self.prev_span()) });
             if !self.eat(",") {
                 break;
             }
@@ -371,12 +363,13 @@ impl Parser {
         self.expect("{")?;
         let mut fields = Vec::new();
         while !self.at("}") {
+            let start = self.span();
             let meta = self.meta();
             let vis = self.vis()?;
             let name = self.ident()?;
             self.expect(":")?;
             let ty = self.ty()?;
-            fields.push(Field { meta, vis, name: Some(name), ty });
+            fields.push(Field { meta, vis, name: Some(name), ty, span: start.to(self.prev_span()) });
             if !self.eat(",") {
                 break;
             }
@@ -396,7 +389,7 @@ impl Parser {
     fn struct_rest(&mut self) -> PResult<StructDecl> {
         let (name, mut generics) = self.type_header()?;
         let mut fields = if self.at("(") { Fields::Tuple(self.tuple_fields()?) } else { Fields::Unit };
-        let derives = self.derive_clause()?;
+        self.reject_derive_clause()?;
         if self.at_kw("where") {
             generics.where_preds = self.where_clause()?;
         }
@@ -418,7 +411,7 @@ impl Parser {
                     let fname = self.ident()?;
                     self.expect(":")?;
                     let ty = self.ty()?;
-                    named.push(Field { meta, vis, name: Some(fname), ty });
+                    named.push(Field { meta, vis, name: Some(fname), ty, span: start.to(self.prev_span()) });
                 }
                 self.end_stmt()?;
             }
@@ -432,7 +425,7 @@ impl Parser {
             }
             fields = Fields::Named(named);
         }
-        Ok(StructDecl { name, generics, derives, fields, members })
+        Ok(StructDecl { name, generics, fields, members })
     }
 
     fn enum_decl(&mut self) -> PResult<EnumDecl> {
@@ -445,7 +438,7 @@ impl Parser {
 
     fn enum_rest(&mut self) -> PResult<EnumDecl> {
         let (name, mut generics) = self.type_header()?;
-        let derives = self.derive_clause()?;
+        self.reject_derive_clause()?;
         if self.at_kw("where") {
             generics.where_preds = self.where_clause()?;
         }
@@ -473,7 +466,7 @@ impl Parser {
                         Fields::Unit
                     };
                     let discriminant = if self.eat("=") { Some(self.expr()?) } else { None };
-                    variants.push(Variant { meta, name: vname, fields, discriminant });
+                    variants.push(Variant { meta, name: vname, fields, discriminant, span: start.to(self.prev_span()) });
                 }
                 self.end_stmt()?;
             }
@@ -481,7 +474,7 @@ impl Parser {
                 self.bump();
             }
         }
-        Ok(EnumDecl { name, generics, derives, variants, members })
+        Ok(EnumDecl { name, generics, variants, members })
     }
 
     /// The indented body of a trait or impl: a list of items.

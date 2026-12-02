@@ -83,12 +83,55 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Format generated Rust for people to read. Falls back to the input if it
-/// does not parse, which would be a Rustim bug that rustc will then report.
+/// Every `.rim` file of the project at `root`.
+pub fn rim_files(root: &Path) -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    for dir in SOURCE_DIRS {
+        walk(&root.join(dir), &mut all);
+    }
+    all.push(root.join("build.rim"));
+    all.retain(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("rim"));
+    all
+}
+
+/// Format generated Rust for people to read.
+///
+/// rustfmt is preferred because it keeps comments. Without it the code is
+/// formatted in-process, which drops them. If neither can parse the input
+/// (a Rustim bug that rustc will then report) the text is returned as is.
 pub fn prettify(rust: &str) -> String {
+    if let Some(formatted) = rustfmt(rust) {
+        return formatted;
+    }
     match syn::parse_file(rust) {
         Ok(file) => prettyplease::unparse(&file),
         Err(_) => rust.to_string(),
+    }
+}
+
+fn rustfmt(rust: &str) -> Option<String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("rustfmt")
+        .args(["--edition", "2024", "--emit", "stdout"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    // Write from a thread so a full pipe cannot block both sides.
+    let mut stdin = child.stdin.take()?;
+    let input = rust.to_string();
+    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let out = child.wait_with_output().ok()?;
+    writer.join().ok()?.ok()?;
+    let formatted = String::from_utf8(out.stdout).ok().filter(|s| !s.trim().is_empty())?;
+    // rustfmt can report an internal error (some comment layouts trigger
+    // one) and still print usable output, so judge the output itself.
+    if out.status.success() || syn::parse_file(&formatted).is_ok() {
+        Some(formatted)
+    } else {
+        None
     }
 }
 

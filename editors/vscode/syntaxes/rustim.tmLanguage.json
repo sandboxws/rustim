@@ -1,0 +1,691 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Rustim",
+  "scopeName": "source.rustim",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#raw-rust"
+    },
+    {
+      "include": "#raw-macro-block"
+    },
+    {
+      "include": "#attributes"
+    },
+    {
+      "include": "#test"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#chars"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#definitions"
+    },
+    {
+      "include": "#lifetimes"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#macros"
+    },
+    {
+      "include": "#names"
+    },
+    {
+      "include": "#operators"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.documentation.rustim",
+          "match": "//[/!](?!/).*$"
+        },
+        {
+          "name": "comment.line.double-slash.rustim",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.rustim",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "patterns": [
+            {
+              "include": "#comments"
+            }
+          ]
+        }
+      ]
+    },
+    "raw-rust": {
+      "begin": "^(\\s*)(rust)\\s*$",
+      "beginCaptures": {
+        "2": {
+          "name": "keyword.other.rust-block.rustim"
+        }
+      },
+      "end": "^(?!\\1\\s+\\S|\\s*$)",
+      "contentName": "meta.embedded.block.rust",
+      "patterns": [
+        {
+          "include": "source.rust"
+        }
+      ]
+    },
+    "raw-macro-block": {
+      "begin": "^(\\s*)(?:(let)\\s+(?:(mut)\\s+)?([a-z_][A-Za-z0-9_]*)\\s*(=)\\s*)?((?:[A-Za-z_][A-Za-z0-9_]*\\.)*[A-Za-z_][A-Za-z0-9_]*)(!)\\s*$",
+      "beginCaptures": {
+        "2": {
+          "name": "keyword.other.rustim"
+        },
+        "3": {
+          "name": "storage.modifier.mut.rustim"
+        },
+        "4": {
+          "name": "variable.other.rustim"
+        },
+        "5": {
+          "name": "keyword.operator.assignment.rustim"
+        },
+        "6": {
+          "name": "entity.name.function.macro.rustim"
+        },
+        "7": {
+          "name": "keyword.operator.macro.rustim"
+        }
+      },
+      "end": "^(?!\\1\\s+\\S|\\s*$)",
+      "contentName": "meta.embedded.block.rust",
+      "patterns": [
+        {
+          "include": "source.rust"
+        }
+      ]
+    },
+    "attributes": {
+      "patterns": [
+        {
+          "name": "meta.attribute.rustim",
+          "begin": "(@!?)((?:[A-Za-z_][A-Za-z0-9_]*\\.)*[A-Za-z_][A-Za-z0-9_]*)(\\()",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.attribute.rustim"
+            },
+            "2": {
+              "name": "entity.name.function.attribute.rustim"
+            },
+            "3": {
+              "name": "punctuation.brackets.attribute.rustim"
+            }
+          },
+          "end": "\\)",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.brackets.attribute.rustim"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#attribute-parens"
+            },
+            {
+              "name": "entity.name.type.rustim",
+              "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+            },
+            {
+              "name": "keyword.operator.rustim",
+              "match": "="
+            }
+          ]
+        },
+        {
+          "name": "meta.attribute.rustim",
+          "match": "(?<![A-Za-z0-9_)\\]\"])(@!?)((?:[A-Za-z_][A-Za-z0-9_]*\\.)*[A-Za-z_][A-Za-z0-9_]*)\\b(?!\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.attribute.rustim"
+            },
+            "2": {
+              "name": "entity.name.function.attribute.rustim"
+            }
+          }
+        }
+      ]
+    },
+    "attribute-parens": {
+      "begin": "\\(",
+      "end": "\\)",
+      "patterns": [
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#attribute-parens"
+        },
+        {
+          "name": "entity.name.type.rustim",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "test": {
+      "match": "^\\s*(test)\\s+(?=\")",
+      "captures": {
+        "1": {
+          "name": "keyword.other.test.rustim"
+        }
+      }
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.raw.rustim",
+          "begin": "\\b(?:b|c)?r(#+)\"",
+          "end": "\"\\1"
+        },
+        {
+          "name": "string.quoted.double.raw.rustim",
+          "begin": "\\b(?:b|c)?r\"",
+          "end": "\""
+        },
+        {
+          "name": "string.quoted.double.rustim",
+          "begin": "(?:\\b(f|b|c))?\"",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.rustim"
+            }
+          },
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.rustim",
+              "match": "\\\\(?:[nrt0\\\\'\"]|x[0-9A-Fa-f]{2}|u\\{[0-9A-Fa-f_]{1,6}\\})"
+            },
+            {
+              "name": "constant.character.escape.rustim",
+              "match": "\\{\\{|\\}\\}"
+            },
+            {
+              "name": "meta.interpolation.rustim",
+              "begin": "\\{",
+              "beginCaptures": {
+                "0": {
+                  "name": "punctuation.section.interpolation.begin.rustim"
+                }
+              },
+              "end": "\\}",
+              "endCaptures": {
+                "0": {
+                  "name": "punctuation.section.interpolation.end.rustim"
+                }
+              },
+              "patterns": [
+                {
+                  "name": "constant.character.escape.rustim",
+                  "match": "\\\\\""
+                },
+                {
+                  "name": "constant.other.format-spec.rustim",
+                  "match": ":[^{}\"]*(?=\\})"
+                },
+                {
+                  "include": "#numbers"
+                },
+                {
+                  "include": "#keywords"
+                },
+                {
+                  "include": "#names"
+                },
+                {
+                  "include": "#operators"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "chars": {
+      "name": "string.quoted.single.rustim",
+      "match": "(?:\\bb)?'(?:[^'\\\\]|\\\\(?:[nrt0\\\\'\\\"]|x[0-9A-Fa-f]{2}|u\\{[0-9A-Fa-f_]{1,6}\\}))'"
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.rustim",
+          "match": "\\b0x[0-9A-Fa-f_]+(?:[iu](?:8|16|32|64|128|size))?\\b"
+        },
+        {
+          "name": "constant.numeric.rustim",
+          "match": "\\b0[ob][0-7_]+(?:[iu](?:8|16|32|64|128|size))?\\b"
+        },
+        {
+          "name": "constant.numeric.rustim",
+          "match": "\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9_]+)?(?:f32|f64|[iu](?:8|16|32|64|128|size))?\\b"
+        }
+      ]
+    },
+    "definitions": {
+      "patterns": [
+        {
+          "begin": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)(\\[)",
+          "end": "\\]",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.fn.rustim"
+            },
+            "2": {
+              "name": "entity.name.function.rustim"
+            },
+            "3": {
+              "name": "punctuation.brackets.rustim"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.brackets.rustim"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "name": "keyword.other.rustim",
+              "match": "\\bconst\\b"
+            },
+            {
+              "name": "storage.modifier.lifetime.rustim",
+              "match": "\\b(?!static\\b)[a-z_][a-z0-9_]*\\b(?!\\s*\\.)"
+            },
+            {
+              "include": "#generic-brackets"
+            },
+            {
+              "include": "#keywords"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#names"
+            },
+            {
+              "include": "#operators"
+            }
+          ]
+        },
+        {
+          "begin": "\\b(struct|enum|trait|type)\\s+([A-Za-z_][A-Za-z0-9_]*)(\\[)",
+          "end": "\\]",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.declaration.rustim"
+            },
+            "2": {
+              "name": "entity.name.type.rustim"
+            },
+            "3": {
+              "name": "punctuation.brackets.rustim"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.brackets.rustim"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "name": "keyword.other.rustim",
+              "match": "\\bconst\\b"
+            },
+            {
+              "name": "storage.modifier.lifetime.rustim",
+              "match": "\\b(?!static\\b)[a-z_][a-z0-9_]*\\b(?!\\s*\\.)"
+            },
+            {
+              "include": "#generic-brackets"
+            },
+            {
+              "include": "#keywords"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#names"
+            },
+            {
+              "include": "#operators"
+            }
+          ]
+        },
+        {
+          "begin": "\\b(impl|for)(\\[)",
+          "end": "\\]",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.rustim"
+            },
+            "2": {
+              "name": "punctuation.brackets.rustim"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.brackets.rustim"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "name": "keyword.other.rustim",
+              "match": "\\bconst\\b"
+            },
+            {
+              "name": "storage.modifier.lifetime.rustim",
+              "match": "\\b(?!static\\b)[a-z_][a-z0-9_]*\\b(?!\\s*\\.)"
+            },
+            {
+              "include": "#generic-brackets"
+            },
+            {
+              "include": "#keywords"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#names"
+            },
+            {
+              "include": "#operators"
+            }
+          ]
+        },
+        {
+          "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.fn.rustim"
+            },
+            "2": {
+              "name": "entity.name.function.rustim"
+            }
+          }
+        },
+        {
+          "match": "\\b(struct|enum|trait|type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.rustim"
+            },
+            "2": {
+              "name": "entity.name.type.rustim"
+            }
+          }
+        },
+        {
+          "match": "\\b(mod)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.rustim"
+            },
+            "2": {
+              "name": "entity.name.namespace.rustim"
+            }
+          }
+        },
+        {
+          "match": "^\\s*([a-z_][A-Za-z0-9_]*)(:)\\s*(?=(?:loop|while|for)\\b)",
+          "captures": {
+            "1": {
+              "name": "entity.name.label.rustim"
+            },
+            "2": {
+              "name": "punctuation.separator.rustim"
+            }
+          }
+        },
+        {
+          "match": "\\b(break|continue)\\s+([a-z_][A-Za-z0-9_]*)\\s*$",
+          "captures": {
+            "1": {
+              "name": "keyword.control.rustim"
+            },
+            "2": {
+              "name": "entity.name.label.rustim"
+            }
+          }
+        }
+      ]
+    },
+    "lifetimes": {
+      "patterns": [
+        {
+          "match": "(&)\\s*(static)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.borrow.rustim"
+            },
+            "2": {
+              "name": "storage.modifier.lifetime.rustim"
+            }
+          }
+        },
+        {
+          "match": "(&)\\s*(?!mut\\b|dyn\\b|impl\\b|self\\b|str\\b)([a-z_][a-z0-9_]*)\\s+(?!and\\b|or\\b|as\\b|in\\b|then\\b|else\\b|if\\b|not\\b)(?=mut\\b|dyn\\b|[A-Za-z_\\[(&*])",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.borrow.rustim"
+            },
+            "2": {
+              "name": "storage.modifier.lifetime.rustim"
+            }
+          }
+        },
+        {
+          "match": "(?<=[:+]\\s)static\\b",
+          "name": "storage.modifier.lifetime.rustim"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.rustim",
+          "match": "\\b(?:if|then|else|match|for|in|while|loop|break|continue|return|do|await)\\b"
+        },
+        {
+          "name": "keyword.operator.word.rustim",
+          "match": "\\b(?:and|or|not|as)\\b"
+        },
+        {
+          "name": "storage.modifier.rustim",
+          "match": "\\b(?:mut|own|pub|const|static|async|move|unsafe|extern|dyn|ref)\\b"
+        },
+        {
+          "name": "keyword.other.rustim",
+          "match": "\\b(?:fn|let|use|mod|struct|enum|trait|impl|type|where|crate|super)\\b"
+        },
+        {
+          "name": "variable.language.self.rustim",
+          "match": "\\bself\\b"
+        },
+        {
+          "name": "storage.type.self.rustim",
+          "match": "\\bSelf\\b"
+        },
+        {
+          "name": "constant.language.rustim",
+          "match": "\\b(?:true|false)\\b"
+        }
+      ]
+    },
+    "macros": {
+      "patterns": [
+        {
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)(!)(?=\\s*[(\\[{])",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.macro.rustim"
+            },
+            "2": {
+              "name": "keyword.operator.macro.rustim"
+            }
+          }
+        },
+        {
+          "name": "support.function.builtin.rustim",
+          "match": "(?<![.\\w])(?:print|println|eprint|eprintln|format|panic|assert|assert_eq|assert_ne|debug_assert|debug_assert_eq|debug_assert_ne|todo|unimplemented|unreachable|vec|write|writeln|dbg|matches)(?=\\()"
+        }
+      ]
+    },
+    "names": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.rustim",
+          "match": "\\b(?:bool|char|str|u8|u16|u32|u64|u128|usize|i8|i16|i32|i64|i128|isize|f32|f64)\\b"
+        },
+        {
+          "name": "support.constant.core.rustim",
+          "match": "\\b(?:Some|None|Ok|Err)\\b"
+        },
+        {
+          "name": "constant.other.caps.rustim",
+          "match": "\\b[A-Z][A-Z0-9_]+\\b"
+        },
+        {
+          "name": "entity.name.type.rustim",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        },
+        {
+          "name": "entity.name.function.rustim",
+          "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\(|\\[[^\\[\\]()]*(?:\\[[^\\[\\]]*\\][^\\[\\]()]*)*\\]\\()"
+        },
+        {
+          "match": "(?<=\\.)([a-z_][A-Za-z0-9_]*)\\b(?!\\s*[(.\\[])",
+          "captures": {
+            "1": {
+              "name": "variable.other.property.rustim"
+            }
+          }
+        },
+        {
+          "name": "entity.name.namespace.rustim",
+          "match": "\\b[a-z_][a-z0-9_]*(?=\\.[A-Z])"
+        },
+        {
+          "name": "variable.other.rustim",
+          "match": "\\b[a-z_][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.arrow.rustim",
+          "match": "->|=>"
+        },
+        {
+          "name": "keyword.operator.range.rustim",
+          "match": "\\.\\.=?"
+        },
+        {
+          "name": "keyword.operator.comparison.rustim",
+          "match": "==|!=|<=|>=|<|>"
+        },
+        {
+          "name": "keyword.operator.assignment.rustim",
+          "match": "(?:[-+*/%^&|]|<<|>>)?="
+        },
+        {
+          "name": "keyword.operator.question.rustim",
+          "match": "\\?"
+        },
+        {
+          "name": "keyword.operator.result.rustim",
+          "match": "!"
+        },
+        {
+          "name": "keyword.operator.rustim",
+          "match": "[-+*/%^&|@]|<<|>>"
+        },
+        {
+          "name": "punctuation.accessor.rustim",
+          "match": "\\.|::"
+        },
+        {
+          "name": "punctuation.separator.rustim",
+          "match": "[,:;]"
+        },
+        {
+          "name": "punctuation.brackets.rustim",
+          "match": "[()\\[\\]{}]"
+        }
+      ]
+    },
+    "generic-brackets": {
+      "begin": "\\[",
+      "end": "\\]",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.brackets.rustim"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.brackets.rustim"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#lifetimes"
+        },
+        {
+          "include": "#generic-brackets"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#names"
+        },
+        {
+          "include": "#operators"
+        }
+      ]
+    }
+  }
+}

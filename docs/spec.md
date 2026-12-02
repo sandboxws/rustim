@@ -46,8 +46,8 @@ fn classify(n: i32) -> &static str
 - Indent with spaces. Tabs are an error. Any width works as long as the lines
   of one block line up.
 - A statement ends at the end of its line. `;` is not a statement separator.
-- `// comment` is dropped. `/// doc` and `//! inner doc` are kept and passed to
-  Rust as doc comments.
+- `// comment` and `/* comment */` are comments. `/// doc` and `//! inner doc`
+  are doc comments. All of them are carried over to the generated Rust.
 
 ### Line continuation
 
@@ -245,7 +245,8 @@ A `struct` or `enum` body holds its fields or variants first, then its
 methods, then any trait implementations.
 
 ```
-pub struct Config derive Debug, Clone
+@derive(Debug, Clone)
+pub struct Config
   pub name: String
   retries: u32
 
@@ -257,10 +258,12 @@ pub struct Config derive Debug, Clone
   impl Default
     fn default() -> Self = Config.new("default")
 
-struct Meters(f64) derive Debug, Clone, Copy
+@derive(Debug, Clone, Copy)
+struct Meters(f64)
 struct Marker
 
-enum Shape derive Debug
+@derive(Debug)
+enum Shape
   Circle(f64)
   Rect { w: f64, h: f64 }
   Empty
@@ -274,7 +277,7 @@ enum Shape derive Debug
 
 This becomes the type definition, one inherent `impl` block and one
 `impl Trait for Type` block per nested `impl`, each with the type's generic
-parameters repeated for you. `derive A, B` in the header is `#[derive(A, B)]`.
+parameters repeated for you.
 
 Top-level `impl Type` and `impl Trait for Type` blocks work as in Rust and are
 needed for blanket impls, for impls with extra bounds, and for impls that
@@ -325,14 +328,16 @@ uses dots; the arguments are passed through untouched.
 @tokio.main
 async fn main()
 
+@derive(Serialize)
 @serde(rename_all = "camelCase")
-struct User derive Serialize
+struct User
   @serde(default)
   id: u64
 ```
 
-Attributes go on items, fields and variants. `derive` is always emitted
-first, so helper attributes may be written above the type.
+Attributes go on items, fields and variants, and are emitted in the order
+written. Derives are ordinary attributes: `@derive(Debug, Clone)`. As in
+Rust, put `@derive` above the helper attributes of the traits it derives.
 
 ### Tests
 
@@ -521,8 +526,7 @@ A crate may also mix `.rim` and `.rs` files freely. `mod legacy` finds
 | `Option<T>`, `Result<T, E>` | `T?`, `T ! E` |
 | `&self`, `&mut self`, `self`, `mut self` | `self`, `mut self`, `own self`, `own mut self` |
 | `struct S {..}` + `impl S {..}` + `impl Tr for S {..}` | one `struct S` body |
-| `#[derive(A, B)]` | `derive A, B` after the type name |
-| `#[tokio::main]`, `#![allow(x)]` | `@tokio.main`, `@!allow(x)` |
+| `#[derive(A, B)]`, `#[tokio::main]`, `#![allow(x)]` | `@derive(A, B)`, `@tokio.main`, `@!allow(x)` |
 | `\|a, b\| a + b`, `move \|\| x` | `(a, b) => a + b`, `move () => x` |
 | `match` arm `P => e` | `P -> e` |
 | `&&`, `\|\|`, `!x` | `and`, `or`, `not x` |
@@ -550,16 +554,43 @@ declared in `Cargo.toml` exactly as in Rust, and every crate works.
 | `rim build [--release]` | build |
 | `rim check` | report errors without producing a binary |
 | `rim test [-- args]` | run `test` blocks and any other Rust tests |
+| `rim fmt [--check] [files]` | format `.rim` files |
 | `rim emit <file> [--raw]` | print the Rust generated for one file |
 | `rim eject <dir>` | write the project out as a formatted, standalone Rust crate |
 
-`run`, `build`, `check`, `test` and `eject` take `--path <dir>` to work on a
-project in another directory.
+`run`, `build`, `check`, `test`, `fmt` and `eject` take `--path <dir>` to work
+on a project in another directory.
 
 `rim build` writes a shadow Cargo package to `target/rim/` (every `.rim` file
 translated, every other file copied) and runs cargo there. `Cargo.lock` is
 kept in the project directory. Files in `src`, `tests`, `examples` and
 `benches` are translated, as is `build.rim`.
+
+`rim eject` formats its output with rustfmt when it is installed, which keeps
+comments and blank lines where you put them. Without rustfmt the output is
+still formatted, but comments other than doc comments are lost.
+
+### Formatting
+
+`rim fmt` rewrites files in place; `rim fmt --check` changes nothing and fails
+if a file is not formatted. The formatter:
+
+- indents with two spaces per level;
+- normalizes spacing inside a line (`a+b` becomes `a + b`, `f( x )` becomes
+  `f(x)`);
+- removes trailing whitespace and collapses runs of blank lines;
+- keeps your line breaks, and the alignment of a multi-line `where` clause.
+
+It never touches the inside of string literals, `rust` blocks, raw macro
+bodies or attribute arguments. Before writing a file it checks that the
+result has exactly the same tokens and comments as the original, so
+formatting cannot change what a program means.
+
+### Editor support
+
+`editors/vscode` is a VS Code extension with syntax highlighting, comment
+toggling and indentation rules. Its TextMate grammar works in other editors
+that read that format.
 
 ### Errors
 
@@ -587,7 +618,7 @@ rustc suggests are shown in Rust syntax and labelled as such.
 
 Not built yet:
 
-- A formatter, editor support and a language server.
+- A language server (completion, go to definition, inline errors).
 - Cargo workspaces. `rim` works on a single package, and `workspace = true`
   in a manifest is rejected.
 - Rewriting rustc's messages into Rustim spelling. Only locations are mapped.
@@ -605,7 +636,9 @@ Known rough edges:
 
 - `match`, loops and `if` with an indented body cannot start inside brackets.
   Only `=>` closures can.
-- Non-doc comments do not appear in the generated Rust.
+- A comment in the middle of an expression moves to the end of its
+  statement in the generated Rust.
+- The formatter keeps line breaks as written; it does not wrap long lines.
 - `None` is always read as a value, and `matches` always as the macro.
 - Classification is by spelling. A type with a lowercase name or a function
   with a Capitalized name needs `::` or a `rust` block.

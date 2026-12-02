@@ -116,6 +116,7 @@ fn eject_produces_a_crate_that_builds_without_rustim() {
     assert!(!out_dir.join("src/main.rim").exists());
     let rust = fs::read_to_string(out_dir.join("src/main.rs")).unwrap();
     assert!(rust.contains("struct Inventory<'a>"), "{rust}");
+    assert!(rust.contains("// The showcase: a struct with a lifetime"), "comments are kept:\n{rust}");
 
     // Plain cargo, with no rim involved.
     let run = Command::new("cargo").args(["run", "--quiet"]).current_dir(&out_dir).output().unwrap();
@@ -123,6 +124,30 @@ fn eject_produces_a_crate_that_builds_without_rustim() {
     let expected = fs::read_to_string(root().join("examples/inventory/expected.txt")).unwrap();
     assert_eq!(stdout(&run), expected);
     let _ = fs::remove_dir_all(out_dir.parent().unwrap());
+}
+
+#[test]
+fn fmt_cleans_a_file_without_changing_what_it_does() {
+    let dir = scratch("fmt");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"messy\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
+    let messy = "fn main( )\n        // why\n        let xs=vec( 1,2,3 )\n        println( \"{xs.len( )+1}\" )\n";
+    fs::write(dir.join("src/main.rim"), messy).unwrap();
+
+    let check = rim(&["fmt", "--check", "--path", path_str(&dir)]);
+    assert!(!check.status.success(), "an unformatted file fails --check");
+    assert_eq!(fs::read_to_string(dir.join("src/main.rim")).unwrap(), messy, "--check changes nothing");
+
+    let out = rim(&["fmt", "--path", path_str(&dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let clean = "fn main()\n  // why\n  let xs = vec(1, 2, 3)\n  println(\"{xs.len( )+1}\")\n";
+    assert_eq!(fs::read_to_string(dir.join("src/main.rim")).unwrap(), clean);
+    assert!(rim(&["fmt", "--check", "--path", path_str(&dir)]).status.success());
+
+    let run = rim(&["run", "--path", path_str(&dir)]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "4\n");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

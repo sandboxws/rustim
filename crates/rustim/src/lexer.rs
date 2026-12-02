@@ -50,6 +50,20 @@ pub struct Token {
     pub span: Span,
 }
 
+/// A `//` or `/* */` comment. Comments are not tokens: they are collected on
+/// the side so the emitter and the formatter can put them back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Comment {
+    pub span: Span,
+    pub text: String,
+    /// True when nothing but whitespace precedes the comment on its line.
+    pub own_line: bool,
+    /// Column of the comment (its indentation, for an own-line comment).
+    pub col: usize,
+    /// Where the last real token before the comment ends.
+    pub prev_code_end: usize,
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Ctx {
     Block(usize),
@@ -69,9 +83,30 @@ struct Lexer<'a> {
     toks: Vec<Token>,
     ctx: Vec<Ctx>,
     line_indent: usize,
+    comments: Vec<Comment>,
+    raw_blocks: Vec<(usize, usize)>,
+}
+
+/// Everything the lexer learns about a file.
+pub struct Lexed {
+    pub toks: Vec<Token>,
+    /// Comments in source order. They are not tokens.
+    pub comments: Vec<Comment>,
+    /// Byte ranges of the indented lines captured verbatim by a `rust` block
+    /// or by a macro with an indented raw body.
+    pub raw_blocks: Vec<(usize, usize)>,
 }
 
 pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
+    lex_full(src).map(|l| l.toks)
+}
+
+/// Like [`lex`], and also returns the comments in source order.
+pub fn lex_with_comments(src: &str) -> Result<(Vec<Token>, Vec<Comment>), Diag> {
+    lex_full(src).map(|l| (l.toks, l.comments))
+}
+
+pub fn lex_full(src: &str) -> Result<Lexed, Diag> {
     let mut lx = Lexer {
         src,
         b: src.as_bytes(),
@@ -79,9 +114,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
         toks: Vec::new(),
         ctx: vec![Ctx::Block(0)],
         line_indent: 0,
+        comments: Vec::new(),
+        raw_blocks: Vec::new(),
     };
     lx.run()?;
-    Ok(lx.toks)
+    Ok(Lexed { toks: lx.toks, comments: lx.comments, raw_blocks: lx.raw_blocks })
 }
 
 fn is_ident_start(c: char) -> bool {
@@ -99,6 +136,25 @@ impl<'a> Lexer<'a> {
 
     fn peek_char(&self) -> Option<char> {
         self.src[self.pos..].chars().next()
+    }
+
+    fn comment(&mut self, start: usize, end: usize) {
+        let line_start = self.src[..start].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        let own_line = self.src[line_start..start].trim().is_empty();
+        let prev_code_end = self
+            .toks
+            .iter()
+            .rev()
+            .find(|t| !matches!(t.tok, Tok::Newline | Tok::Indent | Tok::Dedent))
+            .map(|t| t.span.end)
+            .unwrap_or(0);
+        self.comments.push(Comment {
+            span: Span::new(start, end),
+            text: self.src[start..end].trim_end().to_string(),
+            own_line,
+            col: start - line_start,
+            prev_code_end,
+        });
     }
 
     fn eol(&self, from: usize) -> usize {
@@ -127,9 +183,13 @@ impl<'a> Lexer<'a> {
             } else if rest.starts_with('\t') {
                 self.pos += 1;
             } else if rest.starts_with("//") {
-                self.pos = self.eol(self.pos);
+                let end = self.eol(self.pos);
+                self.comment(self.pos, end);
+                self.pos = end;
             } else if rest.starts_with("/*") {
+                let start = self.pos;
                 self.block_comment()?;
+                self.comment(start, self.pos);
             } else {
                 self.token()?;
             }
@@ -198,6 +258,8 @@ impl<'a> Lexer<'a> {
                     self.layout(indent, rest, p)?;
                     let text = self.src[p + 3..eol].trim_end_matches('\r').to_string();
                     self.push(Tok::Doc { inner: inner_doc, text }, p, eol);
+                } else {
+                    self.comment(p, eol);
                 }
                 self.pos = eol;
                 continue;
@@ -211,6 +273,7 @@ impl<'a> Lexer<'a> {
             self.layout(indent, rest, p)?;
             if self.src[p..eol].trim_end() == "rust" {
                 let (text, next) = self.capture_indented(eol, indent);
+                self.raw_blocks.push(((eol + 1).min(self.src.len()), next));
                 self.push(Tok::RawRust(text), p, p + 4);
                 self.pos = next;
                 continue;
@@ -684,6 +747,7 @@ impl<'a> Lexer<'a> {
         if rest_is_empty {
             let (text, next) = self.capture_indented(eol, self.line_indent);
             if !text.is_empty() {
+                self.raw_blocks.push(((eol + 1).min(self.src.len()), next));
                 self.push(Tok::MacroBang, start, start + 1);
                 self.push(Tok::RawGroup(format!("{{\n{text}\n}}")), start + 1, next);
                 // Leave the position at the end of the captured text so the main

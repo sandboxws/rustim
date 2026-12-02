@@ -5,7 +5,8 @@ use std.fs
 use std.io
 use std.num.ParseIntError
 
-enum ConfigError derive Debug
+@derive(Debug)
+enum ConfigError
   Io(io.Error)
   BadNumber { line: usize, source: ParseIntError }
   Empty

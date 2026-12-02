@@ -1,4 +1,5 @@
-pub struct Vec2 derive Debug, Clone, Copy
+@derive(Debug, Clone, Copy)
+pub struct Vec2
   pub x: f64
   pub y: f64
 

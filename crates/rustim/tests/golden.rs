@@ -79,6 +79,58 @@ fn source_map_points_back_to_the_source() {
     assert_eq!(lookup("println!"), "println(\"{total}\")");
 }
 
+#[test]
+fn comments_are_carried_into_the_generated_rust() {
+    let src = "\
+// Header.
+use std.fmt  // why
+
+struct Point
+  // horizontal
+  x: i32
+  y: i32  // vertical
+
+fn main()
+  let a = 1  // one
+
+  // about b
+  let b = compute(a,  // inside a call
+    2)
+  if a > b
+    println(\"bigger\")
+    // end of if body
+  match a
+    // about one
+    1 -> println(\"one\")  // arm
+    _ -> println(\"other\")
+  // end of main
+
+// before test
+test \"works\"
+  assert(true)
+  // end of test
+
+// about helper
+fn helper() -> i32 = 1
+";
+    let rust = rustim::compile(src).unwrap().rust;
+    syn::parse_file(&rust).unwrap_or_else(|e| panic!("does not parse: {e}\n{rust}"));
+    let squeezed: String = rust.lines().map(str::trim).collect::<Vec<_>>().join("\n");
+    for expected in [
+        "// Header.\nuse std::fmt; // why",
+        "struct Point {\n// horizontal\nx: i32,\ny: i32, // vertical\n}",
+        "let a = 1; // one\n\n// about b\nlet b = compute(a, 2);\n// inside a call",
+        "println!(\"bigger\");\n// end of if body\n}",
+        "match a {\n// about one\n1 => { println!(\"one\"); } // arm",
+        "// end of main\n}\n\n// about helper\nfn helper() -> i32 {",
+        "// before test\n#[test]\nfn works() {\nassert!(true);\n// end of test\n}",
+    ] {
+        assert!(squeezed.contains(expected), "missing {expected:?} in:\n{rust}");
+    }
+    // Every comment appears exactly once.
+    assert_eq!(rust.matches("//").count(), src.matches("//").count(), "{rust}");
+}
+
 fn error(src: &str) -> (String, usize, usize) {
     match rustim::compile(src) {
         Ok(out) => panic!("expected an error, got:\n{}", out.rust),
@@ -114,6 +166,10 @@ fn syntax_errors_have_positions() {
     let (msg, line, _) = error("fn f[str](x: &str str)\n");
     assert!(msg.contains("primitive"), "{msg}");
     assert_eq!(line, 1);
+
+    let (msg, line, col) = error("struct Vec2 derive Debug\n  x: f32\n");
+    assert!(msg.contains("derives are written as an attribute"), "{msg}");
+    assert_eq!((line, col), (1, 13));
 
     let (msg, _, _) = error("fn f()\n  println(\"{1 +}\")\n");
     assert!(msg.contains("format string"), "{msg}");

@@ -164,6 +164,7 @@ pub struct Field {
     /// `None` for tuple struct fields.
     pub name: Option<String>,
     pub ty: Type,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
@@ -186,7 +187,6 @@ pub enum Member {
 pub struct StructDecl {
     pub name: String,
     pub generics: Generics,
-    pub derives: Vec<String>,
     pub fields: Fields,
     pub members: Vec<Member>,
 }
@@ -197,13 +197,13 @@ pub struct Variant {
     pub name: String,
     pub fields: Fields,
     pub discriminant: Option<Expr>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
 pub struct EnumDecl {
     pub name: String,
     pub generics: Generics,
-    pub derives: Vec<String>,
     pub variants: Vec<Variant>,
     pub members: Vec<Member>,
 }

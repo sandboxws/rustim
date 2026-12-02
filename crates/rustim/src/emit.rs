@@ -2,7 +2,7 @@
 //! every node, which bytes of the output came from which span of the input.
 
 use crate::ast::*;
-use crate::lexer::StrKind;
+use crate::lexer::{Comment, StrKind};
 use crate::parser::parse_expr_fragment;
 use crate::resolve::{Kind, Scopes, format_arg_index};
 use crate::sourcemap::{Segment, SourceMap};
@@ -25,9 +25,35 @@ struct Emitter {
     /// where Rust needs struct literals wrapped in parentheses.
     cond_depth: usize,
     errors: Vec<Diag>,
+    comments: Vec<Pending>,
+    /// Offsets at which each source line starts, to find a position's column.
+    line_starts: Vec<usize>,
+    /// Set after a `//` comment is written: nothing else may follow on that line.
+    after_comment: bool,
+}
+
+/// A source comment waiting to be written to the output.
+struct Pending {
+    comment: Comment,
+    state: State,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Waiting,
+    /// Belongs to a `test` block, which is emitted after its siblings.
+    Held,
+    Done,
 }
 
 pub fn emit(file: &File) -> Result<(String, SourceMap), Diag> {
+    emit_with_comments(file, "", Vec::new())
+}
+
+/// Emit Rust for `file`, carrying the comments of `src` over to the output.
+pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Result<(String, SourceMap), Diag> {
+    let mut line_starts = vec![0];
+    line_starts.extend(src.match_indices('\n').map(|(i, _)| i + 1));
     let mut em = Emitter {
         out: String::new(),
         indent: 0,
@@ -35,12 +61,16 @@ pub fn emit(file: &File) -> Result<(String, SourceMap), Diag> {
         scopes: Scopes::for_file(file),
         cond_depth: 0,
         errors: Vec::new(),
+        comments: comments.into_iter().map(|comment| Pending { comment, state: State::Waiting }).collect(),
+        line_starts,
+        after_comment: false,
     };
     for m in &file.inner {
         em.fresh_line();
         em.meta(m);
     }
     em.items(&file.items);
+    em.comments_before(usize::MAX);
     if let Some(d) = em.errors.into_iter().next() {
         return Err(d);
     }
@@ -104,10 +134,111 @@ impl Emitter {
     // ---- writing -------------------------------------------------------
 
     fn w(&mut self, s: &str) {
+        if self.after_comment && !s.is_empty() {
+            self.nl();
+        }
         self.out.push_str(s);
     }
 
+    // ---- comments ------------------------------------------------------
+
+    fn line_of(&self, pos: usize) -> usize {
+        self.line_starts.partition_point(|&s| s <= pos)
+    }
+
+    /// Whether the source has a blank line between the node ending at
+    /// `prev_end` and the node at `start`, counting that node's own comments.
+    /// Without source text the answer is `default`.
+    fn gap_before(&self, prev_end: usize, start: usize, default: bool) -> bool {
+        if self.line_starts.len() <= 1 {
+            return default;
+        }
+        let lead = self
+            .comments
+            .iter()
+            .find(|p| {
+                let at = p.comment.span.start;
+                p.state == State::Waiting && p.comment.own_line && at > prev_end && at < start
+            })
+            .map(|p| p.comment.span.start)
+            .unwrap_or(start);
+        self.line_of(lead) > self.line_of(prev_end) + 1
+    }
+
+    fn col(&self, pos: usize) -> usize {
+        let line = self.line_starts.partition_point(|&s| s <= pos).saturating_sub(1);
+        pos - self.line_starts[line]
+    }
+
+    fn write_comment(&mut self, i: usize) {
+        let text = self.comments[i].comment.text.clone();
+        self.comments[i].state = State::Done;
+        self.fresh_line();
+        self.raw_text(&text);
+        self.after_comment = true;
+    }
+
+    /// Write, each on its own line, the comments that come before `pos`.
+    fn comments_before(&mut self, pos: usize) {
+        for i in 0..self.comments.len() {
+            if self.comments[i].comment.span.start >= pos {
+                break;
+            }
+            if self.comments[i].state == State::Waiting {
+                self.write_comment(i);
+            }
+        }
+    }
+
+    /// Write a comment that sits on the same line, right after the node ending at `end`.
+    fn trailing_comment(&mut self, end: usize) {
+        let found = self.comments.iter().position(|p| p.state == State::Waiting && p.comment.span.start >= end);
+        if let Some(i) = found {
+            let c = &self.comments[i].comment;
+            if !c.own_line && c.prev_code_end == end && !c.text.contains('\n') {
+                let text = c.text.clone();
+                self.comments[i].state = State::Done;
+                self.w(" ");
+                self.w(&text);
+                self.after_comment = true;
+            }
+        }
+    }
+
+    /// Write the comments that close a block: those after its last statement
+    /// that are indented at least as far as the block itself.
+    fn comments_at_block_end(&mut self, last_end: usize, block_col: usize) {
+        for i in 0..self.comments.len() {
+            if self.comments[i].state != State::Waiting {
+                continue;
+            }
+            let c = &self.comments[i].comment;
+            if c.span.start >= last_end && c.prev_code_end > last_end {
+                break;
+            }
+            if c.own_line && c.col < block_col {
+                break;
+            }
+            self.write_comment(i);
+        }
+    }
+
+    fn set_state(&mut self, lo: usize, hi: usize, from: State, to: State) {
+        for p in &mut self.comments {
+            let at = p.comment.span.start;
+            if at >= lo && at < hi && p.state == from {
+                p.state = to;
+            }
+        }
+    }
+
     fn nl(&mut self) {
+        self.after_comment = false;
+        // Do not leave indentation behind on a line that stays empty.
+        let trimmed = self.out.trim_end_matches(' ').len();
+        if self.out[..trimmed].ends_with('\n') {
+            self.out.truncate(trimmed);
+        }
         self.out.push('\n');
         for _ in 0..self.indent {
             self.out.push_str("    ");
@@ -197,14 +328,37 @@ impl Emitter {
 
     /// Emit a list of sibling items, then a test module for any `test` blocks.
     fn items(&mut self, items: &[Item]) {
-        let mut tests: Vec<(&String, &Block, Span)> = Vec::new();
-        for item in items {
+        let mut tests: Vec<(&String, &Block, Span, (usize, usize))> = Vec::new();
+        for (i, item) in items.iter().enumerate() {
             if let ItemKind::Test { name, body } = &item.kind {
-                tests.push((name, body, item.span));
+                // Tests are emitted after their siblings, so their comments wait too.
+                let lo = if i > 0 { items[i - 1].span.end } else { 0 };
+                let hi = items.get(i + 1).map(|n| n.span.start).unwrap_or(usize::MAX);
+                self.set_state(lo, item.span.end, State::Waiting, State::Held);
+                // Comments after the last statement belong to the test only
+                // while they are indented deeper than the `test` line.
+                let test_col = self.col(item.span.start);
+                for p in &mut self.comments {
+                    let c = &p.comment;
+                    if c.span.start >= item.span.end && c.span.start < hi {
+                        if !(c.own_line && c.col > test_col) {
+                            break;
+                        }
+                        p.state = State::Held;
+                    }
+                }
+                tests.push((name, body, item.span, (lo, hi)));
                 continue;
             }
-            self.blank_line();
+            // Keep the source's grouping: `use` lines stay together.
+            if i == 0 || self.gap_before(items[i - 1].span.end, item.span.start, true) {
+                self.blank_line();
+            } else {
+                self.fresh_line();
+            }
+            self.comments_before(item.span.start);
             self.item(item);
+            self.trailing_comment(item.span.end);
         }
         if tests.is_empty() {
             return;
@@ -219,13 +373,16 @@ impl Emitter {
         self.nl();
         self.w("use super::*;");
         let mut used: Vec<String> = Vec::new();
-        for (name, body, span) in tests {
+        for (name, body, span, (lo, hi)) in tests {
             let mut fn_name = slug(name);
             while used.contains(&fn_name) {
                 fn_name.push('_');
             }
             used.push(fn_name.clone());
             self.blank_line();
+            self.set_state(lo, hi, State::Held, State::Waiting);
+            self.comments_before(span.start);
+            self.fresh_line();
             let start = self.out.len();
             self.w("#[test]");
             self.nl();
@@ -243,22 +400,7 @@ impl Emitter {
     }
 
     fn item(&mut self, item: &Item) {
-        // `#[derive]` must come before attributes that belong to the derives
-        // (such as `#[serde(...)]`), so it goes right after the doc comments.
-        let derives: &[String] = match &item.kind {
-            ItemKind::Struct(s) => &s.derives,
-            ItemKind::Enum(e) => &e.derives,
-            _ => &[],
-        };
-        let docs = item.meta.iter().take_while(|m| matches!(m, Meta::Doc { .. })).count();
-        self.metas(&item.meta[..docs]);
-        if !derives.is_empty() {
-            self.fresh_line();
-            self.w("#[derive(");
-            self.w(&derives.join(", "));
-            self.w(")]");
-        }
-        self.metas(&item.meta[docs..]);
+        self.metas(&item.meta);
         self.fresh_line();
         let start = self.out.len();
         let vis = if item.vis.is_empty() { String::new() } else { format!("{} ", item.vis) };
@@ -391,7 +533,9 @@ impl Emitter {
             } else {
                 self.nl();
             }
+            self.comments_before(item.span.start);
             self.item(item);
+            self.trailing_comment(item.span.end);
         }
         self.indent -= 1;
         self.nl();
@@ -477,10 +621,12 @@ impl Emitter {
         self.w(" {");
         self.indent += 1;
         for f in fields {
+            self.comments_before(f.span.start);
             self.metas(&f.meta);
             self.nl();
             self.field(f);
             self.w(",");
+            self.trailing_comment(f.span.end);
         }
         self.indent -= 1;
         self.nl();
@@ -546,6 +692,7 @@ impl Emitter {
         self.w(" {");
         self.indent += 1;
         for v in &e.variants {
+            self.comments_before(v.span.start);
             self.metas(&v.meta);
             self.nl();
             self.w(&v.name);
@@ -559,6 +706,7 @@ impl Emitter {
                 self.expr(d, Ctx::Value);
             }
             self.w(",");
+            self.trailing_comment(v.span.end);
         }
         self.indent -= 1;
         self.nl();
@@ -591,7 +739,9 @@ impl Emitter {
                 } else {
                     self.nl();
                 }
+                self.comments_before(item.span.start);
                 self.item(item);
+                self.trailing_comment(item.span.end);
             }
             self.indent -= 1;
             self.nl();
@@ -1024,9 +1174,17 @@ impl Emitter {
         let saved = std::mem::take(&mut self.cond_depth);
         let n = b.stmts.len();
         for (i, s) in b.stmts.iter().enumerate() {
-            self.nl();
+            // Keep the blank lines that separate groups of statements.
+            if i > 0 && self.gap_before(b.stmts[i - 1].span.end, s.span.start, false) {
+                self.blank_line();
+            }
+            self.comments_before(s.span.start);
+            self.fresh_line();
             self.stmt(s, i == n - 1 && ctx == Ctx::Value);
+            self.trailing_comment(s.span.end);
         }
+        let block_col = self.col(b.stmts[0].span.start);
+        self.comments_at_block_end(b.stmts[n - 1].span.end, block_col);
         self.cond_depth = saved;
         self.scopes.pop();
         self.indent -= 1;
@@ -1383,6 +1541,7 @@ impl Emitter {
                 self.indent += 1;
                 let saved = std::mem::take(&mut self.cond_depth);
                 for arm in arms {
+                    self.comments_before(arm.pat.span.start);
                     self.metas(&arm.meta);
                     self.nl();
                     self.scopes.push();
@@ -1405,6 +1564,7 @@ impl Emitter {
                             self.w(",");
                         }
                     }
+                    self.trailing_comment(arm.body.span.end);
                     self.scopes.pop();
                 }
                 self.cond_depth = saved;

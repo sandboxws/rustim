@@ -6,6 +6,7 @@
 
 pub mod ast;
 pub mod emit;
+pub mod fmt;
 pub mod lexer;
 pub mod parser;
 pub mod resolve;
@@ -23,7 +24,7 @@ pub struct Output {
 
 /// Compile Rustim source to Rust source.
 pub fn compile(src: &str) -> Result<Output, Diag> {
-    let file = parser::parse(src)?;
-    let (rust, map) = emit::emit(&file)?;
+    let (file, comments) = parser::parse_with_comments(src)?;
+    let (rust, map) = emit::emit_with_comments(&file, src, comments)?;
     Ok(Output { rust, map })
 }

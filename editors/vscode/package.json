@@ -1,0 +1,46 @@
+{
+  "name": "rustim",
+  "displayName": "Rustim",
+  "description": "Syntax highlighting for Rustim (.rim), an indentation-based syntax for Rust",
+  "version": "0.1.0",
+  "publisher": "rustim",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "rustim",
+        "aliases": [
+          "Rustim",
+          "rim"
+        ],
+        "extensions": [
+          ".rim"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "rustim",
+        "scopeName": "source.rustim",
+        "path": "./syntaxes/rustim.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.rust": "rust"
+        }
+      }
+    ],
+    "configurationDefaults": {
+      "[rustim]": {
+        "editor.tabSize": 2,
+        "editor.insertSpaces": true,
+        "editor.detectIndentation": false
+      }
+    }
+  }
+}

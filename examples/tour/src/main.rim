@@ -17,11 +17,13 @@ type Callback[a] = Box[dyn Fn(&str) -> usize + a]
 // ---- structs ----
 
 /// A tuple struct.
-struct Meters(f64) derive Debug, Clone, Copy, PartialEq, PartialOrd
+@derive(Debug, Clone, Copy, PartialEq, PartialOrd)
+struct Meters(f64)
 
 struct Marker
 
-pub struct Config derive Debug, Clone
+@derive(Debug, Clone)
+pub struct Config
   pub name: String
   pub(crate) retries: u32
   verbose: bool
@@ -41,7 +43,8 @@ pub struct Config derive Debug, Clone
 
 // ---- enums ----
 
-enum Level derive Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord
+@derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)
+enum Level
   Low = 1
   Mid = 5
   High = 10
@@ -52,7 +55,8 @@ enum Level derive Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord
       4 | 5 | 6 -> Level.Mid
       _ -> Level.High
 
-enum Expr derive Debug
+@derive(Debug)
+enum Expr
   Num(f64)
   Neg(Box[Expr])
   Bin { op: char, lhs: Box[Expr], rhs: Box[Expr] }
