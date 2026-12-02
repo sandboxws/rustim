@@ -12,9 +12,9 @@ pub struct BuildResult {
     pub executables: Vec<(String, PathBuf)>,
 }
 
-/// Run `cargo <args> --message-format=json` in `shadow`, handing each rustc
+/// Run `cargo <args> --message-format=json` in the directory `shadow`, handing each rustc
 /// diagnostic to `on_message` as it arrives.
-pub fn run(shadow: &Path, args: &[&str], on_message: &mut dyn FnMut(&Value)) -> Result<BuildResult, String> {
+pub fn run(shadow: &Path, args: &[String], on_message: &mut dyn FnMut(&Value)) -> Result<BuildResult, String> {
     let mut child = Command::new("cargo")
         .args(args)
         .arg("--message-format=json")
@@ -28,7 +28,8 @@ pub fn run(shadow: &Path, args: &[&str], on_message: &mut dyn FnMut(&Value)) -> 
     for line in BufReader::new(stdout).lines() {
         let Ok(line) = line else { break };
         let Ok(json) = serde_json::from_str::<Value>(&line) else {
-            println!("{line}");
+            // Not on stdout, which the language server uses for its protocol.
+            eprintln!("{line}");
             continue;
         };
         match json["reason"].as_str() {

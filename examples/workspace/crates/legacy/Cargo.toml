@@ -1,0 +1,4 @@
+[package]
+name = "legacy"
+version.workspace = true
+edition.workspace = true

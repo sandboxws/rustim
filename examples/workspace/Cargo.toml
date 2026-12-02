@@ -1,0 +1,13 @@
+# A Cargo workspace of Rustim packages. `rim` builds all of them together:
+# run `rim run`, `rim test` or `rim build -p shapes` here or in any member.
+
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+shapes = { path = "crates/shapes" }

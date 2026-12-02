@@ -85,14 +85,16 @@ cd hello
 rim run
 ```
 
-A Rustim project is an ordinary Cargo package whose sources end in `.rim`.
-Add dependencies to `Cargo.toml` as you would in Rust.
+A Rustim project is an ordinary Cargo package, or a workspace of them, whose
+sources end in `.rim`. Add dependencies to `Cargo.toml` as you would in Rust.
+In a workspace, `-p <name>` and `--workspace` choose packages as in cargo.
 
 | Command | What it does |
 |---|---|
 | `rim new <name> [--lib]` | create a project |
 | `rim run`, `rim build`, `rim check` | as in cargo |
 | `rim test` | run `test` blocks |
+| `rim lsp` | the language server for editors |
 | `rim fmt` | format `.rim` files |
 | `rim emit <file>` | print the Rust generated for one file |
 | `rim eject <dir>` | write the project out as a plain Rust crate |
@@ -124,12 +126,19 @@ error[E0382]: borrow of moved value: `name`
 
 ## Editor support
 
-`editors/vscode` has a VS Code extension with syntax highlighting. Install it
-from this repository with:
+`rim lsp` is a language server: syntax errors as you type, rustc's errors on
+save, formatting, the outline, and (through rust-analyzer, on the generated
+Rust) hover, go to definition, find references and completion.
+
+`editors/vscode` is the VS Code extension, with syntax highlighting and the
+client for the server:
 
 ```
-ln -s "$(pwd)/editors/vscode" ~/.vscode/extensions/rustim-0.1.0
+cd editors/vscode && npm install
+ln -s "$(pwd)" ~/.vscode/extensions/rustim-0.1.0
 ```
+
+[editors/README.md](editors/README.md) has the setup for Neovim and Helix.
 
 ## Examples
 
@@ -145,19 +154,20 @@ Each directory in [examples/](examples) is a runnable project
 | `errors` | `T ! E`, `?`, custom error types |
 | `json` | crates.io dependencies: serde derive and `serde_json` |
 | `mixed` | `.rim` and `.rs` modules in one crate, and a `rust` block |
+| `workspace` | a Cargo workspace: two Rustim packages and a plain Rust one |
 | `tour` | most of the language in one file |
 
 ## How it works
 
 `.rim` source goes through a hand-written lexer and parser, then an emitter
 that writes Rust and records where each piece came from. `rim build` writes
-the result as a shadow Cargo package under `target/rim/`, runs cargo there,
+the result as a shadow copy of the package or workspace under `target/rim/`, runs cargo there,
 and translates the locations in rustc's diagnostics back to the `.rim` files.
 
 ```
 crates/rustim   the compiler as a library: lexer, parser, emitter, source map
-crates/rim      the command line tool
-editors/vscode  syntax highlighting for VS Code
+crates/rim      the command line tool and the language server
+editors/        the VS Code extension, and setup for other editors
 docs/spec.md    language reference
 examples/       runnable projects
 tests/golden/   .rim inputs with their expected .rs output
@@ -168,11 +178,10 @@ example, so the first run downloads the `json` example's dependencies.
 
 ## Status
 
-Version 0.1. The compiler covers the language described in the spec, and
-there is a formatter and syntax highlighting. There is no language server
-yet, and Cargo workspaces are not supported. Section 13 of the spec lists the
-known rough edges; anything without a Rustim spelling can go in a `rust`
-block.
+Version 0.1. The compiler covers the language described in the spec, Cargo
+workspaces build as they do in Rust, and there is a formatter, a language
+server and syntax highlighting. Section 13 of the spec lists the known rough
+edges; anything without a Rustim spelling can go in a `rust` block.
 
 ## Related work
 

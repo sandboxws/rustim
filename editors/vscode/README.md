@@ -1,20 +1,47 @@
 # Rustim for VS Code
 
-Syntax highlighting, comment toggling, bracket matching and indentation rules
-for Rustim (`.rim`) files. Raw `rust` blocks and raw macro bodies are
-highlighted as Rust.
+For Rustim (`.rim`) files:
+
+- syntax highlighting, comment toggling, bracket matching and indentation
+  rules. Raw `rust` blocks and raw macro bodies are highlighted as Rust;
+- through the language server (`rim lsp`): syntax errors as you type, rustc's
+  errors and warnings on save, formatting, the outline, and with
+  rust-analyzer installed, hover, go to definition, find references and
+  completion.
 
 ## Install from this repository
 
-```
-ln -s "$(pwd)/editors/vscode" ~/.vscode/extensions/rustim-0.1.0
-```
-
-Then reload VS Code. To build an installable package instead:
+The language server is part of `rim`, so install that first
+(`cargo install --path crates/rim`). Then:
 
 ```
-cd editors/vscode && npx @vscode/vsce package && code --install-extension rustim-0.1.0.vsix
+cd editors/vscode
+npm install
+ln -s "$(pwd)" ~/.vscode/extensions/rustim-0.1.0
 ```
+
+and reload VS Code. `npm install` fetches the one dependency, the library VS
+Code extensions use to talk to a language server. To build an installable
+package instead:
+
+```
+cd editors/vscode && npm install && npx @vscode/vsce package && code --install-extension rustim-0.1.0.vsix
+```
+
+## Settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `rustim.server.path` | `rim` | the `rim` program to run as the server |
+| `rustim.rustAnalyzer.enable` | `true` | use rust-analyzer for hover, definitions and completion |
+| `rustim.rustAnalyzer.path` | empty | the rust-analyzer to use; empty means the one on `PATH` |
+
+"Rustim: Restart Language Server" in the command palette restarts the server,
+which is needed after adding or removing a member of a Cargo workspace.
+
+Without `rim` on the path the extension still highlights; it shows one
+warning that the server could not be started.
 
 The grammar in `syntaxes/rustim.tmLanguage.json` is a standard TextMate
-grammar, so it also works in other editors that read that format.
+grammar, so it also works in other editors that read that format. For other
+editors see [../README.md](../README.md).

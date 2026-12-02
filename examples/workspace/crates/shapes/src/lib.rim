@@ -1,0 +1,29 @@
+//! A library written in Rustim, used by the other members of the workspace.
+
+use std.f64.consts.PI
+
+@derive(Debug, Clone, PartialEq)
+pub enum Shape
+  Circle { radius: f64 }
+  Rect { width: f64, height: f64 }
+
+  pub fn area(self) -> f64
+    match self
+      Shape.Circle { radius } -> PI * radius * radius
+      Shape.Rect { width, height } -> width * height
+
+  pub fn name(self) -> &static str
+    match self
+      Shape.Circle { .. } -> "circle"
+      Shape.Rect { .. } -> "rectangle"
+
+/// The shape with the largest area, if there is one.
+pub fn largest(shapes: &[Shape]) -> &Shape?
+  shapes.iter().max_by((a, b) => a.area().total_cmp(&b.area()))
+
+test "a square beats a small circle"
+  let shapes = vec(Shape.Circle { radius: 0.5 }, Shape.Rect { width: 2.0, height: 2.0 })
+  assert_eq(largest(&shapes).map(s => s.name()), Some("rectangle"))
+
+test "nothing is largest in an empty list"
+  assert(largest(&[]).is_none())

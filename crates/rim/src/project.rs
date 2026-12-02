@@ -1,12 +1,14 @@
-//! Turns a Rustim project into an ordinary Cargo package.
+//! Turns a Rustim project into an ordinary Cargo project.
 //!
-//! A Rustim project is a normal Cargo package whose sources are `.rim` files.
-//! Building it means writing a "shadow" package (by default in `target/rim/`)
-//! where every `.rim` file has become a `.rs` file, and running cargo there.
+//! A Rustim project is a normal Cargo package, or a workspace of packages,
+//! whose sources are `.rim` files. Building it means writing a "shadow" copy
+//! (by default in `target/rim/`) where every `.rim` file has become a `.rs`
+//! file, and running cargo there. The shadow copy mirrors the layout of the
+//! project, so paths between the packages of a workspace stay as written.
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use rustim::SourceMap;
 use toml_edit::{DocumentMut, Item, TableLike};
@@ -14,18 +16,52 @@ use toml_edit::{DocumentMut, Item, TableLike};
 /// The directories of a package that hold source files.
 const SOURCE_DIRS: &[&str] = &["src", "tests", "examples", "benches"];
 
+/// Where Rustim packages from outside the project are placed in the shadow copy.
+const EXTERNAL_DIR: &str = "path-deps";
+
 pub struct Generated {
-    /// Path of the generated file relative to the shadow package, e.g. `src/main.rs`.
+    /// Path of the generated file relative to the shadow root, e.g. `src/main.rs`.
     pub rs_rel: PathBuf,
-    /// Path of the `.rim` file as shown to the user.
+    /// Path of the `.rim` file as shown to the user, relative to the project root.
     pub display_path: String,
+    /// Where the `.rim` file is.
+    pub rim_path: PathBuf,
     pub source: String,
+    /// The Rust it was translated to, as rustc sees it.
+    pub rust: String,
     pub map: SourceMap,
+}
+
+/// A directory with a `Cargo.toml`: a package, or the root of a workspace.
+#[derive(Clone)]
+pub struct Unit {
+    /// Where it really is.
+    pub dir: PathBuf,
+    /// Where it goes, relative to the shadow root.
+    pub shadow_rel: PathBuf,
+    /// The package name. `None` for a workspace root that is not a package.
+    pub name: Option<String>,
+}
+
+/// The packages that are built together.
+#[derive(Clone)]
+pub struct Layout {
+    /// The workspace root, or the directory of a package that stands alone.
+    pub root: PathBuf,
+    /// The root comes first, then the workspace members, then Rustim packages
+    /// outside the root that are used through a `path` dependency.
+    pub units: Vec<Unit>,
+    /// The unit the command was started in.
+    pub start: usize,
 }
 
 pub struct Project {
     pub root: PathBuf,
     pub shadow: PathBuf,
+    /// The directory in the shadow copy that cargo runs in.
+    pub cwd: PathBuf,
+    /// The name of the package the command was started in, if it was in one.
+    pub package: Option<String>,
     pub files: Vec<Generated>,
 }
 
@@ -33,12 +69,45 @@ impl Project {
     /// Find the generated file that rustc calls `file_name`.
     pub fn generated(&self, file_name: &str) -> Option<&Generated> {
         let path = Path::new(file_name);
+        // rustc names files relative to the directory cargo ran it in: the
+        // shadow root for workspace members, and absolute otherwise.
         let rel = path.strip_prefix(&self.shadow).unwrap_or(path);
         self.files.iter().find(|g| g.rs_rel == rel)
     }
 }
 
 pub type Failure = String;
+
+/// Called for each `.rim` file that does not parse, with the file's path,
+/// the path to show, its text and the error.
+pub type OnSyntaxError<'a> = &'a mut dyn FnMut(&Path, &str, &str, &rustim::Diag);
+
+impl Layout {
+    /// The unit that the file at `path` belongs to: the deepest one above it.
+    fn unit_of(&self, path: &Path) -> Option<&Unit> {
+        self.units.iter().filter(|u| path.starts_with(&u.dir)).max_by_key(|u| u.dir.components().count())
+    }
+
+    /// Where the Rust generated for a `.rim` file is written in the shadow copy.
+    pub fn shadow_path(&self, shadow: &Path, rim: &Path) -> Option<PathBuf> {
+        let unit = self.unit_of(rim)?;
+        Some(shadow.join(&unit.shadow_rel).join(rim.strip_prefix(&unit.dir).ok()?).with_extension("rs"))
+    }
+
+    /// The project file that a file in the shadow copy stands for: the
+    /// `.rim` file it was generated from, or the file it is a copy of.
+    pub fn source_path(&self, shadow: &Path, file: &Path) -> Option<PathBuf> {
+        let rel = file.strip_prefix(shadow).ok()?;
+        let unit = self
+            .units
+            .iter()
+            .filter(|u| rel.starts_with(&u.shadow_rel))
+            .max_by_key(|u| u.shadow_rel.components().count())?;
+        let real = unit.dir.join(rel.strip_prefix(&unit.shadow_rel).ok()?);
+        let rim = real.with_extension("rim");
+        if rim.is_file() { Some(rim) } else { real.is_file().then_some(real) }
+    }
+}
 
 /// Walk up from `start` to the nearest directory holding a `Cargo.toml`.
 pub fn find_root(start: &Path) -> Result<PathBuf, Failure> {
@@ -60,6 +129,264 @@ pub fn find_root(start: &Path) -> Result<PathBuf, Failure> {
     }
 }
 
+/// Resolve `.` and `..` without touching the file system.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The path that leads from the directory `from` to `to`. Both are absolute.
+fn relative(from: &Path, to: &Path) -> PathBuf {
+    let from: Vec<Component> = from.components().collect();
+    let to: Vec<Component> = to.components().collect();
+    let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut out = PathBuf::new();
+    for _ in shared..from.len() {
+        out.push("..");
+    }
+    for part in &to[shared..] {
+        out.push(part);
+    }
+    out
+}
+
+fn path_text(path: &Path) -> String {
+    let text = path.display().to_string().replace('\\', "/");
+    if text.is_empty() { ".".to_string() } else { text }
+}
+
+fn load(dir: &Path) -> Result<DocumentMut, Failure> {
+    let path = dir.join("Cargo.toml");
+    let text = fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    text.parse().map_err(|e| format!("invalid {}: {e}", path.display()))
+}
+
+/// Call `f` on every `path = "..."` of a dependency in a manifest.
+fn visit_paths(doc: &mut DocumentMut, f: &mut dyn FnMut(&mut Item)) {
+    fn dependencies(table: &mut dyn TableLike, f: &mut dyn FnMut(&mut Item)) {
+        for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+            let Some(deps) = table.get_mut(section).and_then(|i| i.as_table_like_mut()) else { continue };
+            for (_, dep) in deps.iter_mut() {
+                if let Some(path) = dep.as_table_like_mut().and_then(|d| d.get_mut("path")) {
+                    f(path);
+                }
+            }
+        }
+    }
+    dependencies(doc.as_table_mut(), f);
+    if let Some(workspace) = doc.get_mut("workspace").and_then(|i| i.as_table_like_mut()) {
+        dependencies(workspace, f);
+    }
+    if let Some(targets) = doc.get_mut("target").and_then(|i| i.as_table_like_mut()) {
+        for (_, target) in targets.iter_mut() {
+            if let Some(t) = target.as_table_like_mut() {
+                dependencies(t, f);
+            }
+        }
+    }
+    if let Some(patches) = doc.get_mut("patch").and_then(|i| i.as_table_like_mut()) {
+        for (_, registry) in patches.iter_mut() {
+            let Some(registry) = registry.as_table_like_mut() else { continue };
+            for (_, dep) in registry.iter_mut() {
+                if let Some(path) = dep.as_table_like_mut().and_then(|d| d.get_mut("path")) {
+                    f(path);
+                }
+            }
+        }
+    }
+}
+
+/// The directories that the `path` dependencies of a manifest point at.
+fn path_dependencies(dir: &Path, doc: &DocumentMut) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    visit_paths(&mut doc.clone(), &mut |item| {
+        if let Some(p) = item.as_str() {
+            found.push(normalize(&dir.join(p)));
+        }
+    });
+    found
+}
+
+fn strings(item: Option<&Item>) -> Vec<String> {
+    item.and_then(|i| i.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+/// Whether `name` matches `pattern`, where `*` stands for any run of
+/// characters and `?` for one.
+fn wildcard(pattern: &str, name: &str) -> bool {
+    let (p, n): (Vec<char>, Vec<char>) = (pattern.chars().collect(), name.chars().collect());
+    let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
+    while j < n.len() {
+        if i < p.len() && (p[i] == '?' || p[i] == n[j]) {
+            i += 1;
+            j += 1;
+        } else if i < p.len() && p[i] == '*' {
+            star = Some(i);
+            mark = j;
+            i += 1;
+        } else if let Some(s) = star {
+            i = s + 1;
+            mark += 1;
+            j = mark;
+        } else {
+            return false;
+        }
+    }
+    p[i..].iter().all(|c| *c == '*')
+}
+
+/// The directories a `members` entry such as `crates/*` stands for.
+fn expand(root: &Path, pattern: &str) -> Vec<PathBuf> {
+    let mut dirs = vec![root.to_path_buf()];
+    for part in Path::new(pattern).components() {
+        let Component::Normal(part) = part else {
+            dirs = dirs.iter().map(|d| normalize(&d.join(part))).collect();
+            continue;
+        };
+        let part = part.to_string_lossy();
+        if !part.contains(['*', '?']) {
+            dirs = dirs.iter().map(|d| d.join(&*part)).collect();
+            continue;
+        }
+        let mut next = Vec::new();
+        for dir in &dirs {
+            let Ok(entries) = fs::read_dir(dir) else { continue };
+            let mut matched: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| wildcard(&part, &n.to_string_lossy())))
+                .collect();
+            matched.sort();
+            next.extend(matched);
+        }
+        dirs = next;
+    }
+    dirs.retain(|d| d.join("Cargo.toml").is_file());
+    dirs
+}
+
+/// The members of the workspace rooted at `root`, not counting the root.
+/// As in cargo, these are the `members` entries and every `path` dependency
+/// that lives under the root, without what `exclude` names.
+fn members(root: &Path, doc: &DocumentMut) -> Result<Vec<PathBuf>, Failure> {
+    let workspace = doc.get("workspace");
+    let excluded: Vec<PathBuf> = strings(workspace.and_then(|w| w.get("exclude")))
+        .iter()
+        .map(|e| normalize(&root.join(e)))
+        .collect();
+    let allowed = |dir: &Path| dir != root && dir.starts_with(root) && !excluded.iter().any(|e| dir.starts_with(e));
+
+    let mut found: Vec<PathBuf> = Vec::new();
+    for pattern in strings(workspace.and_then(|w| w.get("members"))) {
+        let dirs = expand(root, &pattern);
+        if dirs.is_empty() && !pattern.contains(['*', '?']) {
+            return Err(format!("workspace member `{pattern}` has no Cargo.toml"));
+        }
+        for dir in dirs {
+            if allowed(&dir) && !found.contains(&dir) {
+                found.push(dir);
+            }
+        }
+    }
+    let mut pending = path_dependencies(root, doc);
+    let mut next = 0;
+    loop {
+        for dir in std::mem::take(&mut pending) {
+            if allowed(&dir) && dir.join("Cargo.toml").is_file() && !found.contains(&dir) {
+                found.push(dir);
+            }
+        }
+        let Some(dir) = found.get(next) else { break };
+        pending = path_dependencies(dir, &load(dir)?);
+        next += 1;
+    }
+    Ok(found)
+}
+
+/// The root of the workspace that the package in `dir` belongs to, or `dir`
+/// itself if it stands alone.
+fn workspace_root(dir: &Path, doc: &DocumentMut) -> Result<PathBuf, Failure> {
+    if doc.get("workspace").is_some() {
+        return Ok(dir.to_path_buf());
+    }
+    if let Some(p) = doc.get("package").and_then(|p| p.get("workspace")).and_then(|w| w.as_str()) {
+        return Ok(normalize(&dir.join(p)));
+    }
+    let mut parent = dir.parent();
+    while let Some(up) = parent {
+        if up.join("Cargo.toml").is_file() {
+            let up_doc = load(up)?;
+            if up_doc.get("workspace").is_some() {
+                // A workspace above that does not list this package is not
+                // its workspace: the package is built on its own.
+                let is_member = members(up, &up_doc)?.iter().any(|m| m == dir);
+                return Ok(if is_member { up.to_path_buf() } else { dir.to_path_buf() });
+            }
+        }
+        parent = up.parent();
+    }
+    Ok(dir.to_path_buf())
+}
+
+fn has_rim_sources(dir: &Path) -> bool {
+    !rim_files_in(dir).is_empty()
+}
+
+fn package_name(doc: &DocumentMut) -> Option<String> {
+    doc.get("package")?.get("name")?.as_str().map(str::to_string)
+}
+
+/// Work out which packages are built together with the one at `start`.
+pub fn layout(start: &Path) -> Result<Layout, Failure> {
+    let dir = find_root(start)?;
+    let doc = load(&dir)?;
+    let root = workspace_root(&dir, &doc)?;
+    let root_doc = if root == dir { doc } else { load(&root)? };
+
+    let mut units = vec![Unit { dir: root.clone(), shadow_rel: PathBuf::new(), name: package_name(&root_doc) }];
+    for member in members(&root, &root_doc)? {
+        let name = package_name(&load(&member)?);
+        units.push(Unit { shadow_rel: member.strip_prefix(&root).unwrap().to_path_buf(), dir: member, name });
+    }
+    let Some(start) = units.iter().position(|u| u.dir == dir) else {
+        return Err(format!("{} is not a member of the workspace at {}", dir.display(), root.display()));
+    };
+
+    // Rustim packages outside the root cannot be used where they are, since
+    // cargo needs their Rust. They get a place of their own in the shadow copy.
+    let mut next = 0;
+    while next < units.len() {
+        let unit_dir = units[next].dir.clone();
+        next += 1;
+        for dep in path_dependencies(&unit_dir, &load(&unit_dir)?) {
+            if units.iter().any(|u| u.dir == dep) || !dep.join("Cargo.toml").is_file() || !has_rim_sources(&dep) {
+                continue;
+            }
+            let base = dep.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "package".into());
+            let mut slot = Path::new(EXTERNAL_DIR).join(&base);
+            let mut n = 2;
+            while units.iter().any(|u| u.shadow_rel == slot) {
+                slot = Path::new(EXTERNAL_DIR).join(format!("{base}-{n}"));
+                n += 1;
+            }
+            let name = package_name(&load(&dep)?);
+            units.push(Unit { dir: dep, shadow_rel: slot, name });
+        }
+    }
+    Ok(Layout { root, units, start })
+}
+
 fn write_if_changed(path: &Path, contents: &[u8]) -> Result<(), Failure> {
     if fs::read(path).map(|old| old == contents).unwrap_or(false) {
         return Ok(());
@@ -76,22 +403,38 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     entries.sort();
     for path in entries {
         if path.is_dir() {
-            walk(&path, out);
+            // A directory with its own manifest is another package.
+            if !path.join("Cargo.toml").is_file() {
+                walk(&path, out);
+            }
         } else {
             out.push(path);
         }
     }
 }
 
-/// Every `.rim` file of the project at `root`.
-pub fn rim_files(root: &Path) -> Vec<PathBuf> {
+/// Every `.rim` file of the package in `dir`.
+fn rim_files_in(dir: &Path) -> Vec<PathBuf> {
     let mut all = Vec::new();
-    for dir in SOURCE_DIRS {
-        walk(&root.join(dir), &mut all);
+    for sources in SOURCE_DIRS {
+        walk(&dir.join(sources), &mut all);
     }
-    all.push(root.join("build.rim"));
+    all.push(dir.join("build.rim"));
     all.retain(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("rim"));
     all
+}
+
+/// The `.rim` files a command started in `layout.start` applies to: those of
+/// that package, or of every member when started at the workspace root.
+pub fn rim_files(layout: &Layout) -> Vec<PathBuf> {
+    let externals = Path::new(EXTERNAL_DIR);
+    layout
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(i, u)| if layout.start == 0 { !u.shadow_rel.starts_with(externals) } else { *i == layout.start })
+        .flat_map(|(_, u)| rim_files_in(&u.dir))
+        .collect()
 }
 
 /// Format generated Rust for people to read.
@@ -136,34 +479,88 @@ fn rustfmt(rust: &str) -> Option<String> {
     }
 }
 
-/// Generate the shadow package for the project at `root` into `shadow`.
+/// Generate the shadow copy of the project into `shadow`.
 ///
-/// With `eject` set the output is meant to be kept: the Rust is formatted and
-/// the manifest is not marked as its own workspace.
-pub fn generate(root: &Path, shadow: &Path, eject: bool) -> Result<Project, Vec<Failure>> {
+/// With `eject` set the output is meant to be kept: the Rust is formatted,
+/// other files are copied instead of linked, and a package that stands alone
+/// is not marked as its own workspace.
+pub fn generate(
+    layout: &Layout,
+    shadow: &Path,
+    eject: bool,
+    on_syntax_error: OnSyntaxError,
+) -> Result<Project, Vec<Failure>> {
     let mut failures = Vec::new();
     let mut files = Vec::new();
-    let mut expected: HashSet<PathBuf> = HashSet::new();
-
-    let mut sources = Vec::new();
-    for dir in SOURCE_DIRS {
-        walk(&root.join(dir), &mut sources);
-    }
-    for extra in ["build.rim", "build.rs"] {
-        let p = root.join(extra);
-        if p.is_file() {
-            sources.push(p);
+    for index in 0..layout.units.len() {
+        let unit = &layout.units[index];
+        let unit_shadow = shadow.join(&unit.shadow_rel);
+        if unit.name.is_some() {
+            sources(layout, unit, shadow, eject, &mut files, &mut failures, on_syntax_error);
+        }
+        other_files(layout, unit, shadow, eject, &mut failures);
+        match manifest(layout, index, shadow, eject) {
+            Ok(text) => {
+                if let Err(e) = write_if_changed(&unit_shadow.join("Cargo.toml"), text.as_bytes()) {
+                    failures.push(e);
+                }
+            }
+            Err(e) => failures.push(e),
         }
     }
 
-    for path in &sources {
-        let rel = path.strip_prefix(root).unwrap().to_path_buf();
-        let display = rel.display().to_string();
+    let lock = layout.root.join("Cargo.lock");
+    if lock.is_file()
+        && let Ok(bytes) = fs::read(&lock)
+    {
+        let _ = write_if_changed(&shadow.join("Cargo.lock"), &bytes);
+    }
+
+    if failures.is_empty() {
+        let start = &layout.units[layout.start];
+        Ok(Project {
+            root: layout.root.clone(),
+            shadow: shadow.to_path_buf(),
+            cwd: shadow.join(&start.shadow_rel),
+            package: start.name.clone(),
+            files,
+        })
+    } else {
+        Err(failures)
+    }
+}
+
+/// Write the sources of one package: `.rim` files compiled, the rest copied.
+fn sources(
+    layout: &Layout,
+    unit: &Unit,
+    shadow: &Path,
+    eject: bool,
+    files: &mut Vec<Generated>,
+    failures: &mut Vec<Failure>,
+    on_syntax_error: OnSyntaxError,
+) {
+    let unit_shadow = shadow.join(&unit.shadow_rel);
+    let mut expected: HashSet<PathBuf> = HashSet::new();
+    let mut found = Vec::new();
+    for dir in SOURCE_DIRS {
+        walk(&unit.dir.join(dir), &mut found);
+    }
+    for extra in ["build.rim", "build.rs"] {
+        let p = unit.dir.join(extra);
+        if p.is_file() {
+            found.push(p);
+        }
+    }
+
+    for path in &found {
+        let rel = path.strip_prefix(&unit.dir).unwrap().to_path_buf();
+        let display = path_text(&relative(&layout.root, path));
         if path.extension().and_then(|e| e.to_str()) != Some("rim") {
             // Hand-written Rust and other assets are carried over unchanged.
             match fs::read(path) {
                 Ok(bytes) => {
-                    if let Err(e) = write_if_changed(&shadow.join(&rel), &bytes) {
+                    if let Err(e) = write_if_changed(&unit_shadow.join(&rel), &bytes) {
                         failures.push(e);
                     }
                     expected.insert(rel);
@@ -173,8 +570,8 @@ pub fn generate(root: &Path, shadow: &Path, eject: bool) -> Result<Project, Vec<
             continue;
         }
         let rs_rel = rel.with_extension("rs");
-        if root.join(&rs_rel).exists() {
-            failures.push(format!("both {display} and {} exist; keep one", rs_rel.display()));
+        if unit.dir.join(&rs_rel).exists() {
+            failures.push(format!("both {display} and its .rs twin exist; keep one"));
             continue;
         }
         let source = match fs::read_to_string(path) {
@@ -187,14 +584,22 @@ pub fn generate(root: &Path, shadow: &Path, eject: bool) -> Result<Project, Vec<
         match rustim::compile(&source) {
             Ok(output) => {
                 let text = if eject { prettify(&output.rust) } else { output.rust };
-                if let Err(e) = write_if_changed(&shadow.join(&rs_rel), text.as_bytes()) {
+                if let Err(e) = write_if_changed(&unit_shadow.join(&rs_rel), text.as_bytes()) {
                     failures.push(e);
                 }
+                let rust = text;
                 expected.insert(rs_rel.clone());
-                files.push(Generated { rs_rel, display_path: display, source, map: output.map });
+                files.push(Generated {
+                    rs_rel: unit.shadow_rel.join(rs_rel),
+                    display_path: display,
+                    rim_path: path.clone(),
+                    source,
+                    rust,
+                    map: output.map,
+                });
             }
             Err(diag) => {
-                crate::report::syntax_error(&display, &source, &diag);
+                on_syntax_error(path, &display, &source, &diag);
                 failures.push(format!("{display} has a syntax error"));
             }
         }
@@ -203,35 +608,96 @@ pub fn generate(root: &Path, shadow: &Path, eject: bool) -> Result<Project, Vec<
     // Remove files left over from sources that no longer exist.
     for dir in SOURCE_DIRS {
         let mut existing = Vec::new();
-        walk(&shadow.join(dir), &mut existing);
+        walk(&unit_shadow.join(dir), &mut existing);
         for path in existing {
-            let rel = path.strip_prefix(shadow).unwrap().to_path_buf();
+            let rel = path.strip_prefix(&unit_shadow).unwrap().to_path_buf();
             if !expected.contains(&rel) {
                 let _ = fs::remove_file(&path);
             }
         }
     }
+}
 
-    match manifest(root, eject) {
-        Ok(text) => {
-            if let Err(e) = write_if_changed(&shadow.join("Cargo.toml"), text.as_bytes()) {
-                failures.push(e);
-            }
+/// Whether a top-level entry of a package is handled elsewhere, or is not
+/// part of the project.
+fn is_special(name: &str) -> bool {
+    matches!(name, "Cargo.toml" | "Cargo.lock" | "target" | ".git" | "build.rim" | "build.rs" | EXTERNAL_DIR)
+        || SOURCE_DIRS.contains(&name)
+}
+
+/// Make everything else in a package's directory (data files, a README, a
+/// toolchain file) reachable from the shadow copy, so that `include_str!`
+/// and build scripts find what they expect. A build links to the originals;
+/// an eject copies them.
+fn other_files(layout: &Layout, unit: &Unit, shadow: &Path, eject: bool, failures: &mut Vec<Failure>) {
+    let unit_shadow = shadow.join(&unit.shadow_rel);
+    let mut expected: HashSet<std::ffi::OsString> = HashSet::new();
+    let entries: Vec<PathBuf> = fs::read_dir(&unit.dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    for path in entries {
+        let Some(name) = path.file_name() else { continue };
+        if is_special(&name.to_string_lossy()) {
+            continue;
         }
-        Err(e) => failures.push(e),
-    }
-
-    let lock = root.join("Cargo.lock");
-    if lock.is_file()
-        && let Ok(bytes) = fs::read(&lock) {
-            let _ = write_if_changed(&shadow.join("Cargo.lock"), &bytes);
+        // Directories that hold other packages, or the output itself, are
+        // real directories in the shadow copy.
+        if layout.units.iter().any(|u| u.dir.starts_with(&path)) || shadow.starts_with(&path) {
+            continue;
         }
-
-    if failures.is_empty() {
-        Ok(Project { root: root.to_path_buf(), shadow: shadow.to_path_buf(), files })
-    } else {
-        Err(failures)
+        let dest = unit_shadow.join(name);
+        let result = if eject { copy_all(&path, &dest) } else { link(&path, &dest) };
+        if let Err(e) = result {
+            failures.push(format!("cannot carry over {}: {e}", path.display()));
+        }
+        expected.insert(name.to_os_string());
     }
+    if eject {
+        return;
+    }
+    // Remove links to things that are gone.
+    let Ok(existing) = fs::read_dir(&unit_shadow) else { return };
+    for entry in existing.flatten() {
+        let is_link = entry.file_type().map(|t| t.is_symlink()).unwrap_or(false);
+        if is_link && !expected.contains(&entry.file_name()) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !from.is_dir() {
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        return fs::copy(from, to).map(|_| ());
+    }
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)?.flatten() {
+        let name = entry.file_name();
+        if name == "target" || name == ".git" {
+            continue;
+        }
+        copy_all(&entry.path(), &to.join(name))?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn link(from: &Path, to: &Path) -> std::io::Result<()> {
+    if fs::read_link(to).is_ok_and(|target| target == from) {
+        return Ok(());
+    }
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if let Ok(meta) = fs::symlink_metadata(to) {
+        if meta.is_dir() { fs::remove_dir_all(to)? } else { fs::remove_file(to)? }
+    }
+    std::os::unix::fs::symlink(from, to)
+}
+
+#[cfg(not(unix))]
+fn link(from: &Path, to: &Path) -> std::io::Result<()> {
+    copy_all(from, to)
 }
 
 /// Copy the lock file cargo wrote in the shadow package back to the project.
@@ -241,74 +707,52 @@ pub fn sync_lock(project: &Project) {
     }
 }
 
-fn absolutize(root: &Path, item: &mut Item) {
-    if let Some(p) = item.as_str() {
-        let path = Path::new(p);
-        if path.is_relative() {
-            *item = toml_edit::value(root.join(path).display().to_string());
-        }
-    }
-}
-
 fn rim_to_rs(item: &mut Item) {
     if let Some(p) = item.as_str()
-        && let Some(stem) = p.strip_suffix(".rim") {
-            *item = toml_edit::value(format!("{stem}.rs"));
-        }
-}
-
-/// Path dependencies are relative to the project, which the shadow package is not.
-fn fix_dependency_tables(root: &Path, table: &mut dyn TableLike) {
-    for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
-        let Some(deps) = table.get_mut(section).and_then(|i| i.as_table_like_mut()) else { continue };
-        for (_, dep) in deps.iter_mut() {
-            if let Some(dep) = dep.as_table_like_mut()
-                && let Some(path) = dep.get_mut("path") {
-                    absolutize(root, path);
-                }
-        }
+        && let Some(stem) = p.strip_suffix(".rim")
+    {
+        *item = toml_edit::value(format!("{stem}.rs"));
     }
 }
 
-fn manifest(root: &Path, eject: bool) -> Result<String, Failure> {
-    let path = root.join("Cargo.toml");
-    let text = fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let mut doc: DocumentMut = text.parse().map_err(|e| format!("invalid Cargo.toml: {e}"))?;
+fn string_array(values: impl IntoIterator<Item = String>) -> Item {
+    let mut array = toml_edit::Array::new();
+    for v in values {
+        array.push(v);
+    }
+    toml_edit::value(array)
+}
 
-    if doc.get("workspace").and_then(|w| w.get("members")).is_some() {
-        return Err("Cargo workspaces are not supported yet: run rim inside a single package".into());
-    }
-    if text.contains("workspace = true") {
-        return Err("settings inherited with `workspace = true` are not supported yet".into());
-    }
+/// The manifest of one unit, as it should read in the shadow copy.
+fn manifest(layout: &Layout, index: usize, shadow: &Path, eject: bool) -> Result<String, Failure> {
+    let unit = &layout.units[index];
+    let unit_shadow = shadow.join(&unit.shadow_rel);
+    let mut doc = load(&unit.dir)?;
 
-    fix_dependency_tables(root, doc.as_table_mut());
-    if let Some(targets) = doc.get_mut("target").and_then(|i| i.as_table_like_mut()) {
-        for (_, target) in targets.iter_mut() {
-            if let Some(t) = target.as_table_like_mut() {
-                fix_dependency_tables(root, t);
-            }
+    // A dependency on a package of the project points at its shadow copy.
+    // Anything else is used where it is.
+    visit_paths(&mut doc, &mut |item| {
+        let Some(written) = item.as_str() else { return };
+        let real = normalize(&unit.dir.join(written));
+        let target = match layout.units.iter().find(|u| u.dir == real) {
+            Some(u) => path_text(&relative(&unit_shadow, &shadow.join(&u.shadow_rel))),
+            None => path_text(&real),
+        };
+        if target != written {
+            *item = toml_edit::value(target);
         }
-    }
-    if let Some(patches) = doc.get_mut("patch").and_then(|i| i.as_table_like_mut()) {
-        for (_, registry) in patches.iter_mut() {
-            let Some(registry) = registry.as_table_like_mut() else { continue };
-            for (_, dep) in registry.iter_mut() {
-                if let Some(path) = dep.as_table_like_mut().and_then(|d| d.get_mut("path")) {
-                    absolutize(root, path);
-                }
-            }
-        }
-    }
+    });
 
     if let Some(package) = doc.get_mut("package").and_then(|i| i.as_table_like_mut())
-        && let Some(build) = package.get_mut("build") {
-            rim_to_rs(build);
-        }
+        && let Some(build) = package.get_mut("build")
+    {
+        rim_to_rs(build);
+    }
     if let Some(lib) = doc.get_mut("lib").and_then(|i| i.as_table_like_mut())
-        && let Some(p) = lib.get_mut("path") {
-            rim_to_rs(p);
-        }
+        && let Some(p) = lib.get_mut("path")
+    {
+        rim_to_rs(p);
+    }
     for section in ["bin", "example", "test", "bench"] {
         if let Some(targets) = doc.get_mut(section).and_then(|i| i.as_array_of_tables_mut()) {
             for t in targets.iter_mut() {
@@ -319,10 +763,33 @@ fn manifest(root: &Path, eject: bool) -> Result<String, Failure> {
         }
     }
 
-    // The shadow package lives under `target/`, possibly inside someone else's
-    // workspace. An empty `[workspace]` table makes it stand alone.
-    if !eject && doc.get("workspace").is_none() {
-        doc["workspace"] = toml_edit::table();
+    if index == 0 {
+        let externals = Path::new(EXTERNAL_DIR);
+        let member_dirs: Vec<&Unit> = layout.units[1..].iter().filter(|u| !u.shadow_rel.starts_with(externals)).collect();
+        if let Some(workspace) = doc.get_mut("workspace").and_then(|i| i.as_table_like_mut()) {
+            // The members are spelled out, so that a pattern cannot pick up
+            // a directory left in the shadow copy by an earlier build.
+            if workspace.contains_key("members") || !member_dirs.is_empty() {
+                workspace.insert("members", string_array(member_dirs.iter().map(|u| path_text(&u.shadow_rel))));
+            }
+            workspace.remove("exclude");
+            let defaults = strings(workspace.get("default-members"));
+            if !defaults.is_empty() {
+                let mut dirs: Vec<String> = Vec::new();
+                for pattern in &defaults {
+                    if normalize(&unit.dir.join(pattern)) == unit.dir {
+                        dirs.push(".".into());
+                    }
+                    dirs.extend(expand(&unit.dir, pattern).iter().map(|d| path_text(&relative(&unit.dir, d))));
+                }
+                dirs.dedup();
+                workspace.insert("default-members", string_array(dirs));
+            }
+        } else if !eject {
+            // The shadow copy lives under `target/`, possibly inside someone
+            // else's workspace. An empty `[workspace]` table makes it stand alone.
+            doc["workspace"] = toml_edit::table();
+        }
     }
     Ok(doc.to_string())
 }

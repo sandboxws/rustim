@@ -1,16 +1,21 @@
 {
   "name": "rustim",
   "displayName": "Rustim",
-  "description": "Syntax highlighting for Rustim (.rim), an indentation-based syntax for Rust",
+  "description": "Rustim (.rim), an indentation-based syntax for Rust: highlighting, errors, formatting, hover, go to definition and completion",
   "version": "0.1.0",
   "publisher": "rustim",
   "license": "MIT",
   "engines": {
-    "vscode": "^1.75.0"
+    "vscode": "^1.82.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Formatters"
   ],
+  "main": "./extension.js",
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
   "contributes": {
     "languages": [
       {
@@ -35,6 +40,32 @@
         }
       }
     ],
+    "commands": [
+      {
+        "command": "rustim.restartServer",
+        "title": "Rustim: Restart Language Server"
+      }
+    ],
+    "configuration": {
+      "title": "Rustim",
+      "properties": {
+        "rustim.server.path": {
+          "type": "string",
+          "default": "rim",
+          "description": "The `rim` program that is run as the language server (`rim lsp`)."
+        },
+        "rustim.rustAnalyzer.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Use rust-analyzer for hover, go to definition, references and completion. Errors, formatting and the outline work without it."
+        },
+        "rustim.rustAnalyzer.path": {
+          "type": "string",
+          "default": "",
+          "description": "The rust-analyzer program to use. Empty: the one on PATH."
+        }
+      }
+    },
     "configurationDefaults": {
       "[rustim]": {
         "editor.tabSize": 2,

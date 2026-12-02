@@ -1,0 +1,5 @@
+Shapes in this workspace:
+  circle: 7.07
+  rectangle: 9
+  circle: 0.2
+largest: rectangle

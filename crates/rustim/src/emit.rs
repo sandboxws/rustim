@@ -482,9 +482,11 @@ impl Emitter {
     }
 
     fn item(&mut self, item: &Item) {
-        self.metas(&item.meta);
+        // The node starts at its attributes, as its span in the source does.
         self.fresh_line();
         let start = self.out.len();
+        self.metas(&item.meta);
+        self.fresh_line();
         let vis = if item.vis.is_empty() { String::new() } else { format!("{} ", item.vis) };
         match &item.kind {
             ItemKind::Use(tree) => {

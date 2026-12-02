@@ -56,7 +56,7 @@ fn examples_run_and_print_the_expected_output() {
         assert!(!stderr(&out).contains("warning"), "{} built with warnings:\n{}", dir.display(), stderr(&out));
         checked += 1;
     }
-    assert!(checked >= 8, "expected at least 8 examples with expected.txt, found {checked}");
+    assert!(checked >= 9, "expected at least 9 examples with expected.txt, found {checked}");
 }
 
 #[test]
@@ -87,7 +87,9 @@ fn borrow_errors_point_at_the_rim_source() {
     assert!(!out.status.success());
     let err = stderr(&out);
     assert!(err.contains("error[E0382]: borrow of moved value: `name`"), "{err}");
-    assert!(err.contains("--> src/main.rim:10:3"), "{err}");
+    // The name inside the interpolated string, not just the statement.
+    assert!(err.contains("--> src/main.rim:10:17"), "{err}");
+    assert!(err.contains("^^^^ value borrowed here after move"), "{err}");
     assert!(err.contains(" 9 |   let n = consume(name)"), "{err}");
     assert!(err.contains("---- value moved here"), "{err}");
 }
@@ -124,6 +126,102 @@ fn eject_produces_a_crate_that_builds_without_rustim() {
     let expected = fs::read_to_string(root().join("examples/inventory/expected.txt")).unwrap();
     assert_eq!(stdout(&run), expected);
     let _ = fs::remove_dir_all(out_dir.parent().unwrap());
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap().flatten() {
+        let (path, dest) = (entry.path(), to.join(entry.file_name()));
+        if path.is_dir() {
+            if entry.file_name() != "target" {
+                copy_dir(&path, &dest);
+            }
+        } else {
+            fs::copy(&path, &dest).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_workspace_builds_from_its_root_and_from_a_member() {
+    let dir = root().join("examples/workspace");
+    let expected = fs::read_to_string(dir.join("expected.txt")).unwrap();
+
+    // From a member: only that package and what it depends on.
+    let out = rim(&["run", "--path", path_str(&dir.join("crates/app"))]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), expected);
+
+    // Tests of every member, Rustim and plain Rust alike.
+    let out = rim(&["test", "--path", path_str(&dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("2 passed"), "the tests of `shapes` ran:\n{text}");
+    assert_eq!(text.matches("1 passed").count(), 2, "the tests of `app` and `legacy` ran:\n{text}");
+
+    // One package, chosen by name.
+    let out = rim(&["test", "--path", path_str(&dir), "-p", "shapes"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("2 passed") && !stdout(&out).contains("1 passed"), "{}", stdout(&out));
+
+    // A library has nothing to run.
+    let out = rim(&["run", "--path", path_str(&dir.join("crates/shapes"))]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("no program to run"), "{}", stderr(&out));
+}
+
+#[test]
+fn errors_in_a_workspace_member_name_its_file() {
+    let dir = scratch("ws-broken");
+    copy_dir(&root().join("examples/workspace"), &dir);
+    let lib = dir.join("crates/shapes/src/lib.rim");
+    let mut source = fs::read_to_string(&lib).unwrap();
+    let line = source.lines().count() + 5;
+    source.push_str("\npub fn bad() -> usize\n  let s = String.new()\n  drop(s)\n  s.len()\n");
+    fs::write(&lib, source).unwrap();
+
+    let out = rim(&["build", "--path", path_str(&dir.join("crates/app"))]);
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(err.contains("borrow of moved value"), "{err}");
+    assert!(err.contains(&format!("--> crates/shapes/src/lib.rim:{line}:3")), "{err}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn eject_writes_a_whole_workspace() {
+    let out_dir = scratch("eject-ws").join("out");
+    let out = rim(&["eject", path_str(&out_dir), "--path", path_str(&root().join("examples/workspace/crates/app"))]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("workspace of 3 packages"), "{}", stdout(&out));
+    assert!(out_dir.join("crates/shapes/src/lib.rs").is_file());
+    assert!(out_dir.join("crates/legacy/src/lib.rs").is_file());
+    assert!(out_dir.join("crates/app/data/heading.txt").is_file(), "other files are copied");
+    assert!(!out_dir.join("crates/app/src/main.rim").exists());
+
+    let run = Command::new("cargo").args(["run", "--quiet"]).current_dir(&out_dir).output().unwrap();
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(stdout(&run), fs::read_to_string(root().join("examples/workspace/expected.txt")).unwrap());
+    let _ = fs::remove_dir_all(out_dir.parent().unwrap());
+}
+
+#[test]
+fn a_rustim_package_can_be_a_path_dependency() {
+    let dir = root().join("tests/fixtures/path_dep/app");
+    let out = rim(&["run", "--path", path_str(&dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "IT WORKS!\n");
+
+    // An error in the dependency is reported against its own .rim file.
+    let scratch_dir = scratch("path-dep");
+    copy_dir(&root().join("tests/fixtures/path_dep"), &scratch_dir);
+    fs::write(scratch_dir.join("util/src/lib.rim"), "pub fn shout(text: &str) -> String = text.len()\n").unwrap();
+    let out = rim(&["build", "--path", path_str(&scratch_dir.join("app"))]);
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(err.contains("mismatched types"), "{err}");
+    assert!(err.contains("--> ../util/src/lib.rim:1:38"), "{err}");
+    let _ = fs::remove_dir_all(&scratch_dir);
 }
 
 #[test]

@@ -1,0 +1,3 @@
+//! A Rustim library that another package uses through a `path` dependency.
+
+pub fn shout(text: &str) -> String = f"{text.to_uppercase()}!"

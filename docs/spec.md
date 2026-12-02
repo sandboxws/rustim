@@ -594,21 +594,57 @@ declared in `Cargo.toml` exactly as in Rust, and every crate works.
 | Command | What it does |
 |---|---|
 | `rim new <name> [--lib]` | create a project |
-| `rim run [--release] [-- args]` | build and run |
+| `rim run [--release] [--bin <name>] [-- args]` | build and run |
 | `rim build [--release]` | build |
 | `rim check` | report errors without producing a binary |
 | `rim test [-- args]` | run `test` blocks and any other Rust tests |
 | `rim fmt [--check] [files]` | format `.rim` files |
 | `rim emit <file> [--raw]` | print the Rust generated for one file |
-| `rim eject <dir>` | write the project out as a formatted, standalone Rust crate |
+| `rim lsp` | run the language server for editors |
+| `rim eject <dir>` | write the project out as formatted, standalone Rust |
 
 `run`, `build`, `check`, `test`, `fmt` and `eject` take `--path <dir>` to work
 on a project in another directory.
 
-`rim build` writes a shadow Cargo package to `target/rim/` (every `.rim` file
-translated, every other file copied) and runs cargo there. `Cargo.lock` is
-kept in the project directory. Files in `src`, `tests`, `examples` and
-`benches` are translated, as is `build.rim`.
+`rim build` writes a shadow copy of the project to `target/rim/` and runs
+cargo there. In the copy every `.rim` file in `src`, `tests`, `examples` and
+`benches` is translated, as is `build.rim`. Rust files in those directories
+are copied, and everything else in the package (data files, a README) is
+linked, so `include_str!("../data/words.txt")` and build scripts find what
+they expect. `Cargo.lock` is kept in the project directory.
+
+### Workspaces
+
+A Cargo workspace works as it does in Rust. Members are listed in the root
+`Cargo.toml`, may inherit settings with `workspace = true`, and depend on
+each other with `path`. Rustim packages and plain Rust packages can be
+members of the same workspace.
+
+```
+[workspace]
+members = ["crates/*"]
+
+[workspace.dependencies]
+shapes = { path = "crates/shapes" }
+```
+
+The whole workspace is translated into one shadow copy under the root's
+`target/rim/`, with the same directory layout. As with cargo, a command acts
+on the package it is run in, or on every member when run at the root:
+
+| Command | What it does |
+|---|---|
+| `rim build -p <name>`, `rim test -p <name>` | act on one member |
+| `rim build --workspace`, `rim test --workspace` | act on every member |
+| `rim run -p <name>`, `rim run --bin <name>` | choose the program to run |
+| `rim fmt` | format the package it is run in, or every member at the root |
+| `rim eject <dir>` | write out the whole workspace |
+
+Errors name files relative to the workspace root
+(`crates/shapes/src/lib.rim:12:3`).
+
+A `path` dependency on a Rustim package outside the project also works. That
+package is translated into `target/rim/path-deps/`.
 
 `rim eject` formats its output with rustfmt when it is installed, which keeps
 comments and blank lines where you put them. Without rustfmt the output is
@@ -632,9 +668,25 @@ formatting cannot change what a program means.
 
 ### Editor support
 
+`rim lsp` is a language server for any editor that speaks the Language Server
+Protocol. It reports syntax errors as you type and rustc's errors and
+warnings when a file is opened or saved, formats, and gives the outline of a
+file.
+
+Hover, go to definition, find references and completion need type
+information, which Rustim leaves to Rust. For those the server runs
+rust-analyzer on the generated Rust and translates positions both ways: a
+name in a `.rim` file is looked up as the same name in the output, and an
+answer that points into generated Rust is turned back into a place in the
+`.rim` file it came from. Answers that point outside the project (the
+standard library, a dependency) open the Rust source. Completion works on a
+line that is still being typed. Without rust-analyzer installed everything
+else still works.
+
 `editors/vscode` is a VS Code extension with syntax highlighting, comment
-toggling and indentation rules. Its TextMate grammar works in other editors
-that read that format.
+toggling, indentation rules and the client for the language server.
+`editors/README.md` has the setup for Neovim and Helix. The TextMate grammar
+works in other editors that read that format.
 
 ### Errors
 
@@ -662,10 +714,10 @@ rustc suggests are shown in Rust syntax and labelled as such.
 
 Not built yet:
 
-- A language server (completion, go to definition, inline errors).
-- Cargo workspaces. `rim` works on a single package, and `workspace = true`
-  in a manifest is rejected.
 - Rewriting rustc's messages into Rustim spelling. Only locations are mapped.
+  The same goes for what rust-analyzer shows in a hover.
+- Rename and code actions in the language server. rust-analyzer's edits are
+  edits to the generated Rust, and are not translated back.
 
 Constructs with no Rustim spelling. Use a `rust` block or a `.rs` file:
 

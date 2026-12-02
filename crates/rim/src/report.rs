@@ -131,7 +131,7 @@ pub fn rustc_message(project: &Project, msg: &Value) -> bool {
         let end = span["byte_end"].as_u64().unwrap_or(0) as usize;
         let primary = span["is_primary"].as_bool().unwrap_or(false);
         let label = span["label"].as_str().unwrap_or("").to_string();
-        match project.generated(file).and_then(|g| g.map.lookup(start, end).map(|s| (g, s))) {
+        match project.generated(file).and_then(|g| g.map.locate(&g.source, &g.rust, start, end).map(|s| (g, s))) {
             Some((g, s)) => marks.push(Mark { path: &g.display_path, src: &g.source, span: s, primary, label }),
             None => primary_unmapped |= primary,
         }

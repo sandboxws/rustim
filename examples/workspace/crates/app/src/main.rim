@@ -1,0 +1,20 @@
+use legacy.round_to
+use shapes.{Shape, largest}
+
+// A file outside `src` is found the same way as in a Rust package.
+const HEADING: &str = include_str!("../data/heading.txt")
+
+fn main()
+  let all = vec(
+    Shape.Circle { radius: 1.5 },
+    Shape.Rect { width: 2.0, height: 4.5 },
+    Shape.Circle { radius: 0.25 },
+  )
+  print("{HEADING}")
+  for shape in &all
+    println("  {shape.name()}: {round_to(shape.area(), 2)}")
+  if let Some(biggest) = largest(&all)
+    println("largest: {biggest.name()}")
+
+test "the heading ends with a line break"
+  assert(HEADING.ends_with('\n'))
