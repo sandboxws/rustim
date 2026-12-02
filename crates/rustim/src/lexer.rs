@@ -1,0 +1,827 @@
+//! Lexer: turns `.rim` text into tokens, including the layout tokens
+//! (`Newline`, `Indent`, `Dedent`) that stand in for Rust's braces and semicolons.
+//!
+//! Layout rules:
+//! - Inside `()`, `[]` or `{}` newlines mean nothing, unless a line ends in `=>`,
+//!   which opens an indented closure body.
+//! - Outside brackets a deeper line opens a block, a shallower line closes blocks.
+//! - A line continues the previous one when the previous line ends in a binary
+//!   operator, `,` or `=`, or when the line itself starts with `.`, `and`, `or`
+//!   or `where`.
+
+use crate::span::{Diag, Span};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StrKind {
+    /// `"..."`
+    Plain,
+    /// `f"..."`, becomes `format!`
+    Format,
+    /// `b"..."`, `r"..."`, `r#"..."#`, `c"..."`: passed through untouched
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tok {
+    Ident(String),
+    Num(String),
+    /// `raw` is the literal exactly as Rust wants it (without the `f` of an f-string).
+    Str { kind: StrKind, raw: String },
+    Char(String),
+    Punct(&'static str),
+    /// The `!` of a macro call such as `json!(...)`.
+    MacroBang,
+    /// A macro body captured verbatim as Rust tokens, with its delimiters.
+    RawGroup(String),
+    /// The body of a `rust` block, verbatim.
+    RawRust(String),
+    /// An attribute, already in Rust spelling (the part between `#[` and `]`).
+    Attr { inner: bool, text: String },
+    Doc { inner: bool, text: String },
+    Newline,
+    Indent,
+    Dedent,
+    Eof,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Token {
+    pub tok: Tok,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Ctx {
+    Block(usize),
+    Bracket,
+}
+
+const PUNCTS: &[&str] = &[
+    "..=", "...", "<<=", ">>=", "::", "->", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=",
+    "%=", "^=", "&=", "|=", "<<", ">>", "..", "(", ")", "[", "]", "{", "}", ",", ":", ";", ".",
+    "=", "<", ">", "+", "-", "*", "/", "%", "^", "&", "|", "?", "!", "@", "#", "$", "~",
+];
+
+struct Lexer<'a> {
+    src: &'a str,
+    b: &'a [u8],
+    pos: usize,
+    toks: Vec<Token>,
+    ctx: Vec<Ctx>,
+    line_indent: usize,
+}
+
+pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
+    let mut lx = Lexer {
+        src,
+        b: src.as_bytes(),
+        pos: 0,
+        toks: Vec::new(),
+        ctx: vec![Ctx::Block(0)],
+        line_indent: 0,
+    };
+    lx.run()?;
+    Ok(lx.toks)
+}
+
+fn is_ident_start(c: char) -> bool {
+    c == '_' || c.is_alphabetic()
+}
+
+fn is_ident_char(c: char) -> bool {
+    c == '_' || c.is_alphanumeric()
+}
+
+impl<'a> Lexer<'a> {
+    fn push(&mut self, tok: Tok, start: usize, end: usize) {
+        self.toks.push(Token { tok, span: Span::new(start, end) });
+    }
+
+    fn peek_char(&self) -> Option<char> {
+        self.src[self.pos..].chars().next()
+    }
+
+    fn eol(&self, from: usize) -> usize {
+        self.src[from..].find('\n').map(|i| from + i).unwrap_or(self.src.len())
+    }
+
+    fn run(&mut self) -> Result<(), Diag> {
+        let mut at_line_start = true;
+        loop {
+            if at_line_start {
+                at_line_start = false;
+                if !self.line_start()? {
+                    break;
+                }
+            }
+            while self.pos < self.b.len() && (self.b[self.pos] == b' ' || self.b[self.pos] == b'\r') {
+                self.pos += 1;
+            }
+            if self.pos >= self.b.len() {
+                break;
+            }
+            let rest = &self.src[self.pos..];
+            if rest.starts_with('\n') {
+                self.pos += 1;
+                at_line_start = true;
+            } else if rest.starts_with('\t') {
+                self.pos += 1;
+            } else if rest.starts_with("//") {
+                self.pos = self.eol(self.pos);
+            } else if rest.starts_with("/*") {
+                self.block_comment()?;
+            } else {
+                self.token()?;
+            }
+        }
+        let end = self.src.len();
+        self.newline_if_needed(end);
+        while self.ctx.len() > 1 {
+            match self.ctx.pop() {
+                Some(Ctx::Block(_)) => self.push(Tok::Dedent, end, end),
+                _ => return Err(Diag::new("unclosed bracket at end of file", Span::new(end, end))),
+            }
+        }
+        self.push(Tok::Eof, end, end);
+        Ok(())
+    }
+
+    fn block_comment(&mut self) -> Result<(), Diag> {
+        let start = self.pos;
+        let mut depth = 0usize;
+        while self.pos < self.b.len() {
+            let rest = &self.src[self.pos..];
+            if rest.starts_with("/*") {
+                depth += 1;
+                self.pos += 2;
+            } else if rest.starts_with("*/") {
+                depth -= 1;
+                self.pos += 2;
+                if depth == 0 {
+                    return Ok(());
+                }
+            } else {
+                self.pos += rest.chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+            }
+        }
+        Err(Diag::new("unterminated block comment", Span::new(start, start + 2)))
+    }
+
+    /// Handle indentation at the start of a line. Returns false at end of file.
+    fn line_start(&mut self) -> Result<bool, Diag> {
+        loop {
+            let mut p = self.pos;
+            let mut indent = 0;
+            let mut tab_at = None;
+            while p < self.b.len() {
+                match self.b[p] {
+                    b' ' => indent += 1,
+                    b'\t' => tab_at = Some(p),
+                    _ => break,
+                }
+                p += 1;
+            }
+            if p >= self.b.len() {
+                self.pos = p;
+                return Ok(false);
+            }
+            if self.b[p] == b'\n' || self.b[p] == b'\r' {
+                self.pos = p + 1;
+                continue;
+            }
+            let rest = &self.src[p..];
+            let eol = self.eol(p);
+            if rest.starts_with("//") {
+                let outer_doc = rest.starts_with("///") && !rest.starts_with("////");
+                let inner_doc = rest.starts_with("//!");
+                if outer_doc || inner_doc {
+                    self.layout(indent, rest, p)?;
+                    let text = self.src[p + 3..eol].trim_end_matches('\r').to_string();
+                    self.push(Tok::Doc { inner: inner_doc, text }, p, eol);
+                }
+                self.pos = eol;
+                continue;
+            }
+            if let Some(t) = tab_at {
+                return Err(Diag::new("tabs are not allowed for indentation", Span::new(t, t + 1))
+                    .with_help("indent with spaces"));
+            }
+            self.pos = p;
+            self.line_indent = indent;
+            self.layout(indent, rest, p)?;
+            if self.src[p..eol].trim_end() == "rust" {
+                let (text, next) = self.capture_indented(eol, indent);
+                self.push(Tok::RawRust(text), p, p + 4);
+                self.pos = next;
+                continue;
+            }
+            return Ok(true);
+        }
+    }
+
+    fn last_tok(&self) -> Option<&Tok> {
+        self.toks.last().map(|t| &t.tok)
+    }
+
+    fn newline_if_needed(&mut self, at: usize) {
+        match self.last_tok() {
+            None
+            | Some(Tok::Newline | Tok::Indent | Tok::Dedent | Tok::Doc { .. } | Tok::Attr { .. }) => {}
+            _ => self.push(Tok::Newline, at, at),
+        }
+    }
+
+    fn leading_continuation(rest: &str) -> bool {
+        if rest.starts_with('.') && !rest.starts_with("..") {
+            return true;
+        }
+        for word in ["and", "or", "where"] {
+            if let Some(after) = rest.strip_prefix(word)
+                && !after.chars().next().map(is_ident_char).unwrap_or(false) {
+                    return true;
+                }
+        }
+        false
+    }
+
+    fn trailing_continuation(&self) -> bool {
+        let n = self.toks.len();
+        match self.last_tok() {
+            Some(Tok::Punct(p)) => match *p {
+                // `use a.b.*` ends in `*` but is complete.
+                "*" => !matches!(
+                    n.checked_sub(2).map(|i| &self.toks[i].tok),
+                    Some(Tok::Punct("." | "::"))
+                ),
+                "+" | "-" | "/" | "%" | "^" | "&" | "|" | "<<" | ">>" | "==" | "!=" | "<" | "<="
+                | ">" | ">=" | "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "^=" | "&=" | "|="
+                | "<<=" | ">>=" | "," | "." | "::" => true,
+                _ => false,
+            },
+            Some(Tok::Ident(s)) => matches!(s.as_str(), "and" | "or" | "not" | "as"),
+            _ => false,
+        }
+    }
+
+    fn layout(&mut self, indent: usize, rest: &str, at: usize) -> Result<(), Diag> {
+        match *self.ctx.last().unwrap() {
+            Ctx::Bracket => {
+                if matches!(self.last_tok(), Some(Tok::Punct("=>"))) {
+                    self.push(Tok::Newline, at, at);
+                    self.push(Tok::Indent, at, at);
+                    self.ctx.push(Ctx::Block(indent));
+                }
+            }
+            Ctx::Block(cur) => {
+                if self.toks.is_empty() {
+                    self.ctx[0] = Ctx::Block(indent);
+                    return Ok(());
+                }
+                if Self::leading_continuation(rest) || self.trailing_continuation() {
+                    return Ok(());
+                }
+                if indent > cur {
+                    self.newline_if_needed(at);
+                    self.push(Tok::Indent, at, at);
+                    self.ctx.push(Ctx::Block(indent));
+                } else if indent == cur {
+                    self.newline_if_needed(at);
+                } else {
+                    self.newline_if_needed(at);
+                    while self.ctx.len() > 1 {
+                        match self.ctx.last() {
+                            Some(Ctx::Block(c)) if *c > indent => {
+                                self.ctx.pop();
+                                self.push(Tok::Dedent, at, at);
+                            }
+                            _ => break,
+                        }
+                    }
+                    if let Some(Ctx::Block(c)) = self.ctx.last()
+                        && *c != indent {
+                            return Err(Diag::new(
+                                "this line's indentation does not match any enclosing block",
+                                Span::new(at, at + 1),
+                            ));
+                        }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Capture the lines after `eol` that are indented deeper than `indent`.
+    /// Returns the dedented text and the position of the first line not captured.
+    fn capture_indented(&self, eol: usize, indent: usize) -> (String, usize) {
+        let mut lines: Vec<&str> = Vec::new();
+        let mut pos = (eol + 1).min(self.src.len());
+        let mut next = pos;
+        let mut kept = 0;
+        while pos < self.src.len() {
+            let end = self.eol(pos);
+            let line = self.src[pos..end].trim_end_matches('\r');
+            let after = (end + 1).min(self.src.len());
+            if line.trim().is_empty() {
+                lines.push("");
+            } else {
+                let ind = line.len() - line.trim_start_matches(' ').len();
+                if ind <= indent {
+                    break;
+                }
+                lines.push(line);
+                kept = lines.len();
+                next = after;
+            }
+            if end >= self.src.len() {
+                break;
+            }
+            pos = after;
+        }
+        lines.truncate(kept);
+        let min = lines
+            .iter()
+            .filter(|l| !l.is_empty())
+            .map(|l| l.len() - l.trim_start_matches(' ').len())
+            .min()
+            .unwrap_or(0);
+        let text = lines
+            .iter()
+            .map(|l| if l.is_empty() { "" } else { &l[min..] })
+            .collect::<Vec<_>>()
+            .join("\n");
+        (text, next)
+    }
+
+    /// Scan Rust tokens from an opening delimiter at `open` to its match.
+    /// Returns the position just past the closing delimiter.
+    fn capture_balanced(&self, open: usize) -> Result<usize, Diag> {
+        let mut depth = 0usize;
+        let mut p = open;
+        while p < self.b.len() {
+            let rest = &self.src[p..];
+            let c = rest.chars().next().unwrap();
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Ok(p + 1);
+                    }
+                }
+                '"' => {
+                    p = self.string_end(p, false, 0)?;
+                    continue;
+                }
+                '\'' => {
+                    // A char literal such as 'a' or '\n'; otherwise a Rust lifetime.
+                    let mut it = rest.chars();
+                    it.next();
+                    let c1 = it.next();
+                    let c2 = it.next();
+                    if c1 == Some('\\') {
+                        if let Some(i) = rest[2..].find('\'') {
+                            p += 2 + i + 1;
+                            continue;
+                        }
+                    } else if c2 == Some('\'') {
+                        p += 1 + c1.map(|c| c.len_utf8()).unwrap_or(0) + 1;
+                        continue;
+                    }
+                }
+                '/' if rest.starts_with("//") => {
+                    p = self.eol(p);
+                    continue;
+                }
+                _ => {}
+            }
+            p += c.len_utf8();
+        }
+        Err(Diag::new("unclosed delimiter", Span::new(open, open + 1)))
+    }
+
+    /// `quote` is the position of the opening `"`. Returns the position after the literal.
+    fn string_end(&self, quote: usize, raw: bool, hashes: usize) -> Result<usize, Diag> {
+        let mut p = quote + 1;
+        while p < self.b.len() {
+            match self.b[p] {
+                b'\\' if !raw => p += 2,
+                b'"' => {
+                    let tail = &self.b[p + 1..];
+                    if tail.len() >= hashes && tail[..hashes].iter().all(|&c| c == b'#') {
+                        return Ok(p + 1 + hashes);
+                    }
+                    p += 1;
+                }
+                _ => p += 1,
+            }
+        }
+        Err(Diag::new("unterminated string literal", Span::new(quote, quote + 1)))
+    }
+
+    fn char_end(&self, quote: usize) -> Result<usize, Diag> {
+        let rest = &self.src[quote + 1..];
+        let err = || Diag::new("unterminated character literal", Span::new(quote, quote + 1));
+        let mut it = rest.char_indices();
+        let (_, c) = it.next().ok_or_else(err)?;
+        if c == '\\' {
+            // Skip the escaped character, then find the closing quote.
+            let (i, e) = it.next().ok_or_else(err)?;
+            let from = i + e.len_utf8();
+            let close = rest[from..].find('\'').ok_or_else(err)?;
+            Ok(quote + 1 + from + close + 1)
+        } else {
+            match it.next() {
+                Some((i, '\'')) => Ok(quote + 1 + i + 1),
+                _ => Err(err()),
+            }
+        }
+    }
+
+    fn token(&mut self) -> Result<(), Diag> {
+        let start = self.pos;
+        let c = self.peek_char().unwrap();
+
+        if is_ident_start(c) {
+            let mut end = start;
+            for ch in self.src[start..].chars() {
+                if is_ident_char(ch) {
+                    end += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            let word = &self.src[start..end];
+            let next = self.b.get(end).copied();
+            // Prefixed string and char literals.
+            if next == Some(b'"') && matches!(word, "f" | "b" | "r" | "br" | "c" | "cr") {
+                let raw = word.contains('r');
+                let close = self.string_end(end, raw, 0)?;
+                let (kind, text) = if word == "f" {
+                    (StrKind::Format, self.src[end..close].to_string())
+                } else {
+                    (StrKind::Other, self.src[start..close].to_string())
+                };
+                self.push(Tok::Str { kind, raw: text }, start, close);
+                self.pos = close;
+                return Ok(());
+            }
+            if next == Some(b'#') && matches!(word, "r" | "br" | "cr") {
+                let mut h = end;
+                while self.b.get(h) == Some(&b'#') {
+                    h += 1;
+                }
+                if self.b.get(h) == Some(&b'"') {
+                    let close = self.string_end(h, true, h - end)?;
+                    let raw = self.src[start..close].to_string();
+                    self.push(Tok::Str { kind: StrKind::Other, raw }, start, close);
+                    self.pos = close;
+                    return Ok(());
+                }
+                if word == "r" && h == end + 1 {
+                    // Raw identifier: r#type
+                    let mut e = h;
+                    for ch in self.src[h..].chars() {
+                        if is_ident_char(ch) {
+                            e += ch.len_utf8();
+                        } else {
+                            break;
+                        }
+                    }
+                    if e > h {
+                        self.push(Tok::Ident(self.src[start..e].to_string()), start, e);
+                        self.pos = e;
+                        return Ok(());
+                    }
+                }
+            }
+            if next == Some(b'\'') && word == "b" {
+                let close = self.char_end(end)?;
+                self.push(Tok::Char(self.src[start..close].to_string()), start, close);
+                self.pos = close;
+                return Ok(());
+            }
+            self.push(Tok::Ident(word.to_string()), start, end);
+            self.pos = end;
+            return Ok(());
+        }
+
+        if c.is_ascii_digit() {
+            let end = self.number_end(start);
+            self.push(Tok::Num(self.src[start..end].to_string()), start, end);
+            self.pos = end;
+            return Ok(());
+        }
+
+        match c {
+            '"' => {
+                let close = self.string_end(start, false, 0)?;
+                let raw = self.src[start..close].to_string();
+                self.push(Tok::Str { kind: StrKind::Plain, raw }, start, close);
+                self.pos = close;
+                return Ok(());
+            }
+            '\'' => {
+                let close = self.char_end(start)?;
+                self.push(Tok::Char(self.src[start..close].to_string()), start, close);
+                self.pos = close;
+                return Ok(());
+            }
+            '@' => {
+                if let Some(end) = self.attribute(start)? {
+                    self.pos = end;
+                    return Ok(());
+                }
+            }
+            '!' if !self.src[start..].starts_with("!=") => {
+                if self.macro_bang(start)? {
+                    return Ok(());
+                }
+            }
+            _ => {}
+        }
+
+        let rest = &self.src[start..];
+        for p in PUNCTS {
+            if rest.starts_with(p) {
+                let end = start + p.len();
+                match *p {
+                    "(" | "[" | "{" => self.ctx.push(Ctx::Bracket),
+                    ")" | "]" | "}" => {
+                        // Close any closure bodies opened inside this bracket.
+                        loop {
+                            match self.ctx.last() {
+                                Some(Ctx::Block(_)) if self.ctx.len() > 1 => {
+                                    self.ctx.pop();
+                                    self.newline_if_needed(start);
+                                    self.push(Tok::Dedent, start, start);
+                                }
+                                Some(Ctx::Bracket) => {
+                                    self.ctx.pop();
+                                    break;
+                                }
+                                _ => {
+                                    return Err(Diag::new(
+                                        format!("unmatched `{p}`"),
+                                        Span::new(start, end),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                self.push(Tok::Punct(p), start, end);
+                self.pos = end;
+                return Ok(());
+            }
+        }
+        Err(Diag::new(format!("unexpected character `{c}`"), Span::new(start, start + c.len_utf8())))
+    }
+
+    fn number_end(&self, start: usize) -> usize {
+        let b = self.b;
+        let mut p = start;
+        let alnum = |p: usize| b.get(p).map(|c| c.is_ascii_alphanumeric() || *c == b'_').unwrap_or(false);
+        let digit = |p: usize| b.get(p).map(|c| c.is_ascii_digit()).unwrap_or(false);
+        if b[p] == b'0' && matches!(b.get(p + 1), Some(b'x' | b'o' | b'b')) {
+            p += 2;
+            while alnum(p) {
+                p += 1;
+            }
+            return p;
+        }
+        while digit(p) || b.get(p) == Some(&b'_') {
+            p += 1;
+        }
+        // After a `.` we are lexing a tuple index such as `pair.0.1`.
+        let after_dot = matches!(self.last_tok(), Some(Tok::Punct(".")));
+        if after_dot {
+            return p;
+        }
+        if b.get(p) == Some(&b'.') && digit(p + 1) {
+            p += 1;
+            while digit(p) || b.get(p) == Some(&b'_') {
+                p += 1;
+            }
+        }
+        if matches!(b.get(p), Some(b'e' | b'E')) {
+            let q = if matches!(b.get(p + 1), Some(b'+' | b'-')) { p + 2 } else { p + 1 };
+            if digit(q) {
+                p = q;
+                while digit(p) {
+                    p += 1;
+                }
+            }
+        }
+        while alnum(p) {
+            p += 1;
+        }
+        p
+    }
+
+    /// `@name`, `@path.name(args)`, `@name = value`, `@!name(...)`.
+    fn attribute(&mut self, start: usize) -> Result<Option<usize>, Diag> {
+        let mut p = start + 1;
+        let inner = self.b.get(p) == Some(&b'!');
+        if inner {
+            p += 1;
+        }
+        match self.src[p..].chars().next() {
+            Some(c) if is_ident_start(c) => {}
+            _ => return Ok(None),
+        }
+        let path_start = p;
+        for ch in self.src[p..].chars() {
+            if is_ident_char(ch) || ch == '.' || ch == ':' {
+                p += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        let mut text = self.src[path_start..p].replace('.', "::");
+        if self.b.get(p) == Some(&b'(') {
+            let end = self.capture_balanced(p)?;
+            text.push_str(&self.src[p..end]);
+            p = end;
+        } else {
+            let eol = self.eol(p);
+            let tail = self.src[p..eol].trim();
+            if let Some(value) = tail.strip_prefix('=') {
+                text.push_str(" = ");
+                text.push_str(value.trim());
+                p = eol;
+            }
+        }
+        self.push(Tok::Attr { inner, text }, start, p);
+        Ok(Some(p))
+    }
+
+    /// Decide whether `!` at `start` is a macro bang. A macro bang touches the
+    /// identifier before it and is followed by a delimiter or the end of the line.
+    fn macro_bang(&mut self, start: usize) -> Result<bool, Diag> {
+        let touches_ident = matches!(self.toks.last(), Some(Token { tok: Tok::Ident(_), span }) if span.end == start);
+        if !touches_ident {
+            return Ok(false);
+        }
+        let eol = self.eol(start);
+        let after = &self.src[start + 1..eol];
+        let trimmed = after.trim_start_matches(' ');
+        let gap = after.len() - trimmed.len();
+        if gap == 0 && (trimmed.starts_with('(') || trimmed.starts_with('[')) {
+            self.push(Tok::MacroBang, start, start + 1);
+            self.pos = start + 1;
+            return Ok(true);
+        }
+        if trimmed.starts_with('{') {
+            let open = start + 1 + gap;
+            let end = self.capture_balanced(open)?;
+            self.push(Tok::MacroBang, start, start + 1);
+            self.push(Tok::RawGroup(self.src[open..end].to_string()), open, end);
+            self.pos = end;
+            return Ok(true);
+        }
+        let rest_is_empty = trimmed.trim().is_empty() || trimmed.starts_with("//");
+        if rest_is_empty {
+            let (text, next) = self.capture_indented(eol, self.line_indent);
+            if !text.is_empty() {
+                self.push(Tok::MacroBang, start, start + 1);
+                self.push(Tok::RawGroup(format!("{{\n{text}\n}}")), start + 1, next);
+                // Leave the position at the end of the captured text so the main
+                // loop sees the newline and handles layout for the next line.
+                self.pos = next.saturating_sub(1).max(eol);
+                if self.b.get(self.pos) != Some(&b'\n') {
+                    self.pos = next;
+                }
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(src: &str) -> Vec<String> {
+        lex(src)
+            .unwrap()
+            .into_iter()
+            .map(|t| match t.tok {
+                Tok::Ident(s) | Tok::Num(s) | Tok::Char(s) => s,
+                Tok::Str { raw, .. } => raw,
+                Tok::Punct(p) => p.to_string(),
+                Tok::MacroBang => "!MACRO".into(),
+                Tok::RawGroup(s) => format!("RAW<{s}>"),
+                Tok::RawRust(s) => format!("RUST<{s}>"),
+                Tok::Attr { text, .. } => format!("#[{text}]"),
+                Tok::Doc { text, .. } => format!("DOC<{text}>"),
+                Tok::Newline => "NL".into(),
+                Tok::Indent => "IN".into(),
+                Tok::Dedent => "DE".into(),
+                Tok::Eof => "EOF".into(),
+            })
+            .collect()
+    }
+
+    fn joined(src: &str) -> String {
+        kinds(src).join(" ")
+    }
+
+    #[test]
+    fn blocks_and_dedents() {
+        assert_eq!(joined("if a\n  b\nelse\n  c\nd\n"), "if a NL IN b NL DE else NL IN c NL DE d NL EOF");
+    }
+
+    #[test]
+    fn nested_blocks_close_together() {
+        assert_eq!(joined("a\n  b\n    c\nd"), "a NL IN b NL IN c NL DE DE d NL EOF");
+    }
+
+    #[test]
+    fn blank_lines_and_comments_are_ignored() {
+        assert_eq!(joined("a\n\n  // note\n  b // tail\n"), "a NL IN b NL DE EOF");
+    }
+
+    #[test]
+    fn method_chain_continues() {
+        assert_eq!(joined("let x = a\n  .b()\n  .c()\nd"), "let x = a . b ( ) . c ( ) NL d NL EOF");
+    }
+
+    #[test]
+    fn trailing_operator_continues() {
+        assert_eq!(joined("let x = a +\n  b\nc"), "let x = a + b NL c NL EOF");
+    }
+
+    #[test]
+    fn leading_star_does_not_continue() {
+        assert_eq!(joined("a\n*b = 1"), "a NL * b = 1 NL EOF");
+    }
+
+    #[test]
+    fn glob_import_is_complete() {
+        assert_eq!(joined("use a.b.*\nc"), "use a . b . * NL c NL EOF");
+    }
+
+    #[test]
+    fn newlines_inside_brackets_are_ignored() {
+        assert_eq!(joined("f(a,\n  b,\n)\nc"), "f ( a , b , ) NL c NL EOF");
+    }
+
+    #[test]
+    fn closure_block_inside_call() {
+        assert_eq!(
+            joined("f(x =>\n  a\n  b\n)\nc"),
+            "f ( x => NL IN a NL b NL DE ) NL c NL EOF"
+        );
+    }
+
+    #[test]
+    fn closure_block_closed_by_bracket_on_same_line() {
+        assert_eq!(joined("f(x =>\n  a)\nc"), "f ( x => NL IN a NL DE ) NL c NL EOF");
+    }
+
+    #[test]
+    fn strings_chars_and_numbers() {
+        assert_eq!(
+            joined(r##"f"a {x}" b"hi" r#"raw "q""# 'c' '\n' b'x' 1_000u64 2.5e-3 0xFF t.0.1 1..2"##),
+            r##""a {x}" b"hi" r#"raw "q""# 'c' '\n' b'x' 1_000u64 2.5e-3 0xFF t . 0 . 1 1 .. 2 NL EOF"##
+        );
+    }
+
+    #[test]
+    fn macro_bang_forms() {
+        assert_eq!(joined("json!(a)"), "json !MACRO ( a ) NL EOF");
+        assert_eq!(joined("m! { a => 'b' }"), "m !MACRO RAW<{ a => 'b' }> NL EOF");
+        assert_eq!(joined("m!\n  a => b,\n  c\nd"), "m !MACRO RAW<{\na => b,\nc\n}> NL d NL EOF");
+        assert_eq!(joined("x: u32 ! E"), "x : u32 ! E NL EOF");
+        assert_eq!(joined("a != b"), "a != b NL EOF");
+    }
+
+    #[test]
+    fn attributes_and_docs() {
+        assert_eq!(
+            joined("/// hi\n@derive(Debug, Clone)\n@tokio.main\n@path = \"x.rs\"\nfn f()"),
+            "DOC< hi> #[derive(Debug, Clone)] #[tokio::main] #[path = \"x.rs\"] fn f ( ) NL EOF"
+        );
+        assert_eq!(joined("n @ 1..=9"), "n @ 1 ..= 9 NL EOF");
+    }
+
+    #[test]
+    fn raw_rust_block() {
+        assert_eq!(
+            joined("a\nrust\n  macro_rules! m { () => {} }\n\n  fn x<'a>() {}\nb"),
+            "a NL RUST<macro_rules! m { () => {} }\n\nfn x<'a>() {}> NL b NL EOF"
+        );
+    }
+
+    #[test]
+    fn tabs_are_rejected() {
+        assert!(lex("a\n\tb").is_err());
+    }
+
+    #[test]
+    fn bad_dedent_is_rejected() {
+        assert!(lex("a\n    b\n  c").is_err());
+    }
+}

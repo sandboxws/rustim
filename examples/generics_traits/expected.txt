@@ -1,0 +1,13 @@
+circle with area 3.14
+rect with area 6.00
+total area: 9.142
+peek Some(3), len 3
+popped Some(3), rest [1, 2]
+largest: Some(9)
+largest word: Some("pear")
+largest of nothing: None
+Point { x: 11, y: 22 } equals itself: true
+0: "a"
+1: "b"
+[[1, 4], [2, 5], [3, 6]]
+42 [2, 4, 6]

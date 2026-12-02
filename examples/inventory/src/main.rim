@@ -1,0 +1,60 @@
+// The showcase: a struct with a lifetime, methods, a trait impl, error
+// handling, pattern matching, a closure and a test.
+
+use std.collections.HashMap
+use std.fmt.{self, Display}
+
+enum StockError derive Debug
+  Unknown
+  Short { have: u32, want: u32 }
+
+struct Inventory[a] derive Debug
+  name: &a str
+  stock: HashMap[String, u32]
+
+  pub fn new(name: &a str) -> Self
+    Inventory { name, stock: HashMap.new() }
+
+  pub fn add(mut self, item: &str, qty: u32)
+    *self.stock.entry(item.to_string()).or_insert(0) += qty
+
+  pub fn take(mut self, item: &str, qty: u32) -> u32 ! StockError
+    let have = self.stock.get_mut(item).ok_or(StockError.Unknown)?
+    if *have < qty
+      return Err(StockError.Short { have: *have, want: qty })
+    *have -= qty
+    Ok(*have)
+
+  impl Display
+    fn fmt(self, f: &mut fmt.Formatter) -> fmt.Result
+      write(f, "{self.name}: {self.stock.len()} items")
+
+fn main()
+  let mut shop = Inventory.new("corner shop")
+  shop.add("apple", 5)
+  shop.add("pear", 2)
+
+  match shop.take("apple", 9)
+    Ok(left) -> println("{left} left")
+    Err(StockError.Short { have, want }) -> println("only {have}, wanted {want}")
+    Err(e) -> println("failed: {e:?}")
+
+  match shop.take("apple", 1)
+    Ok(left) -> println("{left} left")
+    Err(e) -> println("failed: {e:?}")
+
+  if let Err(e) = shop.take("plum", 1)
+    println("no plums: {e:?}")
+
+  let big = shop.stock.values().filter(n => **n > 3).count()
+  println("{shop} / {big} well stocked")
+
+test "taking too much fails"
+  let mut shop = Inventory.new("t")
+  shop.add("pear", 1)
+  assert(shop.take("pear", 2).is_err())
+
+test "taking reduces stock"
+  let mut shop = Inventory.new("t")
+  shop.add("pear", 3)
+  assert_eq(shop.take("pear", 2).unwrap(), 1)

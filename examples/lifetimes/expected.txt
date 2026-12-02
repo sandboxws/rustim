@@ -1,0 +1,5 @@
+longest word: quick (parser stopped at 19)
+["hello", "brave", "new", "world"]
+first: hello
+left / 19
+21 19

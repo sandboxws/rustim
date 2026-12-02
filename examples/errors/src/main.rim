@@ -1,0 +1,67 @@
+// Error handling: `T ! E` is Result, `T?` is Option, and `?` propagates.
+
+use std.fmt
+use std.fs
+use std.io
+use std.num.ParseIntError
+
+enum ConfigError derive Debug
+  Io(io.Error)
+  BadNumber { line: usize, source: ParseIntError }
+  Empty
+
+  impl fmt.Display
+    fn fmt(self, f: &mut fmt.Formatter) -> fmt.Result
+      match self
+        ConfigError.Io(e) -> write(f, "io error: {e}")
+        ConfigError.BadNumber { line, source } -> write(f, "line {line}: {source}")
+        ConfigError.Empty -> write(f, "no numbers found")
+
+  impl std.error.Error
+
+  impl From[io.Error]
+    fn from(e: io.Error) -> Self = ConfigError.Io(e)
+
+fn parse_numbers(text: &str) -> Vec[i64] ! ConfigError
+  let mut out = Vec.new()
+  for (i, line) in text.lines().enumerate()
+    let line = line.trim()
+    if line.is_empty() or line.starts_with("#")
+      continue
+    let n = line.parse[i64]().map_err(e => ConfigError.BadNumber { line: i + 1, source: e })?
+    out.push(n)
+  if out.is_empty()
+    return Err(ConfigError.Empty)
+  Ok(out)
+
+fn load(path: &str) -> Vec[i64] ! ConfigError
+  let text = fs.read_to_string(path)?
+  parse_numbers(&text)
+
+fn average(nums: &[i64]) -> f64?
+  if nums.is_empty() then None else Some(nums.iter().sum[i64]() as f64 / nums.len() as f64)
+
+fn first_even(nums: &[i64]) -> i64?
+  let Some(n) = nums.iter().find(n => **n % 2 == 0) else
+    return None
+  Some(*n)
+
+fn main() -> () ! Box[dyn std.error.Error]
+  let nums = parse_numbers("1\n2\n# a comment\n40")?
+  println("{nums:?} average {average(&nums):?} first even {first_even(&nums):?}")
+  println("average of nothing: {average(&[]):?}")
+
+  match parse_numbers("1\nx")
+    Ok(_) -> unreachable()
+    Err(e) -> println("error: {e}")
+
+  if let Err(e) = parse_numbers("# only a comment")
+    println("error: {e}")
+
+  match load("/definitely/missing/file")
+    Err(ConfigError.Io(e)) if e.kind() == io.ErrorKind.NotFound -> println("missing file")
+    other -> println("unexpected: {other:?}")
+
+  let not_small = not (nums.len() < 2) and not nums.is_empty()
+  println("not small: {not_small}")
+  Ok(())

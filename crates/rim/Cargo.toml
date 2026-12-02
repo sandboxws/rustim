@@ -1,0 +1,18 @@
+[package]
+name = "rim"
+description = "Command line tool for Rustim: build, run, test and eject .rim projects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rim"
+path = "src/main.rs"
+
+[dependencies]
+rustim = { path = "../rustim" }
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+toml_edit = "0.22"
+syn = { version = "2", features = ["full"] }
+prettyplease = "0.2"

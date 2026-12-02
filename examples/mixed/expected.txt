@@ -1,0 +1,4 @@
+length, computed in Rustim: 5
+checksum, computed in Rust: 3375315976
+Rust calling Rustim: 1.4142135623730951
+inline Rust: HIHI

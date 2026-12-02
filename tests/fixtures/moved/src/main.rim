@@ -1,0 +1,10 @@
+// This program is wrong on purpose. It checks that the borrow checker's
+// errors are reported at the right place in the .rim source.
+
+fn consume(s: String) -> usize
+  s.len()
+
+fn main()
+  let name = String.from("rim")
+  let n = consume(name)
+  println("{n} {name}")

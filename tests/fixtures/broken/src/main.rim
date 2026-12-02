@@ -1,0 +1,9 @@
+// This program is wrong on purpose. It checks that rustc's type and
+// lifetime errors are reported at the right place in the .rim source.
+
+fn longest(x: &str, y: &str) -> &str
+  if x.len() > y.len() then x else y
+
+fn main()
+  let count: u32 = "three"
+  println("{count} {longest(\"a\", \"bb\")}")

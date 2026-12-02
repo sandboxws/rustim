@@ -1,0 +1,334 @@
+//! A tour of Rustim syntax. Every construct here becomes ordinary Rust.
+@!allow(dead_code)
+
+use std.collections.BTreeMap
+use std.fmt.{self, Debug}
+use std.sync.{Arc, Mutex}
+use std.thread
+
+// ---- constants, statics, type aliases ----
+
+const MAX_ITEMS: usize = 4
+static GREETING: &str = "tour"
+
+type Grid = Vec[Vec[u8]]
+type Callback[a] = Box[dyn Fn(&str) -> usize + a]
+
+// ---- structs ----
+
+/// A tuple struct.
+struct Meters(f64) derive Debug, Clone, Copy, PartialEq, PartialOrd
+
+struct Marker
+
+pub struct Config derive Debug, Clone
+  pub name: String
+  pub(crate) retries: u32
+  verbose: bool
+
+  pub const DEFAULT_RETRIES: u32 = 3
+
+  pub fn new(name: &str) -> Self
+    Config { name: name.to_string(), retries: Self.DEFAULT_RETRIES, verbose: false }
+
+  /// `own mut self` takes the value and lets the method change it.
+  pub fn verbose(own mut self, on: bool) -> Self
+    self.verbose = on
+    self
+
+  impl Default
+    fn default() -> Self = Config.new("default")
+
+// ---- enums ----
+
+enum Level derive Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord
+  Low = 1
+  Mid = 5
+  High = 10
+
+  fn from_score(score: u32) -> Level
+    match score
+      0..=3 -> Level.Low
+      4 | 5 | 6 -> Level.Mid
+      _ -> Level.High
+
+enum Expr derive Debug
+  Num(f64)
+  Neg(Box[Expr])
+  Bin { op: char, lhs: Box[Expr], rhs: Box[Expr] }
+
+  fn eval(self) -> f64 ! String
+    match self
+      Expr.Num(n) -> Ok(*n)
+      Expr.Neg(inner) -> Ok(-inner.eval()?)
+      Expr.Bin { op, lhs, rhs } ->
+        let (a, b) = (lhs.eval()?, rhs.eval()?)
+        match op
+          '+' -> Ok(a + b)
+          '-' -> Ok(a - b)
+          '*' -> Ok(a * b)
+          '/' if b == 0.0 -> Err("division by zero".to_string())
+          '/' -> Ok(a / b)
+          other -> Err(f"unknown operator {other}")
+
+// ---- traits with associated types and constants ----
+
+trait Container
+  type Item
+  const KIND: &static str
+
+  fn items(self) -> Vec[Self.Item]
+
+  fn first(self) -> Self.Item?
+    self.items().into_iter().next()
+
+struct Words(String)
+
+impl Container for Words
+  type Item = String
+  const KIND: &static str = "words"
+
+  fn items(self) -> Vec[String]
+    self.0.split_whitespace().map(String.from).collect()
+
+fn describe[C: Container](c: &C) -> String where C.Item: Debug
+  f"{C.KIND}: {c.first():?}"
+
+// ---- generics, where clauses, impl Trait ----
+
+fn sum_all[I](items: I) -> i64 where I: IntoIterator[Item = i64]
+  items.into_iter().sum()
+
+fn make_adder(n: i32) -> impl Fn(i32) -> i32
+  move x => x + n
+
+fn apply_twice(f: &dyn Fn(i32) -> i32, x: i32) -> i32 = f(f(x))
+
+fn compose[A, B, C](f: impl Fn(A) -> B, g: impl Fn(B) -> C) -> impl Fn(A) -> C
+  move x => g(f(x))
+
+// ---- control flow ----
+
+fn classify(n: i32) -> &static str
+  if n < 0
+    "negative"
+  else if n == 0
+    "zero"
+  else
+    "positive"
+
+fn collatz(start: u64) -> u32
+  let mut n = start
+  let mut steps = 0
+  while n != 1
+    n = if n % 2 == 0 then n / 2 else 3 * n + 1
+    steps += 1
+  steps
+
+fn find_pair(grid: &Grid, target: u8) -> (usize, usize)?
+  let mut found = None
+  rows: for (r, row) in grid.iter().enumerate()
+    for (c, cell) in row.iter().enumerate()
+      if *cell == target
+        found = Some((r, c))
+        break rows
+  found
+
+fn drain(stack: &mut Vec[i32]) -> i32
+  let mut total = 0
+  while let Some(top) = stack.pop()
+    if top < 0
+      continue
+    total += top
+  total
+
+fn slices(items: &[i32]) -> String
+  match items
+    [] -> "empty".to_string()
+    [one] -> f"one: {one}"
+    [first, .., last] -> f"{first}..{last}"
+
+fn patterns(value: (i32, &str)?, level: Level) -> String
+  match value
+    Some((n @ 1..=9, name)) if not name.is_empty() -> f"small {n} {name}"
+    Some((n, _)) if n < 0 or level == Level.High -> "negative or high".to_string()
+    Some((0, _)) | None -> "nothing".to_string()
+    Some(_) -> "other".to_string()
+
+// ---- closures and iterator chains ----
+
+fn iterators() -> Vec[String]
+  let words = vec("apple", "Banana", "cherry", "date")
+  let mut by_length: BTreeMap[usize, Vec[&str]] = BTreeMap.new()
+  for w in &words
+    by_length.entry(w.len()).or_default().push(*w)
+
+  words
+    .iter()
+    .filter(w => w.len() > 4)
+    .map(w =>
+      let upper = w.to_uppercase()
+      f"{upper}!"
+    )
+    .chain(by_length.keys().map(k => k.to_string()))
+    .collect()
+
+// ---- shared state and threads ----
+
+fn threads() -> u32
+  let counter = Arc.new(Mutex.new(0u32))
+  let handles: Vec[_] = (0..4).map(i =>
+    let counter = Arc.clone(&counter)
+    thread.spawn(move () =>
+      let mut guard = counter.lock().unwrap()
+      *guard += i
+    )
+  ).collect()
+  for h in handles
+    h.join().unwrap()
+  *counter.lock().unwrap()
+
+// ---- unsafe and raw pointers ----
+
+fn raw_pointers() -> i32
+  let mut value = 10
+  let p: *mut i32 = &mut value
+  unsafe
+    *p += 5
+    *p
+
+// ---- foreign functions ----
+
+unsafe extern "C"
+  fn abs(x: i32) -> i32
+
+fn foreign() -> i32 = unsafe abs(-7)
+
+// ---- plain scopes and loops that produce a value ----
+
+fn scopes(m: &Mutex[Vec[i32]]) -> usize
+  do
+    let mut guard = m.lock().unwrap()
+    guard.push(1)
+  let first = found: loop
+    for x in m.lock().unwrap().iter()
+      if *x > 0
+        break found *x
+    break 0
+  first as usize + m.lock().unwrap().len()
+
+// ---- async (defined but not run: std has no executor) ----
+
+async fn fetch(id: u32) -> String ! String
+  if id == 0
+    return Err("no such id".to_string())
+  Ok(f"item {id}")
+
+async fn fetch_both() -> (String, String) ! String
+  let a = fetch(1).await?
+  let b = fetch(2).await?
+  Ok((a, b))
+
+// ---- modules ----
+
+mod shapes
+  pub trait Area
+    fn area(self) -> f64
+
+  pub struct Square(pub f64)
+
+  impl Area for Square
+    fn area(self) -> f64 = self.0 * self.0
+
+  pub(crate) fn unit() -> Square = Square(1.0)
+
+// ---- struct update, tuples, arrays, casts, bit operations ----
+
+fn misc() -> String
+  let base = Config.new("base")
+  let tuned = Config { retries: 9, ..base.clone() }
+  let loud = base.verbose(true)
+  let pair = (1u8, "one")
+  let (num, word) = pair
+  let grid = [[0u8; 3]; 2]
+  let bits = (0b1010u8 & 0b0110) | (1 << 4) ^ 0xFF
+  let ratio = num as f64 / grid.len() as f64
+  let small = ratio as i32 < 5
+  let inverted = not small
+  f"{tuned.retries} {loud.verbose} {word} {grid[1][2]} {bits} {ratio} {small} {inverted}"
+
+// ---- macros: std's common ones need no `!`, all others keep it ----
+
+thread_local!
+  static DEPTH: std::cell::Cell<u32> = std::cell::Cell::new(0);
+
+fn macros() -> String
+  let name = env!("CARGO_PKG_NAME")
+  let joined = concat!("a", "b", 1)
+  let ok = matches(Level.from_score(2), Level.Low | Level.Mid)
+  DEPTH.with(d => d.set(d.get() + 1))
+  let depth = DEPTH.with(d => d.get())
+  f"{name} {joined} {ok} {depth} {cfg!(debug_assertions)}"
+
+// ---- nested functions, let-else, if-let chains, shadowing ----
+
+fn parse_kv(line: &str) -> (&str, i32)?
+  fn clean(s: &str) -> &str = s.trim()
+
+  let Some((key, value)) = line.split_once('=') else
+    return None
+  let value = clean(value)
+  if let Ok(n) = value.parse[i32]() and n >= 0
+    Some((clean(key), n))
+  else
+    None
+
+/// A local variable named like an imported module shadows it, so the dot
+/// below is a method call and not a path.
+fn shadowing() -> usize
+  let fmt = "local string"
+  fmt.len()
+
+struct Wrapper[T](T)
+
+impl[T: Debug] fmt.Display for Wrapper[T]
+  fn fmt(self, f: &mut fmt.Formatter[_]) -> fmt.Result
+    write(f, "<{self.0:?}>")
+
+fn main()
+  use shapes.Area
+
+  println("{GREETING}: max {MAX_ITEMS}")
+  let cfg = Config.default().verbose(true)
+  println("{cfg:?} {Meters(2.5):?} {Meters(1.0) < Meters(2.0)}")
+
+  println("{Level.from_score(5):?} {Level.High as i32} {Level.Low < Level.High}")
+  let e = Expr.Bin {
+    op: '*',
+    lhs: Box.new(Expr.Num(6.0)),
+    rhs: Box.new(Expr.Neg(Box.new(Expr.Num(-7.0)))),
+  }
+  println("{e.eval():?}")
+  let bad = Expr.Bin { op: '/', lhs: Box.new(Expr.Num(1.0)), rhs: Box.new(Expr.Num(0.0)) }
+  println("{bad.eval():?}")
+
+  let words = Words("alpha beta".to_string())
+  println("{describe(&words)} / {(Words as Container).KIND}")
+
+  println("{sum_all(vec(1, 2, 3))} {make_adder(2)(40)} {apply_twice(&make_adder(1), 5)}")
+  let both = compose((x: i32) => x + 1, (y: i32) => y * 2)
+  println("{both(5)}")
+
+  println("{classify(-3)} {classify(0)} {classify(8)} {collatz(27)}")
+  println("{find_pair(&vec(vec(1, 2), vec(3, 4)), 4):?} {drain(&mut vec(1, -2, 3))}")
+  println("{slices(&[])} | {slices(&[1])} | {slices(&[1, 2, 3])}")
+  println("{patterns(Some((3, \"x\")), Level.Low)} | {patterns(Some((-1, \"\")), Level.Low)}")
+  println("{patterns(None, Level.Mid)} | {patterns(Some((50, \"\")), Level.Mid)}")
+
+  println("{iterators():?}")
+  println("{threads()} {raw_pointers()} {shapes.unit().area()}")
+  println("{foreign()} {scopes(&Mutex.new(vec()))}")
+  println("{misc()}")
+  println("{macros()}")
+  println("{parse_kv(\"a = 5\"):?} {parse_kv(\"oops\"):?} {parse_kv(\"b = -1\"):?}")
+  println("{shadowing()} {Wrapper(vec(1, 2))}")

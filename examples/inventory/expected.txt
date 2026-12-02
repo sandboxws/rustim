@@ -1,0 +1,4 @@
+only 5, wanted 9
+4 left
+no plums: Unknown
+corner shop: 2 items / 1 well stocked

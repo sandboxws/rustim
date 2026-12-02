@@ -1,0 +1,1662 @@
+//! Emitter: writes a Rustim syntax tree out as Rust source and records, for
+//! every node, which bytes of the output came from which span of the input.
+
+use crate::ast::*;
+use crate::lexer::StrKind;
+use crate::parser::parse_expr_fragment;
+use crate::resolve::{Kind, Scopes, format_arg_index};
+use crate::sourcemap::{Segment, SourceMap};
+use crate::span::{Diag, Span};
+
+/// Whether the value of an expression is used. In `Unit` position the emitter
+/// adds the `;` that Rustim source leaves out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ctx {
+    Value,
+    Unit,
+}
+
+struct Emitter {
+    out: String,
+    indent: usize,
+    segments: Vec<Segment>,
+    scopes: Scopes,
+    /// Greater than zero while emitting an `if`/`while`/`match`/`for` head,
+    /// where Rust needs struct literals wrapped in parentheses.
+    cond_depth: usize,
+    errors: Vec<Diag>,
+}
+
+pub fn emit(file: &File) -> Result<(String, SourceMap), Diag> {
+    let mut em = Emitter {
+        out: String::new(),
+        indent: 0,
+        segments: Vec::new(),
+        scopes: Scopes::for_file(file),
+        cond_depth: 0,
+        errors: Vec::new(),
+    };
+    for m in &file.inner {
+        em.fresh_line();
+        em.meta(m);
+    }
+    em.items(&file.items);
+    if let Some(d) = em.errors.into_iter().next() {
+        return Err(d);
+    }
+    let mut out = em.out;
+    out.push('\n');
+    Ok((out, SourceMap { segments: em.segments }))
+}
+
+fn block_like(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::While { .. } | ExprKind::Loop { .. } | ExprKind::For { .. } => true,
+        ExprKind::Block { prefix, .. } => prefix.is_empty() || *prefix == "unsafe ",
+        _ => false,
+    }
+}
+
+fn is_plain_capture(s: &str) -> bool {
+    if s == "self" {
+        return false;
+    }
+    s.chars().all(|c| c.is_ascii_digit()) || s.chars().all(|c| c == '_' || c.is_alphanumeric())
+}
+
+/// Split the inside of `{expr:spec}` at the first top-level `:`.
+fn split_spec(content: &str) -> (&str, Option<&str>) {
+    let b = content.as_bytes();
+    let mut depth = 0i32;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b':' if depth == 0 => {
+                if b.get(i + 1) == Some(&b':') {
+                    i += 2;
+                    continue;
+                }
+                return (&content[..i], Some(&content[i + 1..]));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    (content, None)
+}
+
+fn slug(name: &str) -> String {
+    let mut s = String::new();
+    for c in name.chars() {
+        if c.is_alphanumeric() {
+            s.extend(c.to_lowercase());
+        } else if !s.ends_with('_') && !s.is_empty() {
+            s.push('_');
+        }
+    }
+    let s = s.trim_end_matches('_').to_string();
+    if s.is_empty() || s.chars().next().unwrap().is_ascii_digit() { format!("test_{s}") } else { s }
+}
+
+impl Emitter {
+    // ---- writing -------------------------------------------------------
+
+    fn w(&mut self, s: &str) {
+        self.out.push_str(s);
+    }
+
+    fn nl(&mut self) {
+        self.out.push('\n');
+        for _ in 0..self.indent {
+            self.out.push_str("    ");
+        }
+    }
+
+    fn at_line_start(&self) -> bool {
+        let t = self.out.trim_end_matches(' ');
+        t.is_empty() || t.ends_with('\n')
+    }
+
+    fn fresh_line(&mut self) {
+        if !self.at_line_start() {
+            self.nl();
+        }
+    }
+
+    fn blank_line(&mut self) {
+        if !self.out.is_empty() {
+            while self.out.ends_with(' ') {
+                self.out.pop();
+            }
+            if !self.out.ends_with('\n') {
+                self.out.push('\n');
+            }
+            self.nl();
+        }
+    }
+
+    fn seg(&mut self, start: usize, span: Span) {
+        self.segments.push(Segment { start, end: self.out.len(), span });
+    }
+
+    fn raw_text(&mut self, text: &str) {
+        for (i, line) in text.lines().enumerate() {
+            if i > 0 {
+                self.nl();
+            }
+            self.w(line);
+        }
+    }
+
+    fn no_cond<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = std::mem::take(&mut self.cond_depth);
+        let r = f(self);
+        self.cond_depth = saved;
+        r
+    }
+
+    fn cond(&mut self, e: &Expr) {
+        self.cond_depth += 1;
+        self.expr(e, Ctx::Value);
+        self.cond_depth -= 1;
+    }
+
+    fn list(&mut self, items: &[Expr]) {
+        for (i, a) in items.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            self.expr(a, Ctx::Value);
+        }
+    }
+
+    // ---- items ---------------------------------------------------------
+
+    fn meta(&mut self, m: &Meta) {
+        match m {
+            Meta::Doc { inner, text } => {
+                self.w(if *inner { "//!" } else { "///" });
+                self.w(text);
+            }
+            Meta::Attr { inner, text } => {
+                self.w(if *inner { "#![" } else { "#[" });
+                self.w(text);
+                self.w("]");
+            }
+        }
+    }
+
+    fn metas(&mut self, meta: &[Meta]) {
+        for m in meta {
+            self.fresh_line();
+            self.meta(m);
+        }
+    }
+
+    /// Emit a list of sibling items, then a test module for any `test` blocks.
+    fn items(&mut self, items: &[Item]) {
+        let mut tests: Vec<(&String, &Block, Span)> = Vec::new();
+        for item in items {
+            if let ItemKind::Test { name, body } = &item.kind {
+                tests.push((name, body, item.span));
+                continue;
+            }
+            self.blank_line();
+            self.item(item);
+        }
+        if tests.is_empty() {
+            return;
+        }
+        self.blank_line();
+        self.w("#[cfg(test)]");
+        self.nl();
+        self.w("mod rim_tests {");
+        self.indent += 1;
+        self.nl();
+        self.w("#[allow(unused_imports)]");
+        self.nl();
+        self.w("use super::*;");
+        let mut used: Vec<String> = Vec::new();
+        for (name, body, span) in tests {
+            let mut fn_name = slug(name);
+            while used.contains(&fn_name) {
+                fn_name.push('_');
+            }
+            used.push(fn_name.clone());
+            self.blank_line();
+            let start = self.out.len();
+            self.w("#[test]");
+            self.nl();
+            self.w("fn ");
+            self.w(&fn_name);
+            self.w("() ");
+            self.scopes.push();
+            self.block(body, Ctx::Unit);
+            self.scopes.pop();
+            self.seg(start, span);
+        }
+        self.indent -= 1;
+        self.nl();
+        self.w("}");
+    }
+
+    fn item(&mut self, item: &Item) {
+        // `#[derive]` must come before attributes that belong to the derives
+        // (such as `#[serde(...)]`), so it goes right after the doc comments.
+        let derives: &[String] = match &item.kind {
+            ItemKind::Struct(s) => &s.derives,
+            ItemKind::Enum(e) => &e.derives,
+            _ => &[],
+        };
+        let docs = item.meta.iter().take_while(|m| matches!(m, Meta::Doc { .. })).count();
+        self.metas(&item.meta[..docs]);
+        if !derives.is_empty() {
+            self.fresh_line();
+            self.w("#[derive(");
+            self.w(&derives.join(", "));
+            self.w(")]");
+        }
+        self.metas(&item.meta[docs..]);
+        self.fresh_line();
+        let start = self.out.len();
+        let vis = if item.vis.is_empty() { String::new() } else { format!("{} ", item.vis) };
+        match &item.kind {
+            ItemKind::Use(tree) => {
+                self.w(&vis);
+                self.w("use ");
+                let text = use_text(tree);
+                self.w(&text);
+                self.w(";");
+            }
+            ItemKind::Mod { name, items } => {
+                self.w(&vis);
+                self.w("mod ");
+                self.w(name);
+                match items {
+                    None => self.w(";"),
+                    Some(items) => {
+                        self.w(" {");
+                        self.indent += 1;
+                        self.items(items);
+                        self.indent -= 1;
+                        self.nl();
+                        self.w("}");
+                    }
+                }
+            }
+            ItemKind::Extern { header, items } => {
+                self.w(header);
+                self.w("{");
+                self.indent += 1;
+                self.items(items);
+                self.indent -= 1;
+                self.nl();
+                self.w("}");
+            }
+            ItemKind::Fn(f) => self.fn_decl(&vis, f),
+            ItemKind::Struct(s) => self.struct_decl(&vis, s),
+            ItemKind::Enum(e) => self.enum_decl(&vis, e),
+            ItemKind::Trait(t) => {
+                self.w(&vis);
+                self.w(&t.qualifiers);
+                self.w("trait ");
+                self.w(&t.name);
+                self.generic_params(&t.generics.params);
+                if !t.supertraits.is_empty() {
+                    self.w(": ");
+                    self.bounds(&t.supertraits);
+                }
+                self.where_clause(&t.generics.where_preds);
+                self.item_body(&t.items);
+            }
+            ItemKind::Impl(imp) => {
+                self.w(&imp.qualifiers);
+                self.w("impl");
+                self.generic_params(&imp.generics.params);
+                self.w(" ");
+                if let Some(t) = &imp.trait_ {
+                    self.ty(t);
+                    self.w(" for ");
+                }
+                if let Some(t) = &imp.self_ty {
+                    self.ty(t);
+                }
+                self.where_clause(&imp.generics.where_preds);
+                self.item_body(&imp.items);
+            }
+            ItemKind::TypeAlias { name, generics, bounds, ty } => {
+                self.w(&vis);
+                self.w("type ");
+                self.w(name);
+                self.generic_params(&generics.params);
+                if !bounds.is_empty() {
+                    self.w(": ");
+                    self.bounds(bounds);
+                }
+                if let Some(t) = ty {
+                    self.w(" = ");
+                    self.ty(t);
+                }
+                self.where_clause(&generics.where_preds);
+                self.w(";");
+            }
+            ItemKind::Const { name, ty, value } => {
+                self.w(&vis);
+                self.w("const ");
+                self.w(name);
+                self.w(": ");
+                self.ty(ty);
+                if let Some(v) = value {
+                    self.w(" = ");
+                    self.expr(v, Ctx::Value);
+                }
+                self.w(";");
+            }
+            ItemKind::Static { mutable, name, ty, value } => {
+                self.w(&vis);
+                self.w(if *mutable { "static mut " } else { "static " });
+                self.w(name);
+                self.w(": ");
+                self.ty(ty);
+                if let Some(v) = value {
+                    self.w(" = ");
+                    self.expr(v, Ctx::Value);
+                }
+                self.w(";");
+            }
+            ItemKind::Test { .. } => {}
+            ItemKind::RawRust(text) => self.raw_text(text),
+            ItemKind::Macro(e) => {
+                self.expr(e, Ctx::Value);
+                if matches!(&e.kind, ExprKind::MacroCall { body: MacroBody::Args { .. }, .. }) {
+                    self.w(";");
+                }
+            }
+        }
+        self.seg(start, item.span);
+    }
+
+    fn item_body(&mut self, items: &[Item]) {
+        if items.is_empty() {
+            self.w(" {}");
+            return;
+        }
+        self.w(" {");
+        self.indent += 1;
+        for (i, item) in items.iter().enumerate() {
+            if i > 0 {
+                self.blank_line();
+            } else {
+                self.nl();
+            }
+            self.item(item);
+        }
+        self.indent -= 1;
+        self.nl();
+        self.w("}");
+    }
+
+    fn fn_decl(&mut self, vis: &str, f: &FnDecl) {
+        self.w(vis);
+        self.w(&f.qualifiers);
+        self.w("fn ");
+        self.w(&f.name);
+        self.generic_params(&f.generics.params);
+        self.w("(");
+        self.scopes.push();
+        for (i, p) in f.params.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            self.param(p);
+        }
+        self.w(")");
+        if let Some(ret) = &f.ret {
+            self.w(" -> ");
+            self.ty(ret);
+        }
+        self.where_clause(&f.generics.where_preds);
+        match &f.body {
+            Some(body) => {
+                self.w(" ");
+                let ctx = if f.ret.is_some() { Ctx::Value } else { Ctx::Unit };
+                self.no_cond(|s| s.block(body, ctx));
+            }
+            None => self.w(";"),
+        }
+        self.scopes.pop();
+    }
+
+    fn param(&mut self, p: &Param) {
+        match p {
+            Param::Receiver { own, mutable, ty: Some(ty) } => {
+                let _ = own;
+                if *mutable {
+                    self.w("mut ");
+                }
+                self.w("self: ");
+                self.ty(ty);
+            }
+            Param::Receiver { own, mutable, ty: None } => self.w(match (own, mutable) {
+                (false, false) => "&self",
+                (false, true) => "&mut self",
+                (true, false) => "self",
+                (true, true) => "mut self",
+            }),
+            Param::Typed { meta, pat, ty } => {
+                for m in meta {
+                    self.meta(m);
+                    self.w(" ");
+                }
+                self.pat(pat);
+                self.w(": ");
+                self.ty(ty);
+                self.scopes.declare_pattern(pat);
+            }
+        }
+    }
+
+    fn fields_named(&mut self, fields: &[Field], inline: bool) {
+        if inline {
+            self.w(" { ");
+            for (i, f) in fields.iter().enumerate() {
+                if i > 0 {
+                    self.w(", ");
+                }
+                for m in &f.meta {
+                    self.meta(m);
+                    self.w(" ");
+                }
+                self.field(f);
+            }
+            self.w(" }");
+            return;
+        }
+        self.w(" {");
+        self.indent += 1;
+        for f in fields {
+            self.metas(&f.meta);
+            self.nl();
+            self.field(f);
+            self.w(",");
+        }
+        self.indent -= 1;
+        self.nl();
+        self.w("}");
+    }
+
+    fn field(&mut self, f: &Field) {
+        if !f.vis.is_empty() {
+            self.w(&f.vis);
+            self.w(" ");
+        }
+        if let Some(name) = &f.name {
+            self.w(name);
+            self.w(": ");
+        }
+        self.ty(&f.ty);
+    }
+
+    fn fields_tuple(&mut self, fields: &[Field]) {
+        self.w("(");
+        for (i, f) in fields.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            for m in &f.meta {
+                self.meta(m);
+                self.w(" ");
+            }
+            self.field(f);
+        }
+        self.w(")");
+    }
+
+    fn struct_decl(&mut self, vis: &str, s: &StructDecl) {
+        self.w(vis);
+        self.w("struct ");
+        self.w(&s.name);
+        self.generic_params(&s.generics.params);
+        match &s.fields {
+            Fields::Unit => {
+                self.where_clause(&s.generics.where_preds);
+                self.w(";");
+            }
+            Fields::Tuple(fields) => {
+                self.fields_tuple(fields);
+                self.where_clause(&s.generics.where_preds);
+                self.w(";");
+            }
+            Fields::Named(fields) => {
+                self.where_clause(&s.generics.where_preds);
+                self.fields_named(fields, false);
+            }
+        }
+        self.members(&s.name, &s.generics, &s.members);
+    }
+
+    fn enum_decl(&mut self, vis: &str, e: &EnumDecl) {
+        self.w(vis);
+        self.w("enum ");
+        self.w(&e.name);
+        self.generic_params(&e.generics.params);
+        self.where_clause(&e.generics.where_preds);
+        self.w(" {");
+        self.indent += 1;
+        for v in &e.variants {
+            self.metas(&v.meta);
+            self.nl();
+            self.w(&v.name);
+            match &v.fields {
+                Fields::Unit => {}
+                Fields::Tuple(fields) => self.fields_tuple(fields),
+                Fields::Named(fields) => self.fields_named(fields, true),
+            }
+            if let Some(d) = &v.discriminant {
+                self.w(" = ");
+                self.expr(d, Ctx::Value);
+            }
+            self.w(",");
+        }
+        self.indent -= 1;
+        self.nl();
+        self.w("}");
+        self.members(&e.name, &e.generics, &e.members);
+    }
+
+    /// Methods and nested trait impls of a type become separate `impl` blocks.
+    fn members(&mut self, name: &str, generics: &Generics, members: &[Member]) {
+        let inherent: Vec<&Item> = members
+            .iter()
+            .filter_map(|m| match m {
+                Member::Item(i) => Some(i),
+                Member::TraitImpl(_) => None,
+            })
+            .collect();
+        if !inherent.is_empty() {
+            self.blank_line();
+            self.w("impl");
+            self.generic_params(&generics.params);
+            self.w(" ");
+            self.w(name);
+            self.params_as_args(&generics.params);
+            self.where_clause(&generics.where_preds);
+            self.w(" {");
+            self.indent += 1;
+            for (i, item) in inherent.iter().enumerate() {
+                if i > 0 {
+                    self.blank_line();
+                } else {
+                    self.nl();
+                }
+                self.item(item);
+            }
+            self.indent -= 1;
+            self.nl();
+            self.w("}");
+        }
+        for m in members {
+            let Member::TraitImpl(imp) = m else { continue };
+            self.blank_line();
+            let start = self.out.len();
+            // Lifetimes must come first in a Rust generics list.
+            let mut params: Vec<GenericParam> = generics.params.clone();
+            params.extend(imp.generics.params.iter().cloned());
+            params.sort_by_key(|p| !matches!(p, GenericParam::Lifetime { .. }));
+            let mut preds = generics.where_preds.clone();
+            preds.extend(imp.generics.where_preds.iter().cloned());
+            self.w(&imp.qualifiers);
+            self.w("impl");
+            self.generic_params(&params);
+            self.w(" ");
+            if let Some(t) = &imp.trait_ {
+                self.ty(t);
+            }
+            self.w(" for ");
+            self.w(name);
+            self.params_as_args(&generics.params);
+            self.where_clause(&preds);
+            self.item_body(&imp.items);
+            self.seg(start, imp.span);
+        }
+    }
+
+    // ---- generics and types --------------------------------------------
+
+    fn generic_params(&mut self, params: &[GenericParam]) {
+        if params.is_empty() {
+            return;
+        }
+        self.w("<");
+        for (i, p) in params.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            match p {
+                GenericParam::Lifetime { name, bounds } => {
+                    self.w("'");
+                    self.w(name);
+                    if !bounds.is_empty() {
+                        self.w(": ");
+                        let text = bounds.iter().map(|b| format!("'{b}")).collect::<Vec<_>>().join(" + ");
+                        self.w(&text);
+                    }
+                }
+                GenericParam::Type { name, bounds, default } => {
+                    self.w(name);
+                    if !bounds.is_empty() {
+                        self.w(": ");
+                        self.bounds(bounds);
+                    }
+                    if let Some(d) = default {
+                        self.w(" = ");
+                        self.ty(d);
+                    }
+                }
+                GenericParam::Const { name, ty, default } => {
+                    self.w("const ");
+                    self.w(name);
+                    self.w(": ");
+                    self.ty(ty);
+                    if let Some(d) = default {
+                        self.w(" = ");
+                        self.const_arg(d);
+                    }
+                }
+            }
+        }
+        self.w(">");
+    }
+
+    /// The parameters of a declaration, repeated as arguments: `<'a, T, N>`.
+    fn params_as_args(&mut self, params: &[GenericParam]) {
+        if params.is_empty() {
+            return;
+        }
+        let names: Vec<String> = params
+            .iter()
+            .map(|p| match p {
+                GenericParam::Lifetime { name, .. } => format!("'{name}"),
+                GenericParam::Type { name, .. } | GenericParam::Const { name, .. } => name.clone(),
+            })
+            .collect();
+        self.w("<");
+        self.w(&names.join(", "));
+        self.w(">");
+    }
+
+    fn hrtb(&mut self, names: &[String]) {
+        if !names.is_empty() {
+            self.w("for<");
+            let text = names.iter().map(|n| format!("'{n}")).collect::<Vec<_>>().join(", ");
+            self.w(&text);
+            self.w("> ");
+        }
+    }
+
+    fn bounds(&mut self, bounds: &[Bound]) {
+        for (i, b) in bounds.iter().enumerate() {
+            if i > 0 {
+                self.w(" + ");
+            }
+            match b {
+                Bound::Lifetime(n) => {
+                    self.w("'");
+                    self.w(n);
+                }
+                Bound::Trait { maybe, hrtb, path } => {
+                    if *maybe {
+                        self.w("?");
+                    }
+                    self.hrtb(hrtb);
+                    self.ty(path);
+                }
+            }
+        }
+    }
+
+    fn where_clause(&mut self, preds: &[WherePred]) {
+        if preds.is_empty() {
+            return;
+        }
+        self.w(" where ");
+        for (i, p) in preds.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            self.hrtb(&p.hrtb);
+            match &p.subject {
+                WhereSubject::Lifetime(n) => {
+                    self.w("'");
+                    self.w(n);
+                }
+                WhereSubject::Type(t) => self.ty(t),
+            }
+            self.w(": ");
+            self.bounds(&p.bounds);
+        }
+    }
+
+    fn const_arg(&mut self, e: &Expr) {
+        if matches!(e.kind, ExprKind::Lit(_) | ExprKind::Str { .. } | ExprKind::Unary { .. }) {
+            self.expr(e, Ctx::Value);
+        } else {
+            self.w("{ ");
+            self.expr(e, Ctx::Value);
+            self.w(" }");
+        }
+    }
+
+    fn generic_args(&mut self, args: &[GenericArg]) {
+        self.w("<");
+        for (i, a) in args.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            match a {
+                GenericArg::Lifetime(n) => {
+                    self.w("'");
+                    self.w(n);
+                }
+                GenericArg::Type(t) => self.ty(t),
+                GenericArg::Const(e) => self.const_arg(e),
+                GenericArg::Binding(n, t) => {
+                    self.w(n);
+                    self.w(" = ");
+                    self.ty(t);
+                }
+            }
+        }
+        self.w(">");
+    }
+
+    fn type_list(&mut self, types: &[Type]) {
+        for (i, t) in types.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            self.ty(t);
+        }
+    }
+
+    fn path_seg(&mut self, seg: &PathSeg) {
+        self.w(&seg.name);
+        if !seg.args.is_empty() {
+            self.generic_args(&seg.args);
+        }
+        if let Some((params, ret)) = &seg.fn_sugar {
+            self.w("(");
+            self.type_list(params);
+            self.w(")");
+            if let Some(r) = ret {
+                self.w(" -> ");
+                self.ty(r);
+            }
+        }
+    }
+
+    fn path(&mut self, p: &Path) {
+        for (i, seg) in p.segments.iter().enumerate() {
+            if i > 0 {
+                self.w("::");
+            }
+            self.path_seg(seg);
+        }
+    }
+
+    fn ty(&mut self, t: &Type) {
+        let start = self.out.len();
+        match &t.kind {
+            TypeKind::Path(p) => self.path(p),
+            TypeKind::Ref { lifetime, mutable, inner } => {
+                self.w("&");
+                if let Some(l) = lifetime {
+                    self.w("'");
+                    self.w(l);
+                    self.w(" ");
+                }
+                if *mutable {
+                    self.w("mut ");
+                }
+                // `&dyn A + B` needs parentheses in Rust.
+                let multi = matches!(&inner.kind, TypeKind::Dyn(b) | TypeKind::ImplTrait(b) if b.len() > 1);
+                if multi {
+                    self.w("(");
+                }
+                self.ty(inner);
+                if multi {
+                    self.w(")");
+                }
+            }
+            TypeKind::Ptr { mutable, inner } => {
+                self.w(if *mutable { "*mut " } else { "*const " });
+                self.ty(inner);
+            }
+            TypeKind::Slice(inner) => {
+                self.w("[");
+                self.ty(inner);
+                self.w("]");
+            }
+            TypeKind::Array(inner, len) => {
+                self.w("[");
+                self.ty(inner);
+                self.w("; ");
+                self.expr(len, Ctx::Value);
+                self.w("]");
+            }
+            TypeKind::Tuple(items) => {
+                self.w("(");
+                self.type_list(items);
+                if items.len() == 1 {
+                    self.w(",");
+                }
+                self.w(")");
+            }
+            // `&(T?)` needs its parentheses in Rustim but `&Option<T>` does not.
+            TypeKind::Paren(inner) if matches!(inner.kind, TypeKind::Option(_) | TypeKind::Result(..)) => {
+                self.ty(inner);
+            }
+            TypeKind::Paren(inner) => {
+                self.w("(");
+                self.ty(inner);
+                self.w(")");
+            }
+            TypeKind::FnPtr { qualifiers, params, ret } => {
+                self.w(qualifiers);
+                self.w("fn(");
+                self.type_list(params);
+                self.w(")");
+                if let Some(r) = ret {
+                    self.w(" -> ");
+                    self.ty(r);
+                }
+            }
+            TypeKind::Dyn(bounds) => {
+                self.w("dyn ");
+                self.bounds(bounds);
+            }
+            TypeKind::ImplTrait(bounds) => {
+                self.w("impl ");
+                self.bounds(bounds);
+            }
+            TypeKind::Option(inner) => {
+                self.w("Option<");
+                self.ty(inner);
+                self.w(">");
+            }
+            TypeKind::Result(ok, err) => {
+                self.w("Result<");
+                self.ty(ok);
+                self.w(", ");
+                self.ty(err);
+                self.w(">");
+            }
+            TypeKind::Never => self.w("!"),
+            TypeKind::Infer => self.w("_"),
+            TypeKind::Qualified { ty, trait_, rest } => {
+                self.w("<");
+                self.ty(ty);
+                self.w(" as ");
+                self.path(trait_);
+                self.w(">");
+                for seg in rest {
+                    self.w("::");
+                    self.path_seg(seg);
+                }
+            }
+        }
+        self.seg(start, t.span);
+    }
+
+    // ---- patterns ------------------------------------------------------
+
+    fn pat_list(&mut self, pats: &[Pat]) {
+        for (i, p) in pats.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            self.pat(p);
+        }
+    }
+
+    fn pat(&mut self, p: &Pat) {
+        let start = self.out.len();
+        match &p.kind {
+            PatKind::Wild => self.w("_"),
+            PatKind::Rest => self.w(".."),
+            PatKind::Binding { by_ref, mutable, name, sub } => {
+                if *by_ref {
+                    self.w("ref ");
+                }
+                if *mutable {
+                    self.w("mut ");
+                }
+                self.w(name);
+                if let Some(s) = sub {
+                    self.w(" @ ");
+                    self.pat(s);
+                }
+            }
+            PatKind::Lit(text) => self.w(text),
+            PatKind::Range { lo, hi, inclusive } => {
+                if let Some(lo) = lo {
+                    self.pat(lo);
+                }
+                self.w(if *inclusive { "..=" } else { ".." });
+                if let Some(hi) = hi {
+                    self.pat(hi);
+                }
+            }
+            PatKind::Path(segments) => self.w(&segments.join("::")),
+            PatKind::TupleStruct { path, pats } => {
+                self.w(&path.join("::"));
+                self.w("(");
+                self.pat_list(pats);
+                self.w(")");
+            }
+            PatKind::Struct { path, fields, rest } => {
+                self.w(&path.join("::"));
+                self.w(" { ");
+                for (i, (name, sub)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        self.w(", ");
+                    }
+                    self.w(name);
+                    if let Some(s) = sub {
+                        self.w(": ");
+                        self.pat(s);
+                    }
+                }
+                if *rest {
+                    if !fields.is_empty() {
+                        self.w(", ");
+                    }
+                    self.w("..");
+                }
+                self.w(" }");
+            }
+            PatKind::Tuple(pats) => {
+                self.w("(");
+                self.pat_list(pats);
+                if pats.len() == 1 {
+                    self.w(",");
+                }
+                self.w(")");
+            }
+            PatKind::Slice(pats) => {
+                self.w("[");
+                self.pat_list(pats);
+                self.w("]");
+            }
+            PatKind::Ref { mutable, pat } => {
+                self.w(if *mutable { "&mut " } else { "&" });
+                self.pat(pat);
+            }
+            PatKind::Or(alts) => {
+                for (i, a) in alts.iter().enumerate() {
+                    if i > 0 {
+                        self.w(" | ");
+                    }
+                    self.pat(a);
+                }
+            }
+            PatKind::Paren(inner) => {
+                self.w("(");
+                self.pat(inner);
+                self.w(")");
+            }
+        }
+        self.seg(start, p.span);
+    }
+
+    // ---- statements and blocks -----------------------------------------
+
+    fn block(&mut self, b: &Block, ctx: Ctx) {
+        if b.stmts.is_empty() {
+            self.w("{}");
+            return;
+        }
+        self.w("{");
+        self.indent += 1;
+        self.scopes.push();
+        let saved = std::mem::take(&mut self.cond_depth);
+        let n = b.stmts.len();
+        for (i, s) in b.stmts.iter().enumerate() {
+            self.nl();
+            self.stmt(s, i == n - 1 && ctx == Ctx::Value);
+        }
+        self.cond_depth = saved;
+        self.scopes.pop();
+        self.indent -= 1;
+        self.nl();
+        self.w("}");
+    }
+
+    fn stmt(&mut self, s: &Stmt, tail_value: bool) {
+        let start = self.out.len();
+        match &s.kind {
+            StmtKind::Let { pat, ty, init, else_ } => {
+                self.w("let ");
+                self.pat(pat);
+                if let Some(t) = ty {
+                    self.w(": ");
+                    self.ty(t);
+                }
+                if let Some(e) = init {
+                    self.w(" = ");
+                    self.expr(e, Ctx::Value);
+                }
+                if let Some(b) = else_ {
+                    self.w(" else ");
+                    self.block(b, Ctx::Unit);
+                }
+                self.w(";");
+                // Declared after the initializer, so `let x = x.len()` sees the old `x`.
+                self.scopes.declare_pattern(pat);
+            }
+            StmtKind::Expr(e) => {
+                if tail_value {
+                    self.expr(e, Ctx::Value);
+                } else {
+                    self.expr(e, Ctx::Unit);
+                    if !block_like(e) {
+                        self.w(";");
+                    }
+                }
+            }
+            StmtKind::Item(item) => self.item(item),
+        }
+        self.seg(start, s.span);
+    }
+
+    // ---- expressions ---------------------------------------------------
+
+    fn expr(&mut self, e: &Expr, ctx: Ctx) {
+        let start = self.out.len();
+        self.expr_inner(e, ctx);
+        self.seg(start, e.span);
+    }
+
+    /// Emit an expression that is about to be followed by `.`, `?`, `(` or `[`.
+    fn operand(&mut self, e: &Expr) {
+        let wrap = block_like(e) || matches!(e.kind, ExprKind::Closure { .. } | ExprKind::Block { .. });
+        if wrap {
+            self.w("(");
+        }
+        self.expr(e, Ctx::Value);
+        if wrap {
+            self.w(")");
+        }
+    }
+
+    /// A macro's name is always a path, whatever is in scope.
+    fn macro_path(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Field { base, name } | ExprKind::PathSeg { base, name } => {
+                self.macro_path(base);
+                self.w("::");
+                self.w(name);
+            }
+            ExprKind::Ident(n) => self.w(n),
+            _ => self.expr(e, Ctx::Value),
+        }
+    }
+
+    fn label(&mut self, label: &Option<String>) {
+        if let Some(l) = label {
+            self.w("'");
+            self.w(l);
+            self.w(": ");
+        }
+    }
+
+    fn expr_inner(&mut self, e: &Expr, ctx: Ctx) {
+        match &e.kind {
+            ExprKind::Lit(text) => self.w(text),
+            ExprKind::Str { kind, raw } => match kind {
+                StrKind::Format => {
+                    self.w("format!(");
+                    self.format_args(raw, &[], e.span);
+                    self.w(")");
+                }
+                _ => self.w(raw),
+            },
+            ExprKind::Ident(name) => self.w(name),
+            ExprKind::Field { base, name } => {
+                // `(T as Trait).name` is Rust's `<T as Trait>::name`.
+                if let ExprKind::Paren(inner) = &base.kind
+                    && let ExprKind::Cast { expr: subject, ty } = &inner.kind
+                        && self.scopes.kind(subject) == Kind::Type {
+                            self.w("<");
+                            self.expr(subject, Ctx::Value);
+                            self.w(" as ");
+                            self.ty(ty);
+                            self.w(">::");
+                            self.w(name);
+                            return;
+                        }
+                let kind = self.scopes.kind(base);
+                self.operand(base);
+                self.w(if kind == Kind::Value { "." } else { "::" });
+                self.w(name);
+            }
+            ExprKind::PathSeg { base, name } => {
+                self.expr(base, Ctx::Value);
+                self.w("::");
+                self.w(name);
+            }
+            ExprKind::Generic { base, args } => {
+                self.expr(base, Ctx::Value);
+                self.w("::");
+                self.generic_args(args);
+            }
+            ExprKind::Index { base, index } => {
+                self.operand(base);
+                self.w("[");
+                self.no_cond(|s| s.expr(index, Ctx::Value));
+                self.w("]");
+            }
+            ExprKind::Call { callee, args, semi } => {
+                if let ExprKind::Ident(name) = &callee.kind
+                    && self.scopes.is_builtin_macro(name) {
+                        self.no_cond(|s| s.builtin(name, args, *semi));
+                        return;
+                    }
+                if *semi {
+                    self.errors.push(Diag::new("`;` between arguments is only valid in `vec(value; count)`", e.span));
+                }
+                self.operand(callee);
+                self.w("(");
+                self.no_cond(|s| s.list(args));
+                self.w(")");
+            }
+            ExprKind::MacroCall { path, body } => {
+                self.macro_path(path);
+                self.w("!");
+                match body {
+                    MacroBody::Raw(text) => {
+                        self.w(" ");
+                        self.raw_text(text);
+                    }
+                    MacroBody::Args { open, args, seps } => {
+                        let close = if *open == '(' { ")" } else { "]" };
+                        self.out.push(*open);
+                        self.no_cond(|s| {
+                            for (i, a) in args.iter().enumerate() {
+                                s.expr(a, Ctx::Value);
+                                if let Some(sep) = seps.get(i) {
+                                    s.out.push(*sep);
+                                    if i + 1 < args.len() {
+                                        s.w(" ");
+                                    }
+                                }
+                            }
+                        });
+                        self.w(close);
+                    }
+                }
+            }
+            ExprKind::Matches { expr, pat, guard } => {
+                self.w("matches!(");
+                self.no_cond(|s| {
+                    s.expr(expr, Ctx::Value);
+                    s.w(", ");
+                    s.scopes.push();
+                    s.pat(pat);
+                    s.scopes.declare_pattern(pat);
+                    if let Some(g) = guard {
+                        s.w(" if ");
+                        s.expr(g, Ctx::Value);
+                    }
+                    s.scopes.pop();
+                });
+                self.w(")");
+            }
+            ExprKind::StructLit { path, fields, base, rest } => {
+                let wrap = self.cond_depth > 0;
+                if wrap {
+                    self.w("(");
+                }
+                self.expr(path, Ctx::Value);
+                if fields.is_empty() && base.is_none() && !rest {
+                    self.w(" {}");
+                } else {
+                    self.w(" { ");
+                    self.no_cond(|s| {
+                        for (i, (name, value)) in fields.iter().enumerate() {
+                            if i > 0 {
+                                s.w(", ");
+                            }
+                            s.w(name);
+                            if let Some(v) = value {
+                                s.w(": ");
+                                s.expr(v, Ctx::Value);
+                            }
+                        }
+                        if base.is_some() || *rest {
+                            if !fields.is_empty() {
+                                s.w(", ");
+                            }
+                            s.w("..");
+                            if let Some(b) = base {
+                                s.expr(b, Ctx::Value);
+                            }
+                        }
+                    });
+                    self.w(" }");
+                }
+                if wrap {
+                    self.w(")");
+                }
+            }
+            ExprKind::Unary { op, expr } => {
+                self.w(op);
+                self.expr(expr, Ctx::Value);
+            }
+            ExprKind::Not(inner) => {
+                let simple = matches!(
+                    inner.kind,
+                    ExprKind::Lit(_)
+                        | ExprKind::Ident(_)
+                        | ExprKind::Field { .. }
+                        | ExprKind::PathSeg { .. }
+                        | ExprKind::Generic { .. }
+                        | ExprKind::Call { .. }
+                        | ExprKind::Index { .. }
+                        | ExprKind::Paren(_)
+                        | ExprKind::MacroCall { .. }
+                        | ExprKind::Matches { .. }
+                        | ExprKind::Try(_)
+                        | ExprKind::Await(_)
+                );
+                self.w("!");
+                if !simple {
+                    self.w("(");
+                }
+                self.no_cond(|s| s.expr(inner, Ctx::Value));
+                if !simple {
+                    self.w(")");
+                }
+            }
+            ExprKind::Ref { mutable, expr } => {
+                self.w(if *mutable { "&mut " } else { "&" });
+                self.expr(expr, Ctx::Value);
+            }
+            ExprKind::Binary { op, lhs, rhs } => {
+                // `x as T < y` would start a generic argument list in Rust, and a
+                // leading block would end the statement early.
+                let wrap = block_like(lhs) || (matches!(lhs.kind, ExprKind::Cast { .. }) && op.starts_with('<'));
+                if wrap {
+                    self.w("(");
+                }
+                self.expr(lhs, Ctx::Value);
+                if wrap {
+                    self.w(")");
+                }
+                self.w(" ");
+                self.w(op);
+                self.w(" ");
+                self.expr(rhs, Ctx::Value);
+            }
+            ExprKind::Assign { op, lhs, rhs } => {
+                self.expr(lhs, Ctx::Value);
+                self.w(" ");
+                self.w(op);
+                self.w(" ");
+                self.no_cond(|s| s.expr(rhs, Ctx::Value));
+            }
+            ExprKind::Range { lo, hi, inclusive } => {
+                if let Some(lo) = lo {
+                    self.expr(lo, Ctx::Value);
+                }
+                self.w(if *inclusive { "..=" } else { ".." });
+                if let Some(hi) = hi {
+                    self.expr(hi, Ctx::Value);
+                }
+            }
+            ExprKind::Cast { expr, ty } => {
+                self.expr(expr, Ctx::Value);
+                self.w(" as ");
+                self.ty(ty);
+            }
+            ExprKind::Try(inner) => {
+                self.operand(inner);
+                self.w("?");
+            }
+            ExprKind::Await(inner) => {
+                self.operand(inner);
+                self.w(".await");
+            }
+            ExprKind::Tuple(items) => {
+                self.w("(");
+                self.no_cond(|s| s.list(items));
+                if items.len() == 1 {
+                    self.w(",");
+                }
+                self.w(")");
+            }
+            ExprKind::Array(items) => {
+                self.w("[");
+                self.no_cond(|s| s.list(items));
+                self.w("]");
+            }
+            ExprKind::ArrayRepeat(value, len) => {
+                self.w("[");
+                self.no_cond(|s| {
+                    s.expr(value, Ctx::Value);
+                    s.w("; ");
+                    s.expr(len, Ctx::Value);
+                });
+                self.w("]");
+            }
+            ExprKind::Paren(inner) => {
+                self.w("(");
+                self.no_cond(|s| s.expr(inner, Ctx::Value));
+                self.w(")");
+            }
+            ExprKind::Let { pat, expr } => {
+                self.w("let ");
+                self.pat(pat);
+                self.w(" = ");
+                self.expr(expr, Ctx::Value);
+                self.scopes.declare_pattern(pat);
+            }
+            ExprKind::If { cond, then, else_ } => {
+                // The scope holds bindings made by `if let`.
+                self.scopes.push();
+                self.w("if ");
+                self.cond(cond);
+                self.w(" ");
+                self.block(then, if else_.is_some() { ctx } else { Ctx::Unit });
+                self.scopes.pop();
+                if let Some(e) = else_ {
+                    self.w(" else ");
+                    self.expr(e, ctx);
+                }
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                self.w("match ");
+                self.cond(scrutinee);
+                self.w(" {");
+                self.indent += 1;
+                let saved = std::mem::take(&mut self.cond_depth);
+                for arm in arms {
+                    self.metas(&arm.meta);
+                    self.nl();
+                    self.scopes.push();
+                    self.pat(&arm.pat);
+                    self.scopes.declare_pattern(&arm.pat);
+                    if let Some(g) = &arm.guard {
+                        self.w(" if ");
+                        self.expr(g, Ctx::Value);
+                    }
+                    self.w(" => ");
+                    match &arm.body.kind {
+                        ExprKind::Block { prefix: "", block } => self.block(block, ctx),
+                        _ if ctx == Ctx::Unit && !block_like(&arm.body) => {
+                            self.w("{ ");
+                            self.expr(&arm.body, Ctx::Unit);
+                            self.w("; }");
+                        }
+                        _ => {
+                            self.expr(&arm.body, ctx);
+                            self.w(",");
+                        }
+                    }
+                    self.scopes.pop();
+                }
+                self.cond_depth = saved;
+                self.indent -= 1;
+                self.nl();
+                self.w("}");
+            }
+            ExprKind::While { label, cond, body } => {
+                self.label(label);
+                self.scopes.push();
+                self.w("while ");
+                self.cond(cond);
+                self.w(" ");
+                self.block(body, Ctx::Unit);
+                self.scopes.pop();
+            }
+            ExprKind::Loop { label, body } => {
+                self.label(label);
+                self.w("loop ");
+                self.block(body, Ctx::Unit);
+            }
+            ExprKind::For { label, pat, iter, body } => {
+                self.label(label);
+                self.w("for ");
+                self.pat(pat);
+                self.w(" in ");
+                self.cond(iter);
+                self.w(" ");
+                self.scopes.push();
+                self.scopes.declare_pattern(pat);
+                self.block(body, Ctx::Unit);
+                self.scopes.pop();
+            }
+            ExprKind::Block { prefix, block } => {
+                self.w(prefix);
+                let inner = if prefix.starts_with("async") { Ctx::Value } else { ctx };
+                self.block(block, inner);
+            }
+            ExprKind::Closure { prefix, params, body } => {
+                self.w(prefix);
+                self.w("|");
+                self.scopes.push();
+                for (i, (pat, ty)) in params.iter().enumerate() {
+                    if i > 0 {
+                        self.w(", ");
+                    }
+                    self.pat(pat);
+                    if let Some(t) = ty {
+                        self.w(": ");
+                        self.ty(t);
+                    }
+                    self.scopes.declare_pattern(pat);
+                }
+                self.w("| ");
+                self.no_cond(|s| s.expr(body, Ctx::Value));
+                self.scopes.pop();
+            }
+            ExprKind::Return(value) => {
+                self.w("return");
+                if let Some(v) = value {
+                    self.w(" ");
+                    self.no_cond(|s| s.expr(v, Ctx::Value));
+                }
+            }
+            ExprKind::Break { label, value } => {
+                self.w("break");
+                if let Some(l) = label {
+                    self.w(" '");
+                    self.w(l);
+                }
+                if let Some(v) = value {
+                    self.w(" ");
+                    self.no_cond(|s| s.expr(v, Ctx::Value));
+                }
+            }
+            ExprKind::Continue { label } => {
+                self.w("continue");
+                if let Some(l) = label {
+                    self.w(" '");
+                    self.w(l);
+                }
+            }
+        }
+    }
+
+    // ---- builtin macros and format strings -----------------------------
+
+    fn builtin(&mut self, name: &str, args: &[Expr], semi: bool) {
+        self.w(name);
+        self.w("!");
+        if name == "vec" {
+            self.w("[");
+            for (i, a) in args.iter().enumerate() {
+                if i > 0 {
+                    self.w(if semi { "; " } else { ", " });
+                }
+                self.expr(a, Ctx::Value);
+            }
+            self.w("]");
+            return;
+        }
+        self.w("(");
+        match format_arg_index(name) {
+            Some(i) if i < args.len() && matches!(&args[i].kind, ExprKind::Str { kind: StrKind::Plain, .. }) => {
+                for a in &args[..i] {
+                    self.expr(a, Ctx::Value);
+                    self.w(", ");
+                }
+                let ExprKind::Str { raw, .. } = &args[i].kind else { unreachable!() };
+                self.format_args(raw, &args[i + 1..], args[i].span);
+            }
+            _ => self.list(args),
+        }
+        self.w(")");
+    }
+
+    /// Emit a format string and its arguments. Any `{expr}` that is more than a
+    /// plain name is lifted out into a positional argument, because Rust's own
+    /// format strings only capture identifiers.
+    fn format_args(&mut self, raw: &str, rest: &[Expr], span: Span) {
+        enum Arg {
+            Explicit(usize),
+            Lifted(String),
+        }
+        let inner = &raw[1..raw.len() - 1];
+        let chars: Vec<char> = inner.chars().collect();
+        let mut lit = String::from("\"");
+        let mut order: Vec<Arg> = Vec::new();
+        let mut next_explicit = 0;
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            match c {
+                '\\' => {
+                    lit.push(c);
+                    if let Some(n) = chars.get(i + 1) {
+                        lit.push(*n);
+                    }
+                    i += 2;
+                }
+                '{' if chars.get(i + 1) == Some(&'{') => {
+                    lit.push_str("{{");
+                    i += 2;
+                }
+                '}' if chars.get(i + 1) == Some(&'}') => {
+                    lit.push_str("}}");
+                    i += 2;
+                }
+                '{' => {
+                    let mut depth = 0i32;
+                    let mut close = None;
+                    let mut j = i + 1;
+                    while j < chars.len() {
+                        match chars[j] {
+                            '(' | '[' | '{' => depth += 1,
+                            ')' | ']' => depth -= 1,
+                            '}' => {
+                                if depth == 0 {
+                                    close = Some(j);
+                                    break;
+                                }
+                                depth -= 1;
+                            }
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                    let Some(close) = close else {
+                        lit.extend(&chars[i..]);
+                        break;
+                    };
+                    let content: String = chars[i + 1..close].iter().collect();
+                    let (expr_part, spec) = split_spec(&content);
+                    let trimmed = expr_part.trim();
+                    lit.push('{');
+                    if trimmed.is_empty() {
+                        order.push(Arg::Explicit(next_explicit));
+                        next_explicit += 1;
+                        lit.push_str(&content);
+                    } else if is_plain_capture(trimmed) {
+                        lit.push_str(&content);
+                    } else {
+                        order.push(Arg::Lifted(trimmed.to_string()));
+                        if let Some(s) = spec {
+                            lit.push(':');
+                            lit.push_str(s);
+                        }
+                    }
+                    lit.push('}');
+                    i = close + 1;
+                }
+                _ => {
+                    lit.push(c);
+                    i += 1;
+                }
+            }
+        }
+        lit.push('"');
+        self.w(&lit);
+        for arg in order {
+            match arg {
+                Arg::Explicit(k) => {
+                    if let Some(a) = rest.get(k) {
+                        self.w(", ");
+                        self.expr(a, Ctx::Value);
+                    }
+                }
+                Arg::Lifted(src) => {
+                    self.w(", ");
+                    // Inside the literal a quote is written `\"`.
+                    let src = src.replace("\\\"", "\"");
+                    match parse_expr_fragment(&src) {
+                        Ok(e) => {
+                            // Spans inside the fragment are relative to it; point
+                            // everything at the string literal instead.
+                            let first = self.segments.len();
+                            self.expr(&e, Ctx::Value);
+                            for s in &mut self.segments[first..] {
+                                s.span = span;
+                            }
+                        }
+                        Err(d) => self.errors.push(Diag::new(
+                            format!("in `{{{src}}}` of this format string: {}", d.message),
+                            span,
+                        )),
+                    }
+                }
+            }
+        }
+        for a in rest.iter().skip(next_explicit) {
+            self.w(", ");
+            self.expr(a, Ctx::Value);
+        }
+    }
+}
+
+fn use_text(tree: &UseTree) -> String {
+    match tree {
+        UseTree::Path { segments, alias } => {
+            let mut s = segments.join("::");
+            if let Some(a) = alias {
+                s.push_str(" as ");
+                s.push_str(a);
+            }
+            s
+        }
+        UseTree::Glob { segments } => {
+            if segments.is_empty() { "*".to_string() } else { format!("{}::*", segments.join("::")) }
+        }
+        UseTree::Group { segments, children } => {
+            let inner = children.iter().map(use_text).collect::<Vec<_>>().join(", ");
+            if segments.is_empty() { format!("{{{inner}}}") } else { format!("{}::{{{inner}}}", segments.join("::")) }
+        }
+    }
+}

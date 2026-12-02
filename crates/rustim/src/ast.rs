@@ -1,0 +1,343 @@
+//! Syntax tree for Rustim source files.
+
+use crate::lexer::StrKind;
+use crate::span::Span;
+
+#[derive(Clone, Debug, Default)]
+pub struct File {
+    /// `//!` lines and `@!attr` attributes at the top of the file.
+    pub inner: Vec<Meta>,
+    pub items: Vec<Item>,
+}
+
+/// A doc comment or attribute attached to an item, field or variant.
+#[derive(Clone, Debug)]
+pub enum Meta {
+    Doc { inner: bool, text: String },
+    Attr { inner: bool, text: String },
+}
+
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub meta: Vec<Meta>,
+    /// Visibility in Rust spelling: `pub`, `pub(crate)`, or empty.
+    pub vis: String,
+    pub kind: ItemKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum ItemKind {
+    Use(UseTree),
+    Mod { name: String, items: Option<Vec<Item>> },
+    /// `unsafe extern "C"` with a block of foreign declarations.
+    Extern { header: String, items: Vec<Item> },
+    Fn(FnDecl),
+    Struct(StructDecl),
+    Enum(EnumDecl),
+    Trait(TraitDecl),
+    Impl(ImplDecl),
+    TypeAlias { name: String, generics: Generics, bounds: Vec<Bound>, ty: Option<Type> },
+    Const { name: String, ty: Type, value: Option<Expr> },
+    Static { mutable: bool, name: String, ty: Type, value: Option<Expr> },
+    Test { name: String, body: Block },
+    RawRust(String),
+    /// An item-position macro call such as `thread_local! { ... }`.
+    Macro(Expr),
+}
+
+#[derive(Clone, Debug)]
+pub enum UseTree {
+    /// `a.b.c` or `a.b.c as d`
+    Path { segments: Vec<String>, alias: Option<String> },
+    /// `a.b.*`
+    Glob { segments: Vec<String> },
+    /// `a.b.{c, d as e}`
+    Group { segments: Vec<String>, children: Vec<UseTree> },
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Generics {
+    pub params: Vec<GenericParam>,
+    pub where_preds: Vec<WherePred>,
+}
+
+#[derive(Clone, Debug)]
+pub enum GenericParam {
+    Lifetime { name: String, bounds: Vec<String> },
+    Type { name: String, bounds: Vec<Bound>, default: Option<Type> },
+    Const { name: String, ty: Type, default: Option<Expr> },
+}
+
+#[derive(Clone, Debug)]
+pub enum Bound {
+    Lifetime(String),
+    Trait { maybe: bool, hrtb: Vec<String>, path: Type },
+}
+
+#[derive(Clone, Debug)]
+pub struct WherePred {
+    pub hrtb: Vec<String>,
+    pub subject: WhereSubject,
+    pub bounds: Vec<Bound>,
+}
+
+#[derive(Clone, Debug)]
+pub enum WhereSubject {
+    Lifetime(String),
+    Type(Type),
+}
+
+#[derive(Clone, Debug)]
+pub struct Type {
+    pub kind: TypeKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum TypeKind {
+    Path(Path),
+    Ref { lifetime: Option<String>, mutable: bool, inner: Box<Type> },
+    Ptr { mutable: bool, inner: Box<Type> },
+    Slice(Box<Type>),
+    Array(Box<Type>, Box<Expr>),
+    Tuple(Vec<Type>),
+    Paren(Box<Type>),
+    /// `fn(A, B) -> C`, with qualifiers such as `unsafe extern "C"` kept as text.
+    FnPtr { qualifiers: String, params: Vec<Type>, ret: Option<Box<Type>> },
+    Dyn(Vec<Bound>),
+    ImplTrait(Vec<Bound>),
+    /// `T?`
+    Option(Box<Type>),
+    /// `T ! E`
+    Result(Box<Type>, Box<Type>),
+    Never,
+    Infer,
+    /// `(T as Trait).Name`
+    Qualified { ty: Box<Type>, trait_: Path, rest: Vec<PathSeg> },
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Path {
+    pub segments: Vec<PathSeg>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PathSeg {
+    pub name: String,
+    pub args: Vec<GenericArg>,
+    /// `Fn(A, B) -> C` sugar.
+    pub fn_sugar: Option<(Vec<Type>, Option<Box<Type>>)>,
+}
+
+#[derive(Clone, Debug)]
+pub enum GenericArg {
+    Lifetime(String),
+    Type(Type),
+    Const(Expr),
+    /// `Item = T`
+    Binding(String, Type),
+}
+
+#[derive(Clone, Debug)]
+pub struct FnDecl {
+    /// `const`, `async`, `unsafe`, `extern "C"` in Rust order, space separated.
+    pub qualifiers: String,
+    pub name: String,
+    pub generics: Generics,
+    pub params: Vec<Param>,
+    pub ret: Option<Type>,
+    pub body: Option<Block>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Param {
+    /// `self`, `mut self`, `own self`, `own mut self`, or `self: Type`.
+    Receiver { own: bool, mutable: bool, ty: Option<Type> },
+    Typed { meta: Vec<Meta>, pat: Pat, ty: Type },
+}
+
+#[derive(Clone, Debug)]
+pub struct Field {
+    pub meta: Vec<Meta>,
+    pub vis: String,
+    /// `None` for tuple struct fields.
+    pub name: Option<String>,
+    pub ty: Type,
+}
+
+#[derive(Clone, Debug)]
+pub enum Fields {
+    Unit,
+    Tuple(Vec<Field>),
+    Named(Vec<Field>),
+}
+
+/// Things that live in the body of a struct or enum next to the data.
+#[derive(Clone, Debug)]
+pub enum Member {
+    /// A method, associated function, constant or type alias.
+    Item(Item),
+    /// A nested `impl Trait` block implementing a trait for the enclosing type.
+    TraitImpl(ImplDecl),
+}
+
+#[derive(Clone, Debug)]
+pub struct StructDecl {
+    pub name: String,
+    pub generics: Generics,
+    pub derives: Vec<String>,
+    pub fields: Fields,
+    pub members: Vec<Member>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Variant {
+    pub meta: Vec<Meta>,
+    pub name: String,
+    pub fields: Fields,
+    pub discriminant: Option<Expr>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EnumDecl {
+    pub name: String,
+    pub generics: Generics,
+    pub derives: Vec<String>,
+    pub variants: Vec<Variant>,
+    pub members: Vec<Member>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TraitDecl {
+    pub qualifiers: String,
+    pub name: String,
+    pub generics: Generics,
+    pub supertraits: Vec<Bound>,
+    pub items: Vec<Item>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ImplDecl {
+    pub qualifiers: String,
+    pub generics: Generics,
+    /// The trait being implemented, if any.
+    pub trait_: Option<Type>,
+    /// The implementing type. `None` for an `impl Trait` nested in a type body.
+    pub self_ty: Option<Type>,
+    pub items: Vec<Item>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum StmtKind {
+    Let { pat: Pat, ty: Option<Type>, init: Option<Expr>, else_: Option<Block> },
+    Expr(Expr),
+    Item(Box<Item>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum ExprKind {
+    /// Numbers, chars, `true`, `false`: text is already valid Rust.
+    Lit(String),
+    Str { kind: StrKind, raw: String },
+    Ident(String),
+    /// `base.name`: either field access or a path step, decided when emitting.
+    Field { base: Box<Expr>, name: String },
+    /// `base::name`: always a path step.
+    PathSeg { base: Box<Expr>, name: String },
+    /// `base[T, U]` used as generic arguments.
+    Generic { base: Box<Expr>, args: Vec<GenericArg> },
+    Index { base: Box<Expr>, index: Box<Expr> },
+    /// `semi` is true for the `vec(0; n)` form.
+    Call { callee: Box<Expr>, args: Vec<Expr>, semi: bool },
+    MacroCall { path: Box<Expr>, body: MacroBody },
+    /// `matches(expr, pattern if guard)`
+    Matches { expr: Box<Expr>, pat: Pat, guard: Option<Box<Expr>> },
+    StructLit { path: Box<Expr>, fields: Vec<(String, Option<Expr>)>, base: Option<Box<Expr>>, rest: bool },
+    Unary { op: &'static str, expr: Box<Expr> },
+    Not(Box<Expr>),
+    Ref { mutable: bool, expr: Box<Expr> },
+    Binary { op: &'static str, lhs: Box<Expr>, rhs: Box<Expr> },
+    Assign { op: &'static str, lhs: Box<Expr>, rhs: Box<Expr> },
+    Range { lo: Option<Box<Expr>>, hi: Option<Box<Expr>>, inclusive: bool },
+    Cast { expr: Box<Expr>, ty: Type },
+    Try(Box<Expr>),
+    Await(Box<Expr>),
+    Tuple(Vec<Expr>),
+    Array(Vec<Expr>),
+    ArrayRepeat(Box<Expr>, Box<Expr>),
+    Paren(Box<Expr>),
+    /// `let PAT = expr` inside an `if` or `while` condition.
+    Let { pat: Pat, expr: Box<Expr> },
+    If { cond: Box<Expr>, then: Block, else_: Option<Box<Expr>> },
+    Match { scrutinee: Box<Expr>, arms: Vec<Arm> },
+    While { label: Option<String>, cond: Box<Expr>, body: Block },
+    Loop { label: Option<String>, body: Block },
+    For { label: Option<String>, pat: Pat, iter: Box<Expr>, body: Block },
+    /// A block used as an expression: the body of an `else`, a closure, `unsafe` or `async`.
+    Block { prefix: &'static str, block: Block },
+    Closure { prefix: String, params: Vec<(Pat, Option<Type>)>, body: Box<Expr> },
+    Return(Option<Box<Expr>>),
+    Break { label: Option<String>, value: Option<Box<Expr>> },
+    Continue { label: Option<String> },
+}
+
+#[derive(Clone, Debug)]
+pub enum MacroBody {
+    /// `name!(a, b)` or `name![a; b]`: arguments written in Rustim.
+    Args { open: char, args: Vec<Expr>, seps: Vec<char> },
+    /// `name! { ... }`: Rust tokens passed through untouched.
+    Raw(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct Arm {
+    pub meta: Vec<Meta>,
+    pub pat: Pat,
+    pub guard: Option<Expr>,
+    pub body: Expr,
+}
+
+#[derive(Clone, Debug)]
+pub struct Pat {
+    pub kind: PatKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum PatKind {
+    Wild,
+    Rest,
+    Binding { by_ref: bool, mutable: bool, name: String, sub: Option<Box<Pat>> },
+    /// A literal, possibly negative. Text is valid Rust.
+    Lit(String),
+    Range { lo: Option<Box<Pat>>, hi: Option<Box<Pat>>, inclusive: bool },
+    /// A constant or unit variant such as `Shape.Empty` or `None`.
+    Path(Vec<String>),
+    TupleStruct { path: Vec<String>, pats: Vec<Pat> },
+    Struct { path: Vec<String>, fields: Vec<(String, Option<Pat>)>, rest: bool },
+    Tuple(Vec<Pat>),
+    Slice(Vec<Pat>),
+    Ref { mutable: bool, pat: Box<Pat> },
+    Or(Vec<Pat>),
+    Paren(Box<Pat>),
+}

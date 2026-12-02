@@ -1,0 +1,77 @@
+// Built-in macros, format strings, third-party macros and raw Rust.
+
+use std.fs.write as save
+use std.fmt.Write
+
+fn formatting(name: &str, n: usize, v: Vec[u8]) -> String
+  println("plain")
+  println("{name} has {n} items")
+  println("{name.len()} {v.len() + 1:>5} {v:?} {n:08.3}")
+  println("{} and {}", name, n)
+  println("{} then {name.to_uppercase()} then {}", n, v.len())
+  println("{{literal}} {n}")
+  println("{0} {0} {x}", n, x = 5)
+  println("{self_name(\"x\")} {std.env.consts.OS}")
+  eprintln("warn: {v.first():?}")
+  print("no newline {n}")
+  let s = f"{name}-{n * 2}"
+  let t = format("{name}-{n * 2}")
+  let plain = "{not interpolated}"
+  let raw = r"\d{3}"
+  let mut out = String.new()
+  write(out, "{name.trim()}").unwrap()
+  writeln(out, "{n}").unwrap()
+  assert(n > 0)
+  assert(n > 0, "n was {n - 1} too small")
+  assert_eq(n, v.len(), "lengths differ for {name.trim()}")
+  assert_ne(n, 0)
+  debug_assert(v.is_empty())
+  dbg(n)
+  let xs = vec(1, 2, 3)
+  let zeros = vec(0u8; n)
+  let empty: Vec[u8] = vec()
+  if n > 100
+    panic("too many: {v.len()}")
+  if n > 50
+    todo()
+  if n > 25
+    unreachable("n = {n}")
+  s + &t
+
+// A function defined in this file wins over the builtin of the same name.
+fn print(text: &str) -> usize = text.len()
+
+fn shadowed(dbg: u8) -> usize
+  let format = (x: u8) => x + 1
+  print("mine") + format(dbg) as usize
+
+fn third_party(x: u32, items: Vec[u32]) -> u32
+  log.info!("x = {}", x)
+  let v = smallvec.smallvec![1, 2, x]
+  let j = serde_json.json! { {"x": x, "items": items} }
+  tokio.select!
+    v = async { 1 } => v,
+    else => 0,
+  let same = matches(x, 1 | 2 | 3)
+  let big = matches(items.first(), Some(n) if *n > 10)
+  let w = stringify!(x + 1)
+  let here = concat!(file!(), ":", line!())
+  x
+
+rust
+  macro_rules! square {
+      ($x:expr) => { $x * $x };
+  }
+
+  fn lifetimes<'a>(s: &'a str) -> &'a str { s }
+
+fn uses_raw() -> i32 = square!(4)
+
+lazy_static.lazy_static!
+  static ref TABLE: Vec<u8> = vec![1, 2, 3];
+
+fn inline_raw() -> u8
+  let a = 1
+  rust
+    let b: u8 = { a + 1 };
+  b

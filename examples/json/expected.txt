@@ -1,0 +1,4 @@
+1: Ada <none> tags=["admin"]
+2: Linus <linus@example.com> tags=[]
+{"admins":1,"count":2}
+{"id":1,"displayName":"Ada","tags":["admin"],"email":null}

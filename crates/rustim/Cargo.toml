@@ -1,0 +1,12 @@
+[package]
+name = "rustim"
+description = "Compiler library for Rustim, an indentation-based syntax that transpiles to Rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+syn = { version = "2", features = ["full"] }
+prettyplease = "0.2"

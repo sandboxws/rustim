@@ -1,0 +1,30 @@
+// Using crates from crates.io: dependencies go in Cargo.toml as usual, and
+// derive macros, attributes and function-like macros all work.
+
+use serde.{Deserialize, Serialize}
+
+@serde(rename_all = "camelCase")
+struct User derive Debug, Serialize, Deserialize
+  id: u64
+  display_name: String
+  @serde(default)
+  tags: Vec[String]
+  email: String?
+
+fn main() -> () ! serde_json.Error
+  let text = r#"[
+    {"id": 1, "displayName": "Ada", "tags": ["admin"]},
+    {"id": 2, "displayName": "Linus", "email": "linus@example.com"}
+  ]"#
+  let users: Vec[User] = serde_json.from_str(text)?
+  for u in &users
+    let email = u.email.as_deref().unwrap_or("none")
+    println("{u.id}: {u.display_name} <{email}> tags={u.tags:?}")
+
+  let admins = users.iter().filter(u => u.tags.iter().any(t => t == "admin")).count()
+
+  // A macro with its own syntax takes a raw body of Rust tokens.
+  let summary = serde_json.json! { {"count": users.len(), "admins": admins} }
+  println("{summary}")
+  println("{serde_json.to_string(&users[0])?}")
+  Ok(())

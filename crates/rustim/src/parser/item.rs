@@ -1,0 +1,548 @@
+//! Items: functions, types, traits, impls, imports, modules and tests.
+
+use super::*;
+
+impl Parser {
+    /// Doc comments and attributes in front of an item, field, variant or arm.
+    pub(super) fn meta(&mut self) -> Vec<Meta> {
+        let mut meta = Vec::new();
+        loop {
+            match self.peek().clone() {
+                Tok::Doc { inner, text } => {
+                    self.bump();
+                    meta.push(Meta::Doc { inner, text });
+                }
+                Tok::Attr { inner, text } => {
+                    self.bump();
+                    meta.push(Meta::Attr { inner, text });
+                }
+                _ => return meta,
+            }
+        }
+    }
+
+    /// `pub`, `pub(crate)`, `pub(super)`, `pub(in path)`, or nothing.
+    fn vis(&mut self) -> PResult<String> {
+        if !self.eat_kw("pub") {
+            return Ok(String::new());
+        }
+        let restricted = self.at("(")
+            && (self.kw_at(1, "crate") || self.kw_at(1, "super") || self.kw_at(1, "self") || self.kw_at(1, "in"));
+        if !restricted {
+            return Ok("pub".into());
+        }
+        self.bump();
+        let mut text = String::from("pub(");
+        if self.eat_kw("in") {
+            text.push_str("in ");
+        }
+        let mut first = true;
+        while !self.at(")") {
+            if self.eat(".") || self.eat("::") {
+                continue;
+            }
+            if !first {
+                text.push_str("::");
+            }
+            first = false;
+            text.push_str(&self.ident_any()?);
+        }
+        self.expect(")")?;
+        text.push(')');
+        Ok(text)
+    }
+
+    pub(super) fn item(&mut self) -> PResult<Item> {
+        let start = self.span();
+        let meta = self.meta();
+        let vis = self.vis()?;
+        let kind = self.item_kind()?;
+        Ok(Item { meta, vis, kind, span: start.to(self.prev_span()) })
+    }
+
+    /// `const`, `async`, `unsafe`, `extern "C"` in front of `fn`, `impl` or `trait`.
+    fn qualifiers(&mut self) -> String {
+        let mut q = String::new();
+        loop {
+            if self.at_kw("const") && !matches!(self.peek_at(1), Tok::Ident(s) if s == "fn" || s == "async" || s == "unsafe" || s == "extern")
+            {
+                break;
+            }
+            if self.eat_kw("const") {
+                q.push_str("const ");
+            } else if self.eat_kw("async") {
+                q.push_str("async ");
+            } else if self.eat_kw("unsafe") {
+                q.push_str("unsafe ");
+            } else if self.eat_kw("extern") {
+                q.push_str("extern ");
+                if let Tok::Str { raw, .. } = self.peek().clone() {
+                    self.bump();
+                    q.push_str(&raw);
+                    q.push(' ');
+                }
+            } else {
+                break;
+            }
+        }
+        q
+    }
+
+    fn item_kind(&mut self) -> PResult<ItemKind> {
+        if let Tok::RawRust(text) = self.peek().clone() {
+            self.bump();
+            return Ok(ItemKind::RawRust(text));
+        }
+        let Tok::Ident(kw) = self.peek().clone() else {
+            return self.err(format!("expected an item, found {}", self.describe()));
+        };
+        match kw.as_str() {
+            "use" => {
+                self.bump();
+                Ok(ItemKind::Use(self.use_tree()?))
+            }
+            "mod" => {
+                self.bump();
+                let name = self.ident()?;
+                let items = if self.at_block() {
+                    self.bump();
+                    self.bump();
+                    let mut items = Vec::new();
+                    while !matches!(self.peek(), Tok::Dedent | Tok::Eof) {
+                        items.push(self.item()?);
+                        self.end_stmt()?;
+                    }
+                    if matches!(self.peek(), Tok::Dedent) {
+                        self.bump();
+                    }
+                    Some(items)
+                } else {
+                    None
+                };
+                Ok(ItemKind::Mod { name, items })
+            }
+            "struct" => Ok(ItemKind::Struct(self.struct_decl()?)),
+            "enum" => Ok(ItemKind::Enum(self.enum_decl()?)),
+            "trait" => Ok(ItemKind::Trait(self.trait_decl(String::new())?)),
+            "impl" => Ok(ItemKind::Impl(self.impl_decl(String::new(), false)?)),
+            "type" => self.type_alias(),
+            "static" => {
+                self.bump();
+                let mutable = self.eat_kw("mut");
+                let name = self.ident()?;
+                self.expect(":")?;
+                let ty = self.ty()?;
+                let value = if self.eat("=") { Some(self.expr()?) } else { None };
+                Ok(ItemKind::Static { mutable, name, ty, value })
+            }
+            "test" if matches!(self.peek_at(1), Tok::Str { .. }) => {
+                self.bump();
+                let Tok::Str { raw, .. } = self.bump().tok else { unreachable!() };
+                let name = raw.trim_matches('"').to_string();
+                self.body_depth += 1;
+                let body = self.block();
+                self.body_depth -= 1;
+                Ok(ItemKind::Test { name, body: body? })
+            }
+            "const" | "fn" | "async" | "unsafe" | "extern" => {
+                let q = self.qualifiers();
+                if self.at_kw("fn") {
+                    Ok(ItemKind::Fn(self.fn_decl(q)?))
+                } else if self.at_kw("impl") {
+                    Ok(ItemKind::Impl(self.impl_decl(q, false)?))
+                } else if self.at_kw("trait") {
+                    Ok(ItemKind::Trait(self.trait_decl(q)?))
+                } else if q.contains("extern ") && self.at_block() {
+                    // `unsafe extern "C"` followed by a block of declarations.
+                    self.bump();
+                    self.bump();
+                    let mut items = Vec::new();
+                    while !matches!(self.peek(), Tok::Dedent | Tok::Eof) {
+                        items.push(self.item()?);
+                        self.end_stmt()?;
+                    }
+                    if matches!(self.peek(), Tok::Dedent) {
+                        self.bump();
+                    }
+                    Ok(ItemKind::Extern { header: q, items })
+                } else if q.is_empty() && self.eat_kw("const") {
+                    let name = self.ident_any()?;
+                    self.expect(":")?;
+                    let ty = self.ty()?;
+                    let value = if self.eat("=") { Some(self.expr()?) } else { None };
+                    Ok(ItemKind::Const { name, ty, value })
+                } else {
+                    self.err(format!("expected `fn`, found {}", self.describe()))
+                }
+            }
+            _ => {
+                let start = self.span();
+                let e = self.expr()?;
+                if matches!(e.kind, ExprKind::MacroCall { .. }) {
+                    Ok(ItemKind::Macro(e))
+                } else {
+                    Err(Diag::new("expected an item such as `fn`, `struct` or `use`", start)
+                        .with_help("statements must be inside a function"))
+                }
+            }
+        }
+    }
+
+    fn use_tree(&mut self) -> PResult<UseTree> {
+        let mut segments = Vec::new();
+        self.eat("::");
+        loop {
+            if self.eat("*") {
+                return Ok(UseTree::Glob { segments });
+            }
+            if self.eat("{") {
+                let mut children = Vec::new();
+                while !self.at("}") {
+                    children.push(self.use_tree()?);
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+                self.expect("}")?;
+                return Ok(UseTree::Group { segments, children });
+            }
+            segments.push(self.ident_any()?);
+            if !(self.eat(".") || self.eat("::")) {
+                break;
+            }
+        }
+        let alias = if self.eat_kw("as") { Some(self.ident_any()?) } else { None };
+        Ok(UseTree::Path { segments, alias })
+    }
+
+    fn type_alias(&mut self) -> PResult<ItemKind> {
+        self.expect_kw("type")?;
+        let name = self.ident()?;
+        self.lifetimes.push(Vec::new());
+        let result = (|| -> PResult<ItemKind> {
+            let mut generics = Generics::default();
+            if self.at("[") {
+                generics.params = self.generic_params()?;
+            }
+            let bounds = if self.eat(":") { self.bounds()? } else { Vec::new() };
+            let ty = if self.eat("=") { Some(self.ty()?) } else { None };
+            if self.at_kw("where") {
+                generics.where_preds = self.where_clause()?;
+            }
+            Ok(ItemKind::TypeAlias { name, generics, bounds, ty })
+        })();
+        self.lifetimes.pop();
+        result
+    }
+
+    fn fn_decl(&mut self, qualifiers: String) -> PResult<FnDecl> {
+        self.expect_kw("fn")?;
+        let name = self.ident()?;
+        // Lifetimes, labels and the body depth belong to this function alone.
+        self.lifetimes.push(Vec::new());
+        let outer_labels = std::mem::take(&mut self.labels);
+        let outer_depth = std::mem::replace(&mut self.body_depth, 0);
+        let result = self.fn_rest(qualifiers, name);
+        self.labels = outer_labels;
+        self.body_depth = outer_depth;
+        self.lifetimes.pop();
+        result
+    }
+
+    fn fn_rest(&mut self, qualifiers: String, name: String) -> PResult<FnDecl> {
+        let mut generics = Generics::default();
+        if self.at("[") {
+            generics.params = self.generic_params()?;
+        }
+        self.expect("(")?;
+        let mut params = Vec::new();
+        while !self.at(")") {
+            params.push(self.param()?);
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(")")?;
+        let ret = if self.eat("->") { Some(self.ty()?) } else { None };
+        if self.at_kw("where") {
+            generics.where_preds = self.where_clause()?;
+        }
+        self.body_depth = 1;
+        let body = if self.eat("=") {
+            Some(Self::single_expr_block(self.expr()?))
+        } else if self.at_block() {
+            Some(self.block()?)
+        } else {
+            None
+        };
+        Ok(FnDecl { qualifiers, name, generics, params, ret, body })
+    }
+
+    fn param(&mut self) -> PResult<Param> {
+        let meta = self.meta();
+        let save = self.pos;
+        let own = self.at_kw("own") && (self.kw_at(1, "self") || self.kw_at(1, "mut"));
+        if own {
+            self.bump();
+        }
+        let mutable = self.at_kw("mut") && self.kw_at(1, "self");
+        if mutable {
+            self.bump();
+        }
+        if self.at_kw("self") {
+            self.bump();
+            let ty = if self.eat(":") { Some(self.ty()?) } else { None };
+            return Ok(Param::Receiver { own, mutable, ty });
+        }
+        self.pos = save;
+        let pat = self.pattern_no_alt()?;
+        self.expect(":")?;
+        let ty = self.ty()?;
+        Ok(Param::Typed { meta, pat, ty })
+    }
+
+    /// The header shared by `struct` and `enum`: `Name[generics]`.
+    fn type_header(&mut self) -> PResult<(String, Generics)> {
+        let name = self.ident()?;
+        let mut generics = Generics::default();
+        if self.at("[") {
+            generics.params = self.generic_params()?;
+        }
+        Ok((name, generics))
+    }
+
+    fn derive_clause(&mut self) -> PResult<Vec<String>> {
+        let mut derives = Vec::new();
+        if self.eat_kw("derive") {
+            loop {
+                let mut path = self.ident_any()?;
+                while self.eat(".") || self.eat("::") {
+                    path.push_str("::");
+                    path.push_str(&self.ident_any()?);
+                }
+                derives.push(path);
+                if !self.eat(",") {
+                    break;
+                }
+            }
+        }
+        Ok(derives)
+    }
+
+    fn at_member_start(&self) -> bool {
+        matches!(self.peek(), Tok::Ident(s) if matches!(s.as_str(), "fn" | "async" | "unsafe" | "extern" | "type" | "impl" | "const"))
+    }
+
+    /// A method, constant, type alias or nested `impl Trait` inside a type body.
+    fn member(&mut self, meta: Vec<Meta>, vis: String, start: Span) -> PResult<Member> {
+        if self.at_kw("impl") || (self.at_kw("unsafe") && self.kw_at(1, "impl")) {
+            // A nested impl has nowhere to carry attributes or visibility, so
+            // reject them rather than drop them silently.
+            if !vis.is_empty() || meta.iter().any(|m| matches!(m, Meta::Attr { .. })) {
+                return Err(Diag::new("a nested `impl` cannot have attributes or `pub`", start)
+                    .with_help("write a top-level `impl Trait for Type` block instead"));
+            }
+            let q = self.qualifiers();
+            let mut imp = self.impl_decl(q, true)?;
+            imp.span = start.to(self.prev_span());
+            return Ok(Member::TraitImpl(imp));
+        }
+        let kind = self.item_kind()?;
+        Ok(Member::Item(Item { meta, vis, kind, span: start.to(self.prev_span()) }))
+    }
+
+    fn tuple_fields(&mut self) -> PResult<Vec<Field>> {
+        self.expect("(")?;
+        let mut fields = Vec::new();
+        while !self.at(")") {
+            let meta = self.meta();
+            let vis = self.vis()?;
+            let ty = self.ty()?;
+            fields.push(Field { meta, vis, name: None, ty });
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(")")?;
+        Ok(fields)
+    }
+
+    fn braced_fields(&mut self) -> PResult<Vec<Field>> {
+        self.expect("{")?;
+        let mut fields = Vec::new();
+        while !self.at("}") {
+            let meta = self.meta();
+            let vis = self.vis()?;
+            let name = self.ident()?;
+            self.expect(":")?;
+            let ty = self.ty()?;
+            fields.push(Field { meta, vis, name: Some(name), ty });
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect("}")?;
+        Ok(fields)
+    }
+
+    fn struct_decl(&mut self) -> PResult<StructDecl> {
+        self.expect_kw("struct")?;
+        self.lifetimes.push(Vec::new());
+        let result = self.struct_rest();
+        self.lifetimes.pop();
+        result
+    }
+
+    fn struct_rest(&mut self) -> PResult<StructDecl> {
+        let (name, mut generics) = self.type_header()?;
+        let mut fields = if self.at("(") { Fields::Tuple(self.tuple_fields()?) } else { Fields::Unit };
+        let derives = self.derive_clause()?;
+        if self.at_kw("where") {
+            generics.where_preds = self.where_clause()?;
+        }
+        let mut named = Vec::new();
+        let mut members = Vec::new();
+        if self.at_block() {
+            self.bump();
+            self.bump();
+            while !matches!(self.peek(), Tok::Dedent | Tok::Eof) {
+                let start = self.span();
+                let meta = self.meta();
+                let vis = self.vis()?;
+                if self.at_member_start() {
+                    members.push(self.member(meta, vis, start)?);
+                } else {
+                    if !members.is_empty() {
+                        return self.err("fields must come before methods");
+                    }
+                    let fname = self.ident()?;
+                    self.expect(":")?;
+                    let ty = self.ty()?;
+                    named.push(Field { meta, vis, name: Some(fname), ty });
+                }
+                self.end_stmt()?;
+            }
+            if matches!(self.peek(), Tok::Dedent) {
+                self.bump();
+            }
+        }
+        if !named.is_empty() {
+            if matches!(fields, Fields::Tuple(_)) {
+                return self.err("a tuple struct cannot also have named fields");
+            }
+            fields = Fields::Named(named);
+        }
+        Ok(StructDecl { name, generics, derives, fields, members })
+    }
+
+    fn enum_decl(&mut self) -> PResult<EnumDecl> {
+        self.expect_kw("enum")?;
+        self.lifetimes.push(Vec::new());
+        let result = self.enum_rest();
+        self.lifetimes.pop();
+        result
+    }
+
+    fn enum_rest(&mut self) -> PResult<EnumDecl> {
+        let (name, mut generics) = self.type_header()?;
+        let derives = self.derive_clause()?;
+        if self.at_kw("where") {
+            generics.where_preds = self.where_clause()?;
+        }
+        let mut variants = Vec::new();
+        let mut members = Vec::new();
+        if self.at_block() {
+            self.bump();
+            self.bump();
+            while !matches!(self.peek(), Tok::Dedent | Tok::Eof) {
+                let start = self.span();
+                let meta = self.meta();
+                let vis = self.vis()?;
+                if self.at_member_start() {
+                    members.push(self.member(meta, vis, start)?);
+                } else {
+                    if !members.is_empty() {
+                        return self.err("variants must come before methods");
+                    }
+                    let vname = self.ident()?;
+                    let fields = if self.at("(") {
+                        Fields::Tuple(self.tuple_fields()?)
+                    } else if self.at("{") {
+                        Fields::Named(self.braced_fields()?)
+                    } else {
+                        Fields::Unit
+                    };
+                    let discriminant = if self.eat("=") { Some(self.expr()?) } else { None };
+                    variants.push(Variant { meta, name: vname, fields, discriminant });
+                }
+                self.end_stmt()?;
+            }
+            if matches!(self.peek(), Tok::Dedent) {
+                self.bump();
+            }
+        }
+        Ok(EnumDecl { name, generics, derives, variants, members })
+    }
+
+    /// The indented body of a trait or impl: a list of items.
+    fn item_block(&mut self) -> PResult<Vec<Item>> {
+        let mut items = Vec::new();
+        if self.at_block() {
+            self.bump();
+            self.bump();
+            while !matches!(self.peek(), Tok::Dedent | Tok::Eof) {
+                items.push(self.item()?);
+                self.end_stmt()?;
+            }
+            if matches!(self.peek(), Tok::Dedent) {
+                self.bump();
+            }
+        }
+        Ok(items)
+    }
+
+    fn trait_decl(&mut self, qualifiers: String) -> PResult<TraitDecl> {
+        self.expect_kw("trait")?;
+        self.lifetimes.push(Vec::new());
+        let result = (|| -> PResult<TraitDecl> {
+            let (name, mut generics) = self.type_header()?;
+            let supertraits = if self.eat(":") { self.bounds()? } else { Vec::new() };
+            if self.at_kw("where") {
+                generics.where_preds = self.where_clause()?;
+            }
+            let items = self.item_block()?;
+            Ok(TraitDecl { qualifiers, name, generics, supertraits, items })
+        })();
+        self.lifetimes.pop();
+        result
+    }
+
+    /// `impl[G] Type`, `impl[G] Trait for Type`, or, when `nested`, `impl[G] Trait`
+    /// inside a type body.
+    fn impl_decl(&mut self, qualifiers: String, nested: bool) -> PResult<ImplDecl> {
+        let start = self.span();
+        self.expect_kw("impl")?;
+        self.lifetimes.push(Vec::new());
+        let result = (|| -> PResult<ImplDecl> {
+            let mut generics = Generics::default();
+            if self.at("[") {
+                generics.params = self.generic_params()?;
+            }
+            let first = self.ty()?;
+            let (trait_, self_ty) = if nested {
+                (Some(first), None)
+            } else if self.eat_kw("for") {
+                (Some(first), Some(self.ty()?))
+            } else {
+                (None, Some(first))
+            };
+            if self.at_kw("where") {
+                generics.where_preds = self.where_clause()?;
+            }
+            let items = self.item_block()?;
+            Ok(ImplDecl { qualifiers, generics, trait_, self_ty, items, span: start.to(self.prev_span()) })
+        })();
+        self.lifetimes.pop();
+        result
+    }
+}

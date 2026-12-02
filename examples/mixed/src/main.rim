@@ -1,0 +1,28 @@
+// A crate can mix `.rim` and `.rs` modules, so Rustim can be adopted one
+// file at a time. `geometry` is Rustim, `legacy` is hand-written Rust, and
+// each calls the other.
+
+mod geometry
+mod legacy
+
+use geometry.Vec2
+
+fn main()
+  let v = Vec2.new(3.0, 4.0)
+  println("length, computed in Rustim: {v.length()}")
+
+  let sum = legacy.checksum("rustim")
+  println("checksum, computed in Rust: {sum}")
+  println("Rust calling Rustim: {legacy.diagonal()}")
+
+  // Anything Rustim cannot express yet can be written inline.
+  println("inline Rust: {shout(\"hi\")}")
+
+rust
+  macro_rules! twice {
+      ($e:expr) => { format!("{}{}", $e, $e) };
+  }
+
+  fn shout<'a>(s: &'a str) -> String {
+      twice!(s.to_uppercase())
+  }

@@ -1,0 +1,67 @@
+// Lifetimes are still here, without the apostrophe: a lowercase name in a
+// generics list is a lifetime, a Capitalized name is a type.
+
+struct Parser[a]
+  src: &a str
+  pos: usize
+
+  fn new(src: &a str) -> Self
+    Parser { src, pos: 0 }
+
+  /// The next whitespace-separated word, borrowed from the input.
+  fn next_word(mut self) -> &a str?
+    let rest = self.src[self.pos..].trim_start()
+    if rest.is_empty()
+      return None
+    let start = self.src.len() - rest.len()
+    let len = rest.find(char.is_whitespace).unwrap_or(rest.len())
+    self.pos = start + len
+    Some(&self.src[start..start + len])
+
+impl[a] Iterator for Parser[a]
+  type Item = &a str
+
+  fn next(mut self) -> &a str?
+    self.next_word()
+
+struct Pair[a, b]
+  left: &a str
+  right: &b str
+
+// Elided, exactly as in Rust.
+fn first_word(s: &str) -> &str
+  s.split_whitespace().next().unwrap_or("")
+
+fn longest[a](x: &a str, y: &a str) -> &a str
+  if x.len() >= y.len() then x else y
+
+fn pick_left[a, b](p: &Pair[a, b]) -> &a str = p.left
+
+// `_` in a signature is the anonymous lifetime.
+fn position(p: &Parser[_]) -> usize = p.pos
+
+fn apply[F](f: F, s: &str) -> usize where F: for[x] Fn(&x str) -> usize
+  f(s)
+
+fn counter[a](s: &a str) -> Box[dyn Fn() -> usize + a]
+  Box.new(move () => s.len())
+
+const GREETING: &static str = "hello brave new world"
+
+fn main()
+  let text = String.from("the quick brown fox")
+  let mut parser = Parser.new(&text)
+  let mut best = ""
+  scan: loop
+    match parser.next_word()
+      Some(w) -> best = longest(best, w)
+      None -> break scan
+  println("longest word: {best} (parser stopped at {position(&parser)})")
+
+  let words = Parser.new(GREETING).collect[Vec[_]]()
+  println("{words:?}")
+  println("first: {first_word(GREETING)}")
+
+  let pair = Pair { left: "left", right: &text }
+  println("{pick_left(&pair)} / {pair.right.len()}")
+  println("{apply(s => s.len(), GREETING)} {counter(&text)()}")

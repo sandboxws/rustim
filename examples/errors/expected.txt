@@ -1,0 +1,6 @@
+[1, 2, 40] average Some(14.333333333333334) first even Some(2)
+average of nothing: None
+error: line 2: invalid digit found in string
+error: no numbers found
+missing file
+not small: true

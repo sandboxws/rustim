@@ -1,0 +1,115 @@
+// Traits, generics, const generics, operator overloading and trait objects.
+
+use std.fmt.Debug
+use std.ops.Add
+
+trait Shape
+  fn area(self) -> f64
+  fn name(self) -> String
+
+  /// A default method, available to every implementor.
+  fn describe(self) -> String
+    f"{self.name()} with area {self.area():.2}"
+
+struct Circle derive Debug, Clone, Copy
+  radius: f64
+
+  impl Shape
+    fn area(self) -> f64 = std.f64.consts.PI * self.radius * self.radius
+    fn name(self) -> String = "circle".to_string()
+
+struct Rect derive Debug, Clone, Copy
+  w: f64
+  h: f64
+
+  impl Shape
+    fn area(self) -> f64 = self.w * self.h
+    fn name(self) -> String = "rect".to_string()
+
+struct Stack[T]
+  items: Vec[T]
+
+  fn new() -> Self
+    Stack { items: Vec.new() }
+
+  fn push(mut self, item: T)
+    self.items.push(item)
+
+  fn pop(mut self) -> T?
+    self.items.pop()
+
+  fn peek(self) -> &T?
+    self.items.last()
+
+  fn len(self) -> usize = self.items.len()
+
+  /// `own self` takes the stack by value, like `self` in Rust.
+  fn into_vec(own self) -> Vec[T] = self.items
+
+struct Point[T] derive Debug, Clone, Copy, PartialEq
+  x: T
+  y: T
+
+impl[T: Add[Output = T]] Add for Point[T]
+  type Output = Point[T]
+
+  fn add(own self, other: Point[T]) -> Point[T]
+    Point { x: self.x + other.x, y: self.y + other.y }
+
+struct Matrix[const R: usize, const C: usize]
+  cells: [[i32; C]; R]
+
+  fn transpose(self) -> Matrix[C, R]
+    let mut out = [[0; R]; C]
+    for r in 0..R
+      for c in 0..C
+        out[c][r] = self.cells[r][c]
+    Matrix { cells: out }
+
+fn largest[T: PartialOrd + Copy](items: &[T]) -> T?
+  let mut best = *items.first()?
+  for item in items
+    if *item > best
+      best = *item
+  Some(best)
+
+fn total_area(shapes: &[Box[dyn Shape]]) -> f64
+  shapes.iter().map(s => s.area()).sum()
+
+fn show_all[T](items: &[T]) where T: Debug
+  for (i, item) in items.iter().enumerate()
+    println("{i}: {item:?}")
+
+fn main()
+  let shapes: Vec[Box[dyn Shape]] = vec(
+    Box.new(Circle { radius: 1.0 }),
+    Box.new(Rect { w: 2.0, h: 3.0 }),
+  )
+  for s in &shapes
+    println("{s.describe()}")
+  println("total area: {total_area(&shapes):.3}")
+
+  let mut stack = Stack[i32].new()
+  stack.push(1)
+  stack.push(2)
+  stack.push(3)
+  println("peek {stack.peek():?}, len {stack.len()}")
+  let top = stack.pop()
+  println("popped {top:?}, rest {stack.into_vec():?}")
+
+  println("largest: {largest(&[3, 9, 4]):?}")
+  let words = vec("pear", "apple", "fig")
+  println("largest word: {largest(&words):?}")
+  let empty: Vec[i32] = Vec.new()
+  println("largest of nothing: {largest(&empty):?}")
+
+  let p = Point { x: 1, y: 2 } + Point { x: 10, y: 20 }
+  println("{p:?} equals itself: {p == p}")
+  show_all(&["a", "b"])
+
+  let m = Matrix { cells: [[1, 2, 3], [4, 5, 6]] }
+  println("{m.transpose().cells:?}")
+
+  let parsed = "42".parse[i32]().unwrap()
+  let doubled = [1, 2, 3].iter().map(x => x * 2).collect[Vec[i32]]()
+  println("{parsed} {doubled:?}")
