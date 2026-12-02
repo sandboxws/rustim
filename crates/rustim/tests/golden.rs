@@ -11,14 +11,18 @@ fn root() -> PathBuf {
 
 /// Compile a file and format the result. Panics if the output is not valid Rust.
 fn compile(path: &Path) -> String {
+    prettyplease::unparse(&compile_to_syntax(path))
+}
+
+/// Compile a file and parse the result. Panics if the output is not valid Rust.
+fn compile_to_syntax(path: &Path) -> syn::File {
     let src = fs::read_to_string(path).unwrap();
     let out = rustim::compile(&src).unwrap_or_else(|d| {
         let (line, col) = rustim::line_col(&src, d.span.start);
         panic!("{}:{line}:{col}: {}", path.display(), d.message)
     });
-    let file = syn::parse_file(&out.rust)
-        .unwrap_or_else(|e| panic!("{}: generated Rust does not parse: {e}\n{}", path.display(), out.rust));
-    prettyplease::unparse(&file)
+    syn::parse_file(&out.rust)
+        .unwrap_or_else(|e| panic!("{}: generated Rust does not parse: {e}\n{}", path.display(), out.rust))
 }
 
 fn rim_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -59,8 +63,10 @@ fn examples_emit_valid_rust() {
     let mut files = Vec::new();
     rim_files(&root().join("examples"), &mut files);
     assert!(files.len() >= 7, "expected the example programs, found {}", files.len());
+    // Parsing is the check here. The pretty-printer used for the golden
+    // files does not know every construct (`safe fn` in an extern block).
     for path in files {
-        compile(&path);
+        compile_to_syntax(&path);
     }
 }
 

@@ -122,6 +122,27 @@ impl Parser {
                 Ok(ItemKind::Mod { name, items })
             }
             "struct" => Ok(ItemKind::Struct(self.struct_decl()?)),
+            // `union` and `safe` are only keywords in these positions.
+            "union" if matches!(self.peek_at(1), Tok::Ident(_)) && !self.at_n(1, "(") => {
+                self.bump();
+                self.lifetimes.push(Vec::new());
+                let result = self.struct_rest();
+                self.lifetimes.pop();
+                let mut decl = result?;
+                decl.union = true;
+                Ok(ItemKind::Struct(decl))
+            }
+            "safe" if self.kw_at(1, "fn") => {
+                self.bump();
+                Ok(ItemKind::Fn(self.fn_decl("safe ".into())?))
+            }
+            "extern" if self.kw_at(1, "crate") => {
+                self.bump();
+                self.bump();
+                let name = self.ident_any()?;
+                let alias = if self.eat_kw("as") { Some(self.ident_any()?) } else { None };
+                Ok(ItemKind::ExternCrate { name, alias })
+            }
             "enum" => Ok(ItemKind::Enum(self.enum_decl()?)),
             "trait" => Ok(ItemKind::Trait(self.trait_decl(String::new())?)),
             "impl" => Ok(ItemKind::Impl(self.impl_decl(String::new(), false)?)),
@@ -280,6 +301,9 @@ impl Parser {
 
     fn param(&mut self) -> PResult<Param> {
         let meta = self.meta();
+        if self.eat("...") {
+            return Ok(Param::Variadic);
+        }
         let save = self.pos;
         let own = self.at_kw("own") && (self.kw_at(1, "self") || self.kw_at(1, "mut"));
         if own {
@@ -425,7 +449,7 @@ impl Parser {
             }
             fields = Fields::Named(named);
         }
-        Ok(StructDecl { name, generics, fields, members })
+        Ok(StructDecl { union: false, name, generics, fields, members })
     }
 
     fn enum_decl(&mut self) -> PResult<EnumDecl> {

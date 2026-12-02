@@ -83,8 +83,81 @@ fn block_like(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::While { .. } | ExprKind::Loop { .. } | ExprKind::For { .. } => true,
         ExprKind::Block { prefix, .. } => prefix.is_empty() || *prefix == "unsafe ",
+        ExprKind::LabeledBlock { .. } => true,
         _ => false,
     }
+}
+
+/// For each line of a piece of Rust source, whether the line starts inside a
+/// string literal that began on an earlier line.
+fn lines_inside_strings(text: &str) -> Vec<bool> {
+    let b = text.as_bytes();
+    let mut marks = vec![false];
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\n' => marks.push(false),
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i + 1 < b.len() && b[i + 1] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                let mut depth = 0;
+                while i < b.len() {
+                    if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+                        depth += 1;
+                        i += 1;
+                    } else if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
+                        depth -= 1;
+                        i += 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else if b[i] == b'\n' {
+                        marks.push(false);
+                    }
+                    i += 1;
+                }
+            }
+            b'\'' => {
+                // A char literal ('a', '\n'); anything else is a lifetime.
+                if b.get(i + 1) == Some(&b'\\') {
+                    i += 2;
+                    while i < b.len() && b[i] != b'\'' && b[i] != b'\n' {
+                        i += 1;
+                    }
+                } else if let Some(c) = text[i + 1..].chars().next()
+                    && b.get(i + 1 + c.len_utf8()) == Some(&b'\'')
+                {
+                    i += 1 + c.len_utf8();
+                }
+            }
+            b'"' => {
+                // Count the `#`s of a raw string: r"..", r#".."#, br##".."##.
+                let mut hashes = 0;
+                while i > hashes && b[i - 1 - hashes] == b'#' {
+                    hashes += 1;
+                }
+                let raw = i > hashes && b[i - 1 - hashes] == b'r';
+                let hashes = if raw { hashes } else { 0 };
+                i += 1;
+                while i < b.len() {
+                    match b[i] {
+                        b'\\' if !raw => i += 1,
+                        b'"' if b[i + 1..].iter().take(hashes).filter(|&&c| c == b'#').count() == hashes => break,
+                        b'\n' => marks.push(true),
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                i += hashes;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    marks
 }
 
 fn is_plain_capture(s: &str) -> bool {
@@ -272,9 +345,16 @@ impl Emitter {
         self.segments.push(Segment { start, end: self.out.len(), span });
     }
 
+    /// Write raw Rust, indenting each line to the current level. A line that
+    /// begins inside a string literal is copied as is, since indenting it
+    /// would change the string.
     fn raw_text(&mut self, text: &str) {
+        let in_string = lines_inside_strings(text);
         for (i, line) in text.lines().enumerate() {
-            if i > 0 {
+            if i > 0 && in_string.get(i).copied().unwrap_or(false) {
+                self.after_comment = false;
+                self.out.push('\n');
+            } else if i > 0 {
                 self.nl();
             }
             self.w(line);
@@ -351,7 +431,9 @@ impl Emitter {
                 continue;
             }
             // Keep the source's grouping: `use` lines stay together.
-            if i == 0 || self.gap_before(items[i - 1].span.end, item.span.start, true) {
+            if self.out.trim_end().ends_with('{') {
+                self.nl();
+            } else if i == 0 || self.gap_before(items[i - 1].span.end, item.span.start, true) {
                 self.blank_line();
             } else {
                 self.fresh_line();
@@ -427,6 +509,16 @@ impl Emitter {
                         self.w("}");
                     }
                 }
+            }
+            ItemKind::ExternCrate { name, alias } => {
+                self.w(&vis);
+                self.w("extern crate ");
+                self.w(name);
+                if let Some(a) = alias {
+                    self.w(" as ");
+                    self.w(a);
+                }
+                self.w(";");
             }
             ItemKind::Extern { header, items } => {
                 self.w(header);
@@ -589,6 +681,7 @@ impl Emitter {
                 (true, false) => "self",
                 (true, true) => "mut self",
             }),
+            Param::Variadic => self.w("..."),
             Param::Typed { meta, pat, ty } => {
                 for m in meta {
                     self.meta(m);
@@ -662,7 +755,7 @@ impl Emitter {
 
     fn struct_decl(&mut self, vis: &str, s: &StructDecl) {
         self.w(vis);
-        self.w("struct ");
+        self.w(if s.union { "union " } else { "struct " });
         self.w(&s.name);
         self.generic_params(&s.generics.params);
         match &s.fields {
@@ -852,6 +945,13 @@ impl Emitter {
                 self.w(" + ");
             }
             match b {
+                Bound::Use(names) => {
+                    let list: Vec<String> =
+                        names.iter().map(|(n, lifetime)| if *lifetime { format!("'{n}") } else { n.clone() }).collect();
+                    self.w("use<");
+                    self.w(&list.join(", "));
+                    self.w(">");
+                }
                 Bound::Lifetime(n) => {
                     self.w("'");
                     self.w(n);
@@ -916,6 +1016,11 @@ impl Emitter {
                     self.w(n);
                     self.w(" = ");
                     self.ty(t);
+                }
+                GenericArg::Constraint(n, bounds) => {
+                    self.w(n);
+                    self.w(": ");
+                    self.bounds(bounds);
                 }
             }
         }
@@ -1193,6 +1298,10 @@ impl Emitter {
     }
 
     fn stmt(&mut self, s: &Stmt, tail_value: bool) {
+        for m in &s.attrs {
+            self.meta(m);
+            self.nl();
+        }
         let start = self.out.len();
         match &s.kind {
             StmtKind::Let { pat, ty, init, else_ } => {
@@ -1603,7 +1712,13 @@ impl Emitter {
                 let inner = if prefix.starts_with("async") { Ctx::Value } else { ctx };
                 self.block(block, inner);
             }
-            ExprKind::Closure { prefix, params, body } => {
+            ExprKind::LabeledBlock { label, block } => {
+                self.w("'");
+                self.w(label);
+                self.w(": ");
+                self.block(block, ctx);
+            }
+            ExprKind::Closure { prefix, params, ret, body } => {
                 self.w(prefix);
                 self.w("|");
                 self.scopes.push();
@@ -1619,7 +1734,20 @@ impl Emitter {
                     self.scopes.declare_pattern(pat);
                 }
                 self.w("| ");
+                // With a return type Rust requires the body to be a block.
+                let needs_block = ret.is_some() && !matches!(body.kind, ExprKind::Block { prefix: "", .. });
+                if let Some(t) = ret {
+                    self.w("-> ");
+                    self.ty(t);
+                    self.w(" ");
+                }
+                if needs_block {
+                    self.w("{ ");
+                }
                 self.no_cond(|s| s.expr(body, Ctx::Value));
+                if needs_block {
+                    self.w(" }");
+                }
                 self.scopes.pop();
             }
             ExprKind::Return(value) => {

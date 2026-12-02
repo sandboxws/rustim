@@ -51,6 +51,9 @@ pub struct Parser {
     labels: Vec<String>,
     /// Greater than zero while parsing inside a function body.
     body_depth: usize,
+    /// True while parsing a match guard, where `(cond) -> body` ends the
+    /// guard and is not a closure with a return type.
+    in_guard: bool,
 }
 
 pub fn parse(src: &str) -> Result<File, Diag> {
@@ -77,7 +80,7 @@ pub fn parse_expr_fragment(src: &str) -> Result<Expr, Diag> {
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0, lifetimes: Vec::new(), labels: Vec::new(), body_depth: 0 }
+        Parser { toks, pos: 0, lifetimes: Vec::new(), labels: Vec::new(), body_depth: 0, in_guard: false }
     }
 
     // ---- token helpers -------------------------------------------------
@@ -248,7 +251,7 @@ impl Parser {
 
     fn single_expr_block(e: Expr) -> Block {
         let span = e.span;
-        Block { stmts: vec![Stmt { kind: StmtKind::Expr(e), span }], span }
+        Block { stmts: vec![Stmt { attrs: Vec::new(), kind: StmtKind::Expr(e), span }], span }
     }
 
     // ---- scopes --------------------------------------------------------

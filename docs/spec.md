@@ -74,8 +74,10 @@ at the end of the first line.
 
 ### Blocks inside brackets
 
-Inside brackets, line breaks are ignored. The one exception is a closure: a
-line ending in `=>` opens an indented block even inside a call.
+Inside brackets, line breaks are ignored, with two exceptions that open an
+indented block.
+
+A line ending in `=>` opens a closure body:
 
 ```
 let labels = items.iter().map(item =>
@@ -84,9 +86,28 @@ let labels = items.iter().map(item =>
 ).collect[Vec[_]]()
 ```
 
-Other block constructs (`match`, `if` with an indented body, loops) cannot
-start a block inside brackets. Bind the value with `let` first, or use the
-one-line forms (`if c then a else b`).
+A block keyword (`match`, `if`, `else`, `for`, `while`, `loop`, `unsafe`,
+`async`, `do`) opens its block when the next line is indented deeper than the
+line the keyword is on:
+
+```
+let parsed = Ok(match text.parse[i32]()
+  Ok(n) -> n * 2
+  Err(_) -> 0
+)
+
+let size = clamp(if wide
+  let w = width()
+  w * 2
+else
+  1
+, 100)
+```
+
+The block ends at the first line that is not indented as deep, or at the
+closing bracket. The one-line `if c then a else b` never opens a block, so it
+can be wrapped freely. In a struct literal, a field whose value ended with an
+indented block needs no comma before the next field.
 
 ## 3. Names and paths
 
@@ -145,7 +166,8 @@ Enum variants are not imported automatically. Write `Shape.Circle`, or add
 | `[T]`, `[T; N]`, `(A, B)`, `()` | same |
 | `fn(A) -> B`, `unsafe extern "C" fn(A)` | same |
 | `dyn Trait`, `impl Trait`, `Fn(A) -> B` | same |
-| `Iterator[Item = u8]` | `Iterator<Item = u8>` |
+| `Iterator[Item = u8]`, `Iterator[Item: Clone]` | `Iterator<Item = u8>`, `Iterator<Item: Clone>` |
+| `impl Sized + use[a, T]` | `impl Sized + use<'a, T>` |
 | `(T as Trait).Item` | `<T as Trait>::Item` |
 | `!`, `_` | same |
 
@@ -314,7 +336,16 @@ static mut COUNT: u32 = 0
 type Pairs[K, V] = Vec[(K, V)]
 
 unsafe extern "C"
-  fn abs(x: i32) -> i32
+  fn abs(x: i32) -> i32          // unsafe to call
+  safe fn labs(x: i64) -> i64    // declared safe to call
+  fn printf(format: *const u8, ...) -> i32
+
+extern crate alloc
+
+@repr(C)
+union Bits                       // fields and methods, like a struct
+  int: u32
+  float: f32
 ```
 
 ### Attributes
@@ -335,8 +366,8 @@ struct User
   id: u64
 ```
 
-Attributes go on items, fields and variants, and are emitted in the order
-written. Derives are ordinary attributes: `@derive(Debug, Clone)`. As in
+Attributes go on items, fields, variants, parameters, match arms and
+statements, and are emitted in the order written. Derives are ordinary attributes: `@derive(Debug, Clone)`. As in
 Rust, put `@derive` above the helper attributes of the traits it derives.
 
 ### Tests
@@ -354,7 +385,7 @@ module that imports everything from its parent. `rim test` runs them.
 
 Unchanged from Rust: `let`, `let mut`, `let ... else`, `if let`, `while let`,
 `for ... in`, `loop`, `while`, `match`, `return`, `break`, `continue`, `?`,
-`.await`, `&x`, `&mut x`, `*x`, `as`, ranges, arithmetic, comparison and bit
+`.await`, `&x`, `&mut x`, `&raw const x`, `*x`, `as`, ranges, arithmetic, comparison and bit
 operators, struct literals `S { a, b: 1, ..base }`, tuples and arrays.
 
 Changed:
@@ -365,10 +396,13 @@ Changed:
 | `if c then a else b` | `if c { a } else { b }` |
 | `x => x + 1`, `(a, b) => a + b`, `(x: i32) => x` | `\|x\| x + 1`, `\|a, b\| a + b`, `\|x: i32\| x` |
 | `() => 5`, `move () => x`, `async x => x` | `\|\| 5`, `move \|\| x`, `async \|x\| x` |
+| `(x: u8) -> u8 => x + 1` | `\|x: u8\| -> u8 { x + 1 }` |
 | `Pattern -> expr` in `match` | `Pattern => expr` |
 | `unsafe expr` or `unsafe` + block | `unsafe { ... }` |
 | `async` + block, `async move` + block | `async { ... }`, `async move { ... }` |
 | `do` + block | a bare `{ ... }` scope |
+| `const expr` or `const` + block | `const { ... }` |
+| `name: do` ... `break name value` | `'name: { ... break 'name value }` |
 | `outer: loop` ... `break outer value` | `'outer: loop` ... `break 'outer value` |
 | `(T as Trait).method()` | `<T as Trait>::method()` |
 | `matches(x, Pattern if guard)` | `matches!(x, Pattern if guard)` |
@@ -497,6 +531,15 @@ With `(...)` or `[...]` the arguments are Rustim expressions. With `{...}` or
 an indented block the body is raw Rust tokens, because a macro may define any
 grammar it likes.
 
+`macro_rules!` takes the macro's name and then its rules as a raw body:
+
+```
+macro_rules! square
+  ($x:expr) => { $x * $x };
+
+fn nine() -> i32 = square!(3)
+```
+
 ## 10. Raw Rust
 
 A `rust` block passes its contents to the output unchanged. It works at the
@@ -504,12 +547,13 @@ top level and inside function bodies.
 
 ```
 rust
-  macro_rules! square {
-      ($x:expr) => { $x * $x };
-  }
+  impl !Send for Handle {}
 
-fn nine() -> i32 = square!(3)
+  fn old_style<'a>(s: &'a str) -> &'a str { s }
 ```
+
+Text inside string literals in a `rust` block is kept exactly, relative to the
+block's left edge.
 
 A crate may also mix `.rim` and `.rs` files freely. `mod legacy` finds
 `legacy.rs` exactly as it would find `legacy.rim`.
@@ -623,19 +667,19 @@ Not built yet:
   in a manifest is rejected.
 - Rewriting rustc's messages into Rustim spelling. Only locations are mapped.
 
-Constructs with no Rustim spelling yet. Use a `rust` block or a `.rs` file:
+Constructs with no Rustim spelling. Use a `rust` block or a `.rs` file:
 
-- `macro_rules!` definitions and procedural macros
-- `union`, negative impls (`impl !Send`), `auto trait`
-- a closure with a declared return type (`|x| -> T { .. }`)
-- attributes on statements and expressions
+- nightly-only syntax such as negative impls (`impl !Send`) and `auto trait`
+- attributes on an expression inside a larger expression (`f(@attr x)`)
 - attributes or `pub` on an `impl` nested in a type body (write a top-level
   `impl Trait for Type` instead)
 
 Known rough edges:
 
-- `match`, loops and `if` with an indented body cannot start inside brackets.
-  Only `=>` closures can.
+- Call arguments are still separated by commas, so an argument that follows
+  a block-valued one starts its line with `,`.
+- In a match guard, `(cond) -> body` always ends the guard. A closure with a
+  return type cannot be written directly inside a guard.
 - A comment in the middle of an expression moves to the end of its
   statement in the generated Rust.
 - The formatter keeps line breaks as written; it does not wrap long lines.

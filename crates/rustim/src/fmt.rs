@@ -252,6 +252,8 @@ impl<'a> Formatter<'a> {
         // which operators are prefix operators.
         let mut ctx = vec![Ctx::Block(0)];
         let mut stmt_start = true;
+        // The level of a block that has just ended, until the next token.
+        let mut closed_block: Option<usize> = None;
         let mut last_line: Option<usize> = None;
         let mut cur_level = 0;
         let mut prev_real: Option<&Tok> = None;
@@ -282,8 +284,11 @@ impl<'a> Formatter<'a> {
                     prev_operand = false;
                 }
                 Tok::Dedent => {
-                    if matches!(ctx.last(), Some(Ctx::Block(_))) && ctx.len() > 1 {
+                    if let Some(Ctx::Block(l)) = ctx.last().copied()
+                        && ctx.len() > 1
+                    {
                         ctx.pop();
+                        closed_block = Some(l);
                     }
                     stmt_start = true;
                     prev_real = None;
@@ -298,7 +303,13 @@ impl<'a> Formatter<'a> {
                         let (level, starts_stmt) = match ctx.last().copied() {
                             Some(Ctx::Block(l)) if stmt_start => (l, true),
                             Some(Ctx::Block(l)) => (l + 1, false),
+                            // What follows a block that ended inside brackets
+                            // (an `else`, the next argument) must sit to the
+                            // left of that block.
                             Some(Ctx::Bracket(l)) if closing => (l, false),
+                            Some(Ctx::Bracket(l)) if closed_block.is_some() => {
+                                ((l + 1).min(closed_block.unwrap_or(1).saturating_sub(1)), false)
+                            }
                             Some(Ctx::Bracket(l)) => (l + 1, false),
                             None => (0, true),
                         };
@@ -358,6 +369,7 @@ impl<'a> Formatter<'a> {
                     // Docs and attributes are followed by a new line of code
                     // without a Newline token in between.
                     stmt_start = matches!(tok, Tok::Doc { .. } | Tok::Attr { .. });
+                    closed_block = None;
                     before_prev = prev_real;
                     prev_real = if stmt_start { None } else { Some(tok) };
                     prev_operand = !stmt_start && operand;

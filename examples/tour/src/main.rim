@@ -221,6 +221,39 @@ fn scopes(m: &Mutex[Vec[i32]]) -> usize
     break 0
   first as usize + m.lock().unwrap().len()
 
+// ---- macro definitions, unions, safe foreign functions ----
+
+macro_rules! square
+  ($x:expr) => { $x * $x };
+
+@repr(C)
+union Bits
+  int: u32
+  float: f32
+
+unsafe extern "C"
+  safe fn labs(x: i64) -> i64
+
+// ---- statement attributes, typed closures, const and labelled blocks ----
+
+fn newer() -> String
+  @allow(unused_variables)
+  let unused = 0
+  let add = (a: i32, b: i32) -> i32 => a + b
+  let size = const std.mem.size_of[u64]()
+  let bits = Bits { float: 1.0 }
+  let int = unsafe bits.int
+  let grade = found: do
+    if int > 10
+      break found "big"
+    "small"
+  // A `match` can open its block inside the call's parentheses.
+  let parsed: i32 ! std.num.ParseIntError = Ok(match "7".parse[i32]()
+    Ok(n) -> square!(n)
+    Err(e) -> return f"{e}"
+  )
+  f"{add(1, 2)} {size} {int:#x} {grade} {parsed:?} {labs(-4)}"
+
 // ---- async (defined but not run: std has no executor) ----
 
 async fn fetch(id: u32) -> String ! String
@@ -332,6 +365,7 @@ fn main()
   println("{iterators():?}")
   println("{threads()} {raw_pointers()} {shapes.unit().area()}")
   println("{foreign()} {scopes(&Mutex.new(vec()))}")
+  println("{newer()}")
   println("{misc()}")
   println("{macros()}")
   println("{parse_kv(\"a = 5\"):?} {parse_kv(\"oops\"):?} {parse_kv(\"b = -1\"):?}")

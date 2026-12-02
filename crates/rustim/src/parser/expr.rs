@@ -25,7 +25,7 @@ fn arg_type_like(a: &GenericArg) -> bool {
     match a {
         GenericArg::Type(t) => type_like(t),
         GenericArg::Const(_) => false,
-        GenericArg::Lifetime(_) | GenericArg::Binding(..) => true,
+        GenericArg::Lifetime(_) | GenericArg::Binding(..) | GenericArg::Constraint(..) => true,
     }
 }
 
@@ -98,13 +98,23 @@ impl Parser {
 
     pub(super) fn stmt(&mut self) -> PResult<Stmt> {
         let start = self.span();
+        // Attributes may sit above an item or above a plain statement.
+        let mut attrs = Vec::new();
+        if matches!(self.peek(), Tok::Doc { .. } | Tok::Attr { .. }) {
+            let save = self.pos;
+            attrs = self.meta();
+            if self.at_item_keyword() || matches!(self.peek(), Tok::RawRust(_)) {
+                self.pos = save;
+                attrs = Vec::new();
+            }
+        }
         let kind = match self.peek().clone() {
             Tok::RawRust(_) | Tok::Doc { .. } | Tok::Attr { .. } => StmtKind::Item(Box::new(self.item()?)),
             Tok::Ident(s) if s == "let" => self.let_stmt()?,
             Tok::Ident(_) if self.at_item_keyword() => StmtKind::Item(Box::new(self.item()?)),
             Tok::Ident(label)
                 if self.at_n(1, ":")
-                    && (self.kw_at(2, "loop") || self.kw_at(2, "while") || self.kw_at(2, "for")) =>
+                    && (self.kw_at(2, "loop") || self.kw_at(2, "while") || self.kw_at(2, "for") || self.kw_at(2, "do")) =>
             {
                 self.bump();
                 self.bump();
@@ -112,7 +122,7 @@ impl Parser {
             }
             _ => StmtKind::Expr(self.expr()?),
         };
-        Ok(Stmt { kind, span: start.to(self.prev_span()) })
+        Ok(Stmt { attrs, kind, span: start.to(self.prev_span()) })
     }
 
     fn let_stmt(&mut self) -> PResult<StmtKind> {
@@ -219,6 +229,14 @@ impl Parser {
             }
             Tok::Punct("&") => {
                 self.bump();
+                // `&raw const x` and `&raw mut x` make raw pointers.
+                if self.at_kw("raw") && (self.kw_at(1, "const") || self.kw_at(1, "mut")) {
+                    self.bump();
+                    let op = if self.eat_kw("mut") { "&raw mut " } else { "&raw const " };
+                    self.eat_kw("const");
+                    let e = self.unary()?;
+                    return Ok(self.mk(ExprKind::Unary { op, expr: Box::new(e) }, start));
+                }
                 let mutable = self.eat_kw("mut");
                 let e = self.unary()?;
                 Ok(self.mk(ExprKind::Ref { mutable, expr: Box::new(e) }, start))
@@ -362,7 +380,8 @@ impl Parser {
             };
             let value = if self.eat(":") { Some(self.expr()?) } else { None };
             fields.push((name, value));
-            if !self.eat(",") {
+            // A field whose value ended with an indented block needs no comma.
+            if !self.eat(",") && !self.after_block() {
                 break;
             }
         }
@@ -411,10 +430,34 @@ impl Parser {
                 Tok::Punct(")" | "]" | "}") => {
                     depth -= 1;
                     if depth == 0 {
-                        return matches!(self.toks.get(i + 1).map(|t| &t.tok), Some(Tok::Punct("=>")));
+                        return match self.toks.get(i + 1).map(|t| &t.tok) {
+                            Some(Tok::Punct("=>")) => true,
+                            // `(x: u8) -> u8 => body`: a return type, then the arrow.
+                            Some(Tok::Punct("->")) if !self.in_guard => self.arrow_follows(i + 2),
+                            _ => false,
+                        };
                     }
                 }
                 Tok::Eof => return false,
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Whether a `=>` comes before the end of the line, starting at token `i`
+    /// and staying outside any brackets.
+    fn arrow_follows(&self, mut i: usize) -> bool {
+        let mut depth = 0usize;
+        while let Some(t) = self.toks.get(i) {
+            match &t.tok {
+                Tok::Punct("=>") if depth == 0 => return true,
+                Tok::Punct("(" | "[" | "{") => depth += 1,
+                Tok::Punct(")" | "]" | "}") if depth == 0 => return false,
+                Tok::Punct(")" | "]" | "}") => depth -= 1,
+                Tok::Punct("," | "=") if depth == 0 => return false,
+                Tok::Newline | Tok::Indent | Tok::Dedent | Tok::Eof => return false,
                 _ => {}
             }
             i += 1;
@@ -438,6 +481,7 @@ impl Parser {
         } else {
             params.push((self.pattern_no_alt()?, None));
         }
+        let ret = if self.eat("->") { Some(self.ty()?) } else { None };
         self.expect("=>")?;
         let body = if self.at_block() {
             let b_start = self.span();
@@ -446,7 +490,7 @@ impl Parser {
         } else {
             self.expr()?
         };
-        Ok(self.mk(ExprKind::Closure { prefix, params, body: Box::new(body) }, start))
+        Ok(self.mk(ExprKind::Closure { prefix, params, ret, body: Box::new(body) }, start))
     }
 
     fn block_or_expr(&mut self, prefix: &'static str, start: Span) -> PResult<Expr> {
@@ -516,7 +560,7 @@ impl Parser {
             Tok::Ident(label)
                 if self.at_n(1, ":")
                     && !KEYWORDS.contains(&label.as_str())
-                    && (self.kw_at(2, "loop") || self.kw_at(2, "while") || self.kw_at(2, "for")) =>
+                    && (self.kw_at(2, "loop") || self.kw_at(2, "while") || self.kw_at(2, "for") || self.kw_at(2, "do")) =>
             {
                 self.bump();
                 self.bump();
@@ -551,6 +595,11 @@ impl Parser {
             "unsafe" => {
                 self.bump();
                 self.block_or_expr("unsafe ", start)
+            }
+            // `const expr`: evaluated at compile time, Rust's `const { ... }`.
+            "const" => {
+                self.bump();
+                self.block_or_expr("const ", start)
             }
             // A plain scope: Rust's bare `{ ... }` block.
             "do" => {
@@ -665,7 +714,14 @@ impl Parser {
         while !matches!(self.peek(), Tok::Dedent | Tok::Eof) {
             let meta = self.meta();
             let pat = self.pattern()?;
-            let guard = if self.eat_kw("if") { Some(self.binary(0)?) } else { None };
+            let guard = if self.eat_kw("if") {
+                let outer = std::mem::replace(&mut self.in_guard, true);
+                let g = self.binary(0);
+                self.in_guard = outer;
+                Some(g?)
+            } else {
+                None
+            };
             self.expect("->")?;
             let b_start = self.span();
             let body = if self.at_block() {
@@ -703,6 +759,10 @@ impl Parser {
         } else if self.eat_kw("loop") {
             let body = self.block()?;
             Ok(self.mk(ExprKind::Loop { label, body }, start))
+        } else if let Some(label) = label.clone().filter(|_| self.at_kw("do")) {
+            self.bump();
+            let block = self.block()?;
+            Ok(self.mk(ExprKind::LabeledBlock { label, block }, start))
         } else {
             self.expect_kw("for")?;
             let pat = self.pattern()?;

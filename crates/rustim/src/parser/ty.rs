@@ -213,6 +213,11 @@ impl Parser {
                     self.bump();
                     GenericArg::Binding(n, self.ty()?)
                 }
+                Tok::Ident(n) if self.at_n(1, ":") => {
+                    self.bump();
+                    self.bump();
+                    GenericArg::Constraint(n, self.bounds()?)
+                }
                 Tok::Ident(n) if n == "true" || n == "false" => {
                     let span = self.bump().span;
                     GenericArg::Const(Expr { kind: ExprKind::Lit(n), span })
@@ -316,6 +321,21 @@ impl Parser {
         }
         if self.eat("?") {
             return Ok(Bound::Trait { maybe: true, hrtb: Vec::new(), path: self.path_type()? });
+        }
+        if self.at_kw("use") && self.at_n(1, "[") {
+            self.bump();
+            self.bump();
+            let mut names = Vec::new();
+            while !self.at("]") {
+                let name = self.ident_any()?;
+                let lifetime = self.is_lifetime(&name);
+                names.push((name, lifetime));
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            self.expect("]")?;
+            return Ok(Bound::Use(names));
         }
         if self.at_kw("for") && self.at_n(1, "[") {
             let hrtb = self.hrtb()?;

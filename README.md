@@ -170,8 +170,9 @@ example, so the first run downloads the `json` example's dependencies.
 
 Version 0.1. The compiler covers the language described in the spec, and
 there is a formatter and syntax highlighting. There is no language server
-yet, and Cargo workspaces are not supported. Section 13 of the spec lists the Rust
-constructs that still need a `rust` block.
+yet, and Cargo workspaces are not supported. Section 13 of the spec lists the
+known rough edges; anything without a Rustim spelling can go in a `rust`
+block.
 
 ## Related work
 

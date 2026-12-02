@@ -30,6 +30,8 @@ pub struct Item {
 pub enum ItemKind {
     Use(UseTree),
     Mod { name: String, items: Option<Vec<Item>> },
+    /// `extern crate name` with an optional `as alias`.
+    ExternCrate { name: String, alias: Option<String> },
     /// `unsafe extern "C"` with a block of foreign declarations.
     Extern { header: String, items: Vec<Item> },
     Fn(FnDecl),
@@ -73,6 +75,8 @@ pub enum GenericParam {
 pub enum Bound {
     Lifetime(String),
     Trait { maybe: bool, hrtb: Vec<String>, path: Type },
+    /// `use[a, T]`: the generics an `impl Trait` may capture. The flag marks a lifetime.
+    Use(Vec<(String, bool)>),
 }
 
 #[derive(Clone, Debug)]
@@ -137,6 +141,8 @@ pub enum GenericArg {
     Const(Expr),
     /// `Item = T`
     Binding(String, Type),
+    /// `Item: Bound`
+    Constraint(String, Vec<Bound>),
 }
 
 #[derive(Clone, Debug)]
@@ -155,6 +161,8 @@ pub enum Param {
     /// `self`, `mut self`, `own self`, `own mut self`, or `self: Type`.
     Receiver { own: bool, mutable: bool, ty: Option<Type> },
     Typed { meta: Vec<Meta>, pat: Pat, ty: Type },
+    /// `...` at the end of a foreign function's parameters.
+    Variadic,
 }
 
 #[derive(Clone, Debug)]
@@ -185,6 +193,8 @@ pub enum Member {
 
 #[derive(Clone, Debug)]
 pub struct StructDecl {
+    /// A `union` rather than a `struct`.
+    pub union: bool,
     pub name: String,
     pub generics: Generics,
     pub fields: Fields,
@@ -237,6 +247,8 @@ pub struct Block {
 
 #[derive(Clone, Debug)]
 pub struct Stmt {
+    /// Attributes written above the statement.
+    pub attrs: Vec<Meta>,
     pub kind: StmtKind,
     pub span: Span,
 }
@@ -295,7 +307,9 @@ pub enum ExprKind {
     For { label: Option<String>, pat: Pat, iter: Box<Expr>, body: Block },
     /// A block used as an expression: the body of an `else`, a closure, `unsafe` or `async`.
     Block { prefix: &'static str, block: Block },
-    Closure { prefix: String, params: Vec<(Pat, Option<Type>)>, body: Box<Expr> },
+    /// `name: do`, a block that `break name value` can leave.
+    LabeledBlock { label: String, block: Block },
+    Closure { prefix: String, params: Vec<(Pat, Option<Type>)>, ret: Option<Type>, body: Box<Expr> },
     Return(Option<Box<Expr>>),
     Break { label: Option<String>, value: Option<Box<Expr>> },
     Continue { label: Option<String> },

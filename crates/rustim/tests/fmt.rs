@@ -184,6 +184,14 @@ fn formatting_undoes_reindentation() {
 }
 
 #[test]
+fn blocks_inside_brackets_are_indented_from_their_line() {
+    let messy = "fn f(n: u8, c: bool) -> u8?\n    let b = wrap(if c\n            n*2\n        else\n            n\n        ,5)\n    Some(match b\n            1->2\n            _->0\n    )\n";
+    let clean = "fn f(n: u8, c: bool) -> u8?\n  let b = wrap(if c\n    n * 2\n  else\n    n\n  , 5)\n  Some(match b\n    1 -> 2\n    _ -> 0\n  )\n";
+    assert_eq!(format(messy).unwrap(), clean);
+    assert_eq!(format(clean).unwrap(), clean);
+}
+
+#[test]
 fn syntax_errors_are_reported_not_formatted() {
     assert!(format("fn main()\n\tlet x = 1\n").is_err());
     assert!(format("fn main()\n  foo(1\n").is_err());

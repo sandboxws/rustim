@@ -2,8 +2,9 @@
 //! (`Newline`, `Indent`, `Dedent`) that stand in for Rust's braces and semicolons.
 //!
 //! Layout rules:
-//! - Inside `()`, `[]` or `{}` newlines mean nothing, unless a line ends in `=>`,
-//!   which opens an indented closure body.
+//! - Inside `()`, `[]` or `{}` newlines mean nothing, with two exceptions that
+//!   open an indented block: a line ending in `=>` (a closure body), and a
+//!   line deeper than the one holding a block keyword such as `match` or `if`.
 //! - Outside brackets a deeper line opens a block, a shallower line closes blocks.
 //! - A line continues the previous one when the previous line ends in a binary
 //!   operator, `,` or `=`, or when the line itself starts with `.`, `and`, `or`
@@ -67,7 +68,11 @@ pub struct Comment {
 #[derive(Clone, Copy, Debug)]
 enum Ctx {
     Block(usize),
-    Bracket,
+    /// Inside `()`, `[]` or `{}`. `opener` is the indentation of the line on
+    /// which a block keyword (`match`, `if`, a loop, ...) was last seen in the
+    /// current element, if that keyword can still open an indented block.
+    /// `then_form` is set once `if ... then` was used, whose `else` does not.
+    Bracket { opener: Option<usize>, then_form: bool },
 }
 
 const PUNCTS: &[&str] = &[
@@ -328,8 +333,17 @@ impl<'a> Lexer<'a> {
 
     fn layout(&mut self, indent: usize, rest: &str, at: usize) -> Result<(), Diag> {
         match *self.ctx.last().unwrap() {
-            Ctx::Bracket => {
-                if matches!(self.last_tok(), Some(Tok::Punct("=>"))) {
+            Ctx::Bracket { opener, .. } => {
+                let closure = matches!(self.last_tok(), Some(Tok::Punct("=>")));
+                // `foo(match x` followed by a deeper line: the arms.
+                let keyword = opener.is_some_and(|line| indent > line)
+                    && !rest.starts_with([')', ']', '}', ','])
+                    && !Self::leading_continuation(rest)
+                    && !self.trailing_continuation();
+                if closure || keyword {
+                    if let Some(Ctx::Bracket { opener, .. }) = self.ctx.last_mut() {
+                        *opener = None;
+                    }
                     self.push(Tok::Newline, at, at);
                     self.push(Tok::Indent, at, at);
                     self.ctx.push(Ctx::Block(indent));
@@ -563,6 +577,7 @@ impl<'a> Lexer<'a> {
                 self.pos = close;
                 return Ok(());
             }
+            self.note_block_keyword(word, next);
             self.push(Tok::Ident(word.to_string()), start, end);
             self.pos = end;
             return Ok(());
@@ -608,7 +623,7 @@ impl<'a> Lexer<'a> {
             if rest.starts_with(p) {
                 let end = start + p.len();
                 match *p {
-                    "(" | "[" | "{" => self.ctx.push(Ctx::Bracket),
+                    "(" | "[" | "{" => self.ctx.push(Ctx::Bracket { opener: None, then_form: false }),
                     ")" | "]" | "}" => {
                         // Close any closure bodies opened inside this bracket.
                         loop {
@@ -618,7 +633,7 @@ impl<'a> Lexer<'a> {
                                     self.newline_if_needed(start);
                                     self.push(Tok::Dedent, start, start);
                                 }
-                                Some(Ctx::Bracket) => {
+                                Some(Ctx::Bracket { .. }) => {
                                     self.ctx.pop();
                                     break;
                                 }
@@ -631,6 +646,13 @@ impl<'a> Lexer<'a> {
                             }
                         }
                     }
+                    "," => {
+                        // A comma ends the element a block keyword belonged to.
+                        if let Some(Ctx::Bracket { opener, then_form }) = self.ctx.last_mut() {
+                            *opener = None;
+                            *then_form = false;
+                        }
+                    }
                     _ => {}
                 }
                 self.push(Tok::Punct(p), start, end);
@@ -639,6 +661,30 @@ impl<'a> Lexer<'a> {
             }
         }
         Err(Diag::new(format!("unexpected character `{c}`"), Span::new(start, start + c.len_utf8())))
+    }
+
+    /// Inside brackets, remember a keyword that may open an indented block.
+    fn note_block_keyword(&mut self, word: &str, next: Option<u8>) {
+        if matches!(self.last_tok(), Some(Tok::Punct("." | "::"))) {
+            return;
+        }
+        let line = self.line_indent;
+        let Some(Ctx::Bracket { opener, then_form }) = self.ctx.last_mut() else { return };
+        match word {
+            "match" | "while" | "loop" | "unsafe" | "do" | "async" => *opener = Some(line),
+            // `for[a]` is a higher-ranked bound, not a loop.
+            "for" if next != Some(b'[') => *opener = Some(line),
+            "if" => {
+                *opener = Some(line);
+                *then_form = false;
+            }
+            "then" => {
+                *opener = None;
+                *then_form = true;
+            }
+            "else" => *opener = if *then_form { None } else { Some(line) },
+            _ => {}
+        }
     }
 
     fn number_end(&self, start: usize) -> usize {
@@ -742,6 +788,34 @@ impl<'a> Lexer<'a> {
             self.push(Tok::RawGroup(self.src[open..end].to_string()), open, end);
             self.pos = end;
             return Ok(true);
+        }
+        // `macro_rules! name` takes the macro's name before its raw body.
+        let defines_macro = matches!(self.toks.last(), Some(Token { tok: Tok::Ident(w), .. }) if w == "macro_rules");
+        if defines_macro {
+            let name_len = trimmed.chars().take_while(|c| is_ident_char(*c)).map(char::len_utf8).sum::<usize>();
+            let (name, tail) = trimmed.split_at(name_len);
+            let name_end = start + 1 + gap + name_len;
+            if !name.is_empty() && tail.trim_start().starts_with('{') {
+                let open = name_end + (tail.len() - tail.trim_start().len());
+                let end = self.capture_balanced(open)?;
+                self.push(Tok::MacroBang, start, start + 1);
+                self.push(Tok::RawGroup(format!("{name} {}", &self.src[open..end])), start + 1 + gap, end);
+                self.pos = end;
+                return Ok(true);
+            }
+            if !name.is_empty() && tail.trim().is_empty() {
+                let (text, next) = self.capture_indented(eol, self.line_indent);
+                if !text.is_empty() {
+                    self.raw_blocks.push(((eol + 1).min(self.src.len()), next));
+                    self.push(Tok::MacroBang, start, start + 1);
+                    self.push(Tok::RawGroup(format!("{name} {{\n{text}\n}}")), start + 1 + gap, next);
+                    self.pos = next.saturating_sub(1).max(eol);
+                    if self.b.get(self.pos) != Some(&b'\n') {
+                        self.pos = next;
+                    }
+                    return Ok(true);
+                }
+            }
         }
         let rest_is_empty = trimmed.trim().is_empty() || trimmed.starts_with("//");
         if rest_is_empty {

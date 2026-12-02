@@ -21,7 +21,7 @@
     ["\"", "\""]
   ],
   "indentationRules": {
-    "increaseIndentPattern": "^\\s*(?:(?:pub(?:\\([^)]*\\))?\\s+)?(?:(?:const|async|unsafe|extern(?:\\s+\"[^\"]*\")?)\\s+)*(?:fn|struct|enum|trait|impl|mod)\\b(?!.*\\s=\\s).*|(?:if|else|match|for|while|loop|unsafe|async|do|test|rust)\\b(?!.*\\bthen\\b).*|.*(?:->|=>)|.*\\b(?:loop|else|do|unsafe)|[A-Za-z_.]+!)\\s*$",
+    "increaseIndentPattern": "^\\s*(?:(?:pub(?:\\([^)]*\\))?\\s+)?(?:(?:const|async|unsafe|extern(?:\\s+\"[^\"]*\")?)\\s+)*(?:fn|struct|enum|union|trait|impl|mod)\\b(?!.*\\s=\\s).*|(?:if|else|match|for|while|loop|unsafe|async|do|test|rust)\\b(?!.*\\bthen\\b).*|.*(?:->|=>)|.*\\b(?:loop|else|do|unsafe)|[A-Za-z_.]+!|macro_rules!\\s+[A-Za-z_][A-Za-z0-9_]*|.*[(\\[{,]\\s*(?:match|if|while|for|unsafe|do)\\b(?!.*\\bthen\\b)[^()]*)\\s*$",
     "decreaseIndentPattern": "^\\s*else\\b.*$"
   },
   "onEnterRules": [

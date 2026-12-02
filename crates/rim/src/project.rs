@@ -103,8 +103,9 @@ pub fn prettify(rust: &str) -> String {
     if let Some(formatted) = rustfmt(rust) {
         return formatted;
     }
+    // The in-process formatter panics on the few constructs it does not know.
     match syn::parse_file(rust) {
-        Ok(file) => prettyplease::unparse(&file),
+        Ok(file) => std::panic::catch_unwind(|| prettyplease::unparse(&file)).unwrap_or_else(|_| rust.to_string()),
         Err(_) => rust.to_string(),
     }
 }
