@@ -691,31 +691,41 @@ works in other editors that read that format.
 ### Errors
 
 Syntax errors are reported by `rim` itself. Everything else comes from rustc,
-with each location mapped back to the `.rim` file:
+with each location mapped back to the `.rim` file and the code in each
+message respelled as Rustim:
 
 ```
-error[E0382]: borrow of moved value: `name`
-  --> src/main.rim:10:3
+error[E0308]: mismatched types
+  --> src/main.rim:23:16
    |
-10 |   println("{n} {name}")
-   |   ^^^^^^^^^^^^^^^^^^^^^ value borrowed here after move
-   |
- 8 |   let name = String.from("rim")
-   |       ---- move occurs because `name` has type `String`, which does not implement the `Copy` trait
-   |
- 9 |   let n = consume(name)
-   |                   ---- value moved here
+23 |   let n: u8? = text.parse[i32]()
+   |                ^^^^^^^^^^^^^^^^^ expected `u8?`, found `i32 ! ParseIntError`
+   |          --- expected due to this
+   = note: expected enum `u8?`
+              found enum `i32 ! ParseIntError`
 ```
 
-The message text is rustc's and uses Rust spelling (`&'a str`). Fixes that
-rustc suggests are shown in Rust syntax and labelled as such.
+rustc wrote `Option<u8>` and `Result<i32, ParseIntError>` there. The words
+of a message are rustc's and are not changed. What is respelled is the code
+it quotes: types, paths, lifetimes, generics, receivers, attributes, macro
+calls, closures and match arms. So are the edits it suggests, and a closure
+that rustc names by its position (`{closure@src/main.rim:28:11: 28:28}`) is
+named by its position in the `.rim` file.
+
+This is a rewriting of text, not a second compiler, so an unusual snippet
+can come through in Rust spelling. Messages about a hand-written `.rs` file
+are left exactly as rustc wrote them. The language server does the same for
+its diagnostics, for the signature shown in a hover, and for the details of
+a completion.
 
 ## 13. Limits of v0.1
 
 Not built yet:
 
-- Rewriting rustc's messages into Rustim spelling. Only locations are mapped.
-  The same goes for what rust-analyzer shows in a hover.
+- Rewording rustc's advice where Rust and Rustim differ in more than
+  spelling. A note that talks about a semicolon, say, is rustc's wording.
+  Documentation shown in a hover, with its examples, is the author's and
+  stays as written.
 - Rename and code actions in the language server. rust-analyzer's edits are
   edits to the generated Rust, and are not translated back.
 

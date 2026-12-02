@@ -1,0 +1,29 @@
+// This program is wrong on purpose. It checks that rustc's messages are
+// shown in Rustim spelling, not in the spelling of the generated Rust.
+
+trait Area
+  fn area(self) -> f64
+  fn grow(mut self, by: f64)
+
+enum Shape
+  Circle { radius: f64 }
+  Dot
+
+  impl Area
+    fn area(mut self) -> f64 = 0.0
+
+fn name(shape: &Shape) -> &static str
+  match shape
+    Shape.Dot -> "dot"
+
+fn pick[a, b](x: &a str, y: &b str) -> &a str
+  y
+
+fn parse(text: &str) -> i32 ! std.num.ParseIntError
+  let n: u8? = text.parse[i32]()
+  Ok(1)
+
+fn main()
+  let unused = vec(1, 2)
+  let f = (a: u32) => a + 1
+  let g: fn(u32) -> String = f

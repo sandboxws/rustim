@@ -275,7 +275,8 @@ fn hover_definition_references_and_completion() {
         std::thread::sleep(Duration::from_secs(1));
     };
     let shown = hover["contents"]["value"].as_str().unwrap();
-    assert!(shown.contains("pub fn largest(shapes: &[Shape]) -> Option<&Shape>"), "{shown}");
+    // The signature is rust-analyzer's, respelled as it is written in the .rim file.
+    assert!(shown.contains("```rustim\npub fn largest(shapes: &[Shape]) -> &Shape?\n```"), "{shown}");
     assert!(shown.contains("The shape with the largest area"), "the doc comment is shown: {shown}");
 
     // A function in another member, written in Rustim: its name in the .rim file.

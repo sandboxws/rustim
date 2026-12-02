@@ -14,9 +14,11 @@ Protocol can use it; it talks on stdin and stdout.
 
 Rustim does no type checking of its own, so for the last two rows the server
 runs rust-analyzer on the Rust it generates and translates positions in both
-directions. `rustup component add rust-analyzer` installs it. What you see in
-a hover is therefore a Rust signature, in Rust syntax. Without rust-analyzer,
-or with `rim lsp --no-rust-analyzer`, the other rows still work.
+directions. `rustup component add rust-analyzer` installs it. Signatures in a
+hover and in the completion list are respelled as Rustim (`-> &Shape?`, not
+`-> Option<&Shape>`); documentation is shown as its author wrote it. Without
+rust-analyzer, or with `rim lsp --no-rust-analyzer`, the other rows still
+work.
 
 `rim lsp --rust-analyzer <path>` or the `RIM_RUST_ANALYZER` environment
 variable chooses a particular rust-analyzer.

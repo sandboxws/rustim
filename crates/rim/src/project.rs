@@ -76,6 +76,69 @@ impl Project {
     }
 }
 
+impl Project {
+    /// rustc names some things by where they are, as in
+    /// `{closure@src/main.rs:3:13: 3:16}`. Rewrite such positions in
+    /// generated files as positions in the `.rim` files.
+    pub fn relocate(&self, text: &str) -> String {
+        let mut files: Vec<(String, &Generated)> = self.files.iter().map(|g| (path_text(&g.rs_rel), g)).collect();
+        files.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
+        let mut out = text.to_string();
+        for (name, g) in files {
+            let mut from = 0;
+            while let Some(found) = out[from..].find(&name) {
+                let at = from + found;
+                let end = at + name.len();
+                from = end;
+                // Part of a longer path, which is another file.
+                let before = out[..at].chars().next_back();
+                if before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | '.')) {
+                    continue;
+                }
+                let Some((start, len)) = position_after(&out[end..]) else { continue };
+                let mut replacement = format!("{}:{}", g.display_path, g.source_position(start, false));
+                let mut used = len;
+                // An end position may follow: `: 3:16`.
+                if let Some(rest) = out[end + len..].strip_prefix(": ")
+                    && let Some((stop, stop_len)) = position_after(&format!(":{rest}"))
+                {
+                    replacement.push_str(&format!(": {}", g.source_position(stop, true)));
+                    used += 1 + stop_len;
+                }
+                out.replace_range(at..end + used, &replacement);
+                from = at + replacement.len();
+            }
+        }
+        out
+    }
+}
+
+/// Parse `:line:column` at the start of `text`. Returns the position and
+/// how much text it took.
+fn position_after(text: &str) -> Option<((usize, usize), usize)> {
+    let rest = text.strip_prefix(':')?;
+    let line_len = rest.chars().take_while(char::is_ascii_digit).count();
+    let after = rest[line_len..].strip_prefix(':')?;
+    let column_len = after.chars().take_while(char::is_ascii_digit).count();
+    let position = (rest[..line_len].parse().ok()?, after[..column_len].parse().ok()?);
+    Some((position, 2 + line_len + column_len))
+}
+
+impl Generated {
+    /// Translate a line and column of the generated Rust to `line:column`
+    /// in the `.rim` file. `end` says the position closes a range, which
+    /// maps to the end of what it belongs to.
+    fn source_position(&self, (line, column): (usize, usize), end: bool) -> String {
+        let line_start: usize = self.rust.split_inclusive('\n').take(line.saturating_sub(1)).map(str::len).sum();
+        let in_line: usize =
+            self.rust[line_start.min(self.rust.len())..].chars().take(column.saturating_sub(1)).map(char::len_utf8).sum();
+        let at = (line_start + in_line).min(self.rust.len());
+        let span = self.map.locate(&self.source, &self.rust, at, at).unwrap_or_default();
+        let (line, column) = rustim::line_col(&self.source, if end { span.end } else { span.start });
+        format!("{line}:{column}")
+    }
+}
+
 pub type Failure = String;
 
 /// Called for each `.rim` file that does not parse, with the file's path,

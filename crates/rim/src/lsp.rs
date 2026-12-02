@@ -25,7 +25,7 @@ use rustim::{Diag, SourceMap, Span};
 use serde_json::{Value, json};
 
 use crate::analyzer::Analyzer;
-use crate::{cargo, project};
+use crate::{cargo, project, report};
 
 /// Text put at the cursor so that a line still being typed can be compiled
 /// and the cursor found again in the output.
@@ -265,8 +265,9 @@ fn rustc_diagnostics(
     for span in msg["spans"].as_array().into_iter().flatten() {
         let file = span["file_name"].as_str().unwrap_or("");
         let primary = span["is_primary"].as_bool().unwrap_or(false);
-        let label = span["label"].as_str().unwrap_or("").to_string();
+        let mut label = span["label"].as_str().unwrap_or("").to_string();
         if let Some(g) = project.generated(file) {
+            label = report::respell(project, &label);
             let (start, end) = (span["byte_start"].as_u64().unwrap_or(0), span["byte_end"].as_u64().unwrap_or(0));
             if let Some(s) = g.map.locate(&g.source, &g.rust, start as usize, end as usize) {
                 places.push(Place { path: g.rim_path.clone(), range: range(&g.source, s), primary, label });
@@ -287,21 +288,28 @@ fn rustc_diagnostics(
         return;
     }
 
-    let mut message = msg["message"].as_str().unwrap_or("").to_string();
+    // A message about a .rim file is shown in Rustim spelling. One about a
+    // hand-written Rust file is left as rustc wrote it.
+    let in_rim = places.iter().any(|p| p.primary && p.path.extension().is_some_and(|e| e == "rim"));
+    let spell = |text: &str| if in_rim { report::respell(project, text) } else { text.to_string() };
+    let mut message = spell(msg["message"].as_str().unwrap_or(""));
     for child in msg["children"].as_array().into_iter().flatten() {
         let level = child["level"].as_str().unwrap_or("note");
-        message.push_str(&format!("\n{level}: {}", child["message"].as_str().unwrap_or("")));
-        // rustc's suggested edits are written in Rust syntax; say so.
+        let note = spell(child["message"].as_str().unwrap_or(""));
+        message.push_str(&format!("\n{level}: {note}"));
         let fixes: Vec<String> = child["spans"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|s| s["suggested_replacement"].as_str())
-            .map(|fix| format!("`{}`", fix.trim()))
-            .filter(|fix| fix.len() > 2)
+            .map(|fix| if in_rim { rustim::respell::suggestion(fix) } else { fix.trim().to_string() })
+            .filter(|fix| !fix.is_empty())
+            .map(|fix| format!("`{fix}`"))
+            // Often the note already spells the fix out.
+            .filter(|fix| !note.contains(fix))
             .collect();
         if !fixes.is_empty() {
-            message.push_str(&format!(" (in Rust syntax: {})", fixes.join(", ")));
+            message.push_str(&format!(" ({})", fixes.join(", ")));
         }
     }
     let related: Vec<Value> = places
@@ -658,7 +666,7 @@ impl Server {
         thread::spawn(move || {
             let result = answer.recv_timeout(Duration::from_secs(20)).unwrap_or(Value::Null);
             let result = match method.as_str() {
-                "textDocument/hover" if result.is_object() => json!({ "contents": result["contents"] }),
+                "textDocument/hover" if result.is_object() => json!({ "contents": hover_contents(&result["contents"]) }),
                 "textDocument/hover" => Value::Null,
                 _ => analyzer.locations(&result, &open),
             };
@@ -808,6 +816,23 @@ impl Server {
     }
 }
 
+/// rust-analyzer's Markdown (a hover, a doc comment) with its Rust code in
+/// Rustim spelling. Plain text is left alone.
+fn hover_contents(contents: &Value) -> Value {
+    match contents {
+        Value::String(text) => json!(rustim::respell::markdown(text)),
+        Value::Array(parts) => Value::Array(parts.iter().map(hover_contents).collect()),
+        Value::Object(_) if contents["kind"] == "markdown" => {
+            json!({ "kind": "markdown", "value": rustim::respell::markdown(contents["value"].as_str().unwrap_or("")) })
+        }
+        // `{ language, value }`: a piece of code.
+        Value::Object(_) if contents["language"] == "rust" => {
+            json!({ "language": "rustim", "value": rustim::respell::code(contents["value"].as_str().unwrap_or("")) })
+        }
+        other => other.clone(),
+    }
+}
+
 /// A completion from rust-analyzer, as the editor should apply it to the
 /// `.rim` file. Edits are ranges in the Rust file, so only the text is kept
 /// and the editor replaces the word at the cursor.
@@ -816,6 +841,15 @@ fn completion_item(item: &Value) -> Value {
     for key in ["kind", "detail", "documentation", "sortText", "filterText", "deprecated", "tags", "labelDetails", "preselect"] {
         if !item[key].is_null() {
             out[key] = item[key].clone();
+        }
+    }
+    // Signatures and types, in Rustim spelling.
+    if let Some(detail) = item["detail"].as_str() {
+        out["detail"] = json!(rustim::respell::code(detail));
+    }
+    for key in ["detail", "description"] {
+        if let Some(text) = item["labelDetails"][key].as_str() {
+            out["labelDetails"][key] = json!(rustim::respell::code(text));
         }
     }
     let snippet = item["insertTextFormat"] == 2;

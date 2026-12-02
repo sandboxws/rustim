@@ -88,6 +88,13 @@ fn block_like(e: &Expr) -> bool {
     }
 }
 
+fn unparen(ty: &Type) -> &Type {
+    match &ty.kind {
+        TypeKind::Paren(inner) => unparen(inner),
+        _ => ty,
+    }
+}
+
 /// For each line of a piece of Rust source, whether the line starts inside a
 /// string literal that began on an earlier line.
 fn lines_inside_strings(text: &str) -> Vec<bool> {
@@ -1138,16 +1145,18 @@ impl Emitter {
                 self.w("impl ");
                 self.bounds(bounds);
             }
+            // Parentheses written to group a type for `?` or `!` have done
+            // their work: `(fn() -> u8)?` is `Option<fn() -> u8>`.
             TypeKind::Option(inner) => {
                 self.w("Option<");
-                self.ty(inner);
+                self.ty(unparen(inner));
                 self.w(">");
             }
             TypeKind::Result(ok, err) => {
                 self.w("Result<");
-                self.ty(ok);
+                self.ty(unparen(ok));
                 self.w(", ");
-                self.ty(err);
+                self.ty(unparen(err));
                 self.w(">");
             }
             TypeKind::Never => self.w("!"),

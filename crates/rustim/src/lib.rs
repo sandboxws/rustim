@@ -10,6 +10,7 @@ pub mod fmt;
 pub mod lexer;
 pub mod parser;
 pub mod resolve;
+pub mod respell;
 pub mod sourcemap;
 pub mod span;
 

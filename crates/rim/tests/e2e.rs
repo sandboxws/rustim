@@ -81,6 +81,39 @@ fn type_and_lifetime_errors_point_at_the_rim_source() {
 }
 
 #[test]
+fn rustc_messages_are_shown_in_rustim_spelling() {
+    let dir = root().join("tests/fixtures/spelling");
+    let out = rim(&["check", "--path", path_str(&dir)]);
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    for expected in [
+        // Types: `Option<u8>` and `Result<i32, ParseIntError>`.
+        "expected `u8?`, found `i32 ! ParseIntError`",
+        // The two lines of a note stay lined up.
+        "   = note: expected enum `u8?`\n              found enum `i32 ! ParseIntError`",
+        // Paths, patterns and match arms.
+        "pattern `&Shape.Circle { .. }` not covered",
+        "rustc suggests: `&Shape.Circle { .. } -> todo()`",
+        // Lifetimes, and a bound written with them.
+        "return data with lifetime `a` but it is returning data with lifetime `b`",
+        "consider adding the following bound: `b: a`",
+        // Receivers and one-line functions.
+        "implement the missing item: `fn grow(mut self, _: f64) = todo()`",
+        "rustc suggests: `self`",
+        // Attributes, generics and macros.
+        "`@warn(unused_variables)` (part of `@warn(unused)`) on by default",
+        // A closure is named by where it is in the .rim file.
+        "found closure `{closure@src/main.rim:28:11: 28:28}`",
+    ] {
+        assert!(err.contains(expected), "missing {expected:?} in:\n{err}");
+    }
+    for rust in ["Option<", "Result<", "::", "'a", "#[", "todo!", "&mut self", "main.rs"] {
+        let line = err.lines().find(|l| l.contains(rust) && !l.contains("rustc --explain"));
+        assert!(line.is_none(), "Rust spelling {rust:?} is left in: {}", line.unwrap_or(""));
+    }
+}
+
+#[test]
 fn borrow_errors_point_at_the_rim_source() {
     let dir = root().join("tests/fixtures/moved");
     let out = rim(&["build", "--path", path_str(&dir)]);

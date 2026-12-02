@@ -108,6 +108,12 @@ pub fn syntax_error(path: &str, src: &str, diag: &rustim::Diag) {
     eprintln!();
 }
 
+/// A piece of rustc's text about a `.rim` file, as its author would write
+/// it: code in Rustim spelling, and positions in the `.rim` file.
+pub fn respell(project: &Project, text: &str) -> String {
+    rustim::respell::message(&project.relocate(text))
+}
+
 /// Report one rustc diagnostic. Returns true if it was an error.
 pub fn rustc_message(project: &Project, msg: &Value) -> bool {
     let style = Style::new();
@@ -130,7 +136,7 @@ pub fn rustc_message(project: &Project, msg: &Value) -> bool {
         let start = span["byte_start"].as_u64().unwrap_or(0) as usize;
         let end = span["byte_end"].as_u64().unwrap_or(0) as usize;
         let primary = span["is_primary"].as_bool().unwrap_or(false);
-        let label = span["label"].as_str().unwrap_or("").to_string();
+        let label = respell(project, span["label"].as_str().unwrap_or(""));
         match project.generated(file).and_then(|g| g.map.locate(&g.source, &g.rust, start, end).map(|s| (g, s))) {
             Some((g, s)) => marks.push(Mark { path: &g.display_path, src: &g.source, span: s, primary, label }),
             None => primary_unmapped |= primary,
@@ -150,24 +156,27 @@ pub fn rustc_message(project: &Project, msg: &Value) -> bool {
     }
 
     let code = msg["code"]["code"].as_str().map(|c| format!("[{c}]")).unwrap_or_default();
-    eprintln!("{}{}: {}", style.level(level), style.bold(&code), style.bold(text));
+    eprintln!("{}{}: {}", style.level(level), style.bold(&code), style.bold(&respell(project, text)));
     excerpts(&style, &marks);
     for child in msg["children"].as_array().into_iter().flatten() {
         let c_level = child["level"].as_str().unwrap_or("note");
-        let c_text = child["message"].as_str().unwrap_or("");
+        // rustc lines up the lines of a note (`expected ...` over `found ...`).
+        let c_text = respell(project, child["message"].as_str().unwrap_or(""));
+        let c_text = c_text.replace('\n', &format!("\n{}", " ".repeat("   = : ".len() + c_level.len())));
         eprintln!("   {} {c_level}: {c_text}", style.gutter("="));
-        // rustc's suggested edits are written in Rust syntax; show them as such.
+        // rustc's suggested edits, in Rustim spelling like the rest.
         let mut fixes: Vec<String> = Vec::new();
         for span in child["spans"].as_array().into_iter().flatten() {
             if let Some(fix) = span["suggested_replacement"].as_str() {
-                let fix = format!("`{}`", fix.trim());
-                if fix.len() > 2 && !fixes.contains(&fix) {
+                let fix = format!("`{}`", rustim::respell::suggestion(fix));
+                // Often the note already spells the fix out.
+                if fix.len() > 2 && !fixes.contains(&fix) && !c_text.contains(&fix) {
                     fixes.push(fix);
                 }
             }
         }
         if !fixes.is_empty() {
-            eprintln!("     rustc suggests, in Rust syntax: {}", fixes.join(", "));
+            eprintln!("     rustc suggests: {}", fixes.join(", "));
         }
     }
     eprintln!();

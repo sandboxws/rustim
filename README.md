@@ -162,7 +162,8 @@ Each directory in [examples/](examples) is a runnable project
 `.rim` source goes through a hand-written lexer and parser, then an emitter
 that writes Rust and records where each piece came from. `rim build` writes
 the result as a shadow copy of the package or workspace under `target/rim/`, runs cargo there,
-and translates the locations in rustc's diagnostics back to the `.rim` files.
+and translates rustc's diagnostics back: locations to the `.rim` files, and
+the code quoted in each message to Rustim spelling.
 
 ```
 crates/rustim   the compiler as a library: lexer, parser, emitter, source map
