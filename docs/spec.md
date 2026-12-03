@@ -9,6 +9,11 @@ This is edition 1 of the language, the first. An edition is a promise: a
 program written in it keeps its meaning, and a `rim` that comes later reads
 it as this document says ([Editions](#editions)).
 
+This document is normative, and edition 1 is stable from rim 1.0.0 on.
+Where `rim` and this document disagree, `rim` is wrong. A later 1.x release
+may add syntax, but only syntax that is an error today, and may fix `rim`
+where it departs from this document; it changes the meaning of no program.
+
 - [1. Principles](#1-principles)
 - [2. Layout](#2-layout)
 - [3. Names and paths](#3-names-and-paths)

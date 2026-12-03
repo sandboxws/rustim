@@ -86,7 +86,12 @@ jobs:
               -e "s|^  sha256 \".*\"|  sha256 \"$sha\"|" \
               packaging/homebrew/rustim.rb > dist/rustim.rb
           grep -q "$sha" dist/rustim.rb
+      - name: Notes
+        # The section of CHANGELOG.md for this version.
+        run: |
+          awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          test -s notes.md
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag

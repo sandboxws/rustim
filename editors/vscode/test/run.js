@@ -6,14 +6,18 @@
 // built `rim` (RIM set to it, or target/debug/rim of this repository). VS
 // Code is started with a profile of its own in a temporary directory, so
 // the one you use is not touched.
+//
+// RIM_VSCODE_EXTENSION runs the checks on another copy of the extension,
+// such as the `extension` directory of an unzipped .vsix: what the
+// marketplace would install.
 
 const cp = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const extension = path.resolve(__dirname, "..");
-const repository = path.resolve(extension, "../..");
+const extension = path.resolve(process.env.RIM_VSCODE_EXTENSION || path.join(__dirname, ".."));
+const repository = path.resolve(__dirname, "../../..");
 
 function fail(message) {
   console.error(message);

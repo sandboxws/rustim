@@ -220,6 +220,7 @@ editors/        the VS Code extension, the tree-sitter grammar, setup for other 
 docs/spec.md    language reference, with the grammar and the error codes
 docs/guide.md   Rustim for Rust developers
 docs/releasing.md  how a release is made
+CHANGELOG.md    the notes of each release
 packaging/      the Homebrew formula
 examples/       runnable projects
 tests/golden/   .rim inputs with their expected .rs output
@@ -243,9 +244,11 @@ written to `target/fuzz/`.
 
 ## Status
 
-Version 0.1, of edition 1 of the language. The compiler covers the language
-described in the spec, Cargo workspaces build as they do in Rust, and there
-is a formatter, a language server and syntax highlighting. Section 13 of the
+Version 1.0.0. Edition 1 of the language is stable: the spec is normative,
+and later 1.x releases add only syntax that is an error today, so a program
+that builds keeps building with the same meaning. The compiler covers the
+whole spec, Cargo workspaces build as they do in Rust, and there is a
+formatter, a language server and syntax highlighting. Section 13 of the
 spec lists the known rough edges; anything without a Rustim spelling can go
 in a `rust` block.
 
@@ -259,3 +262,7 @@ Other projects have explored alternative syntax for Rust, among them
 [husht](https://code.studioinfinity.org/glen/husht). Rustim differs from the
 ones that change semantics by changing none, and its particular combination
 (lowercase lifetimes, `.` paths, `[T]` generics, `T?` and `T ! E`) is its own.
+
+## License
+
+MIT: [LICENSE](LICENSE).

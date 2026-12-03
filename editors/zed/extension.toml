@@ -6,10 +6,13 @@ schema_version = 1
 authors = ["The Rustim authors"]
 repository = "https://github.com/sandboxws/rustim"
 
-# `rev` is the commit of the grammar to build: Zed fetches it from the
-# repository, so it must be pushed there. To install the extension from a
-# checkout, with the grammar taken from it, run `dev-extension.sh`.
+# `rev` is the commit of the grammar to build: a full hash, because the
+# extension registry takes no branch name, of a commit that is pushed, since
+# Zed fetches it from the repository. Any commit whose grammar is the one in
+# this checkout will do; the release test checks that it is. To install the
+# extension from a checkout, with the grammar taken from it, run
+# `dev-extension.sh`.
 [grammars.rustim]
 repository = "https://github.com/sandboxws/rustim"
-rev = "main"
+rev = "7957416d82b3b14da4812ed1884d14ca180e593a"
 path = "editors/tree-sitter-rustim"
