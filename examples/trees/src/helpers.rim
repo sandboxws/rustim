@@ -1,0 +1,125 @@
+//! Shared scaffolding for the tree modules: a node type and two builders.
+//!
+//! `build_tree` reads LeetCode's level-order lists, and `parse_tree` reads
+//! them as LeetCode prints them, so problem inputs can be pasted as they
+//! are. Each real node takes the next two values as its left and right
+//! child, in queue order; `null` marks a missing child, and a missing node
+//! takes no slots for children of its own.
+//!
+//! ```text
+//! parse_tree("[3, 9, 20, null, null, 15, 7]")
+//!
+//!     3
+//!    / \
+//!   9   20
+//!      /  \
+//!     15   7
+//! ```
+//!
+//! A tree owns its nodes: each child is a `Box[TreeNode]?`, owned by its
+//! parent alone. Functions that only read a tree take `&TreeNode?`, which is
+//! `Option<&TreeNode>`: pass `tree.as_deref()` for a whole tree, and
+//! `node.left.as_deref()` for a subtree.
+
+use std.collections.VecDeque
+
+/// A tree, or a subtree: `None` is the empty one.
+pub type Tree = Box[TreeNode]?
+
+/// A binary tree node.
+///
+/// There is no `PartialEq`, as on LeetCode: two references are the same node
+/// only if they point at the same place (`std.ptr.eq`), and `is_same_tree`
+/// compares shapes and values.
+@derive(Debug)
+pub struct TreeNode
+  pub val: i32
+  pub left: Tree
+  pub right: Tree
+
+  /// Dropping a box drops what it holds, so a chain of boxes is dropped one
+  /// call deeper per level, and a long enough chain overflows the stack.
+  /// This takes the children out with a loop instead, so that no node has
+  /// children of its own when it is dropped.
+  impl Drop
+    fn drop(mut self)
+      let mut stack: Vec[Box[TreeNode]] = Vec.new()
+      stack.extend(self.left.take())
+      stack.extend(self.right.take())
+      while let Some(mut node) = stack.pop()
+        stack.extend(node.left.take())
+        stack.extend(node.right.take())
+
+/// Build a tree from a LeetCode level-order list; `None` is a missing child.
+///
+/// Children are read in pairs for each real node, in queue order, so missing
+/// nodes take no slots for children of their own.
+///
+/// Steps:
+/// 1. Walk the list with a queue of positions, as a level-order walk would,
+///    and note which positions are the children of which.
+/// 2. Build the nodes from the end of the list to its start. A child always
+///    comes later in the list than its parent, so the children of a node
+///    are finished when the node is made, and can be moved into it.
+pub fn build_tree(values: &[i32?]) -> Tree
+  if values.first().copied().flatten().is_none()
+    return None
+  let mut children: Vec[[usize?; 2]] = vec([None, None]; values.len())
+  let mut queue = VecDeque.from([0])
+  let mut next = 1
+  while let Some(parent) = queue.pop_front()  // 1.
+    for side in 0..2
+      if let Some(Some(_)) = values.get(next)
+        children[parent][side] = Some(next)
+        queue.push_back(next)
+      next += 1
+  let mut nodes: Vec[Tree] = values.iter().map(_ => None).collect()
+  for at in (0..values.len()).rev()  // 2.
+    if let Some(val) = values[at]
+      let [left, right] = children[at]
+      let node = TreeNode {
+        val,
+        left: left.and_then(child => nodes[child].take()),
+        right: right.and_then(child => nodes[child].take()),
+      }
+      nodes[at] = Some(Box.new(node))
+  nodes.into_iter().next().flatten()
+
+/// Read a tree as LeetCode prints it, such as `"[1, null, 2, 3]"`.
+///
+/// Panics on anything that is not a number or `null` between the commas:
+/// this is for inputs written by hand.
+pub fn parse_tree(text: &str) -> Tree
+  let inner = text.trim().trim_start_matches('[').trim_end_matches(']')
+  let values = vec(
+    if item == "null" then None else Some(item.parse().expect("a number or null"))
+    for item in inner.split(',').map(.trim()) if not item.is_empty()
+  )
+  build_tree(&values)
+
+test "build tree reads level order, with no slots under a missing node"
+  let root = build_tree(&[Some(1), None, Some(2), Some(3)]).unwrap()
+  assert(root.left.is_none())
+  let two = root.right.as_deref().unwrap()
+  assert_eq(two.val, 2)
+  assert_eq(two.left.as_deref().unwrap().val, 3)
+  assert(two.right.is_none())
+
+test "parse tree reads what LeetCode prints"
+  let root = parse_tree("[1,null,2,3]").unwrap()
+  assert_eq(root.right.as_deref().unwrap().left.as_deref().unwrap().val, 3)
+  assert(parse_tree("[]").is_none())
+  assert(parse_tree("[null]").is_none())
+  assert_eq(parse_tree(" [-7] ").unwrap().val, -7)
+
+test "a chain a million nodes deep is built and dropped without recursion"
+  let n = 1_000_000
+  let mut values = vec(Some(0))
+  values.extend(vec(v for i in 1..n for v in [Some(i), None]))
+  let root = build_tree(&values)
+  let mut depth = 0
+  let mut node = root.as_deref()
+  while let Some(current) = node
+    depth += 1
+    node = current.left.as_deref()
+  assert_eq(depth, n)

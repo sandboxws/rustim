@@ -1,0 +1,247 @@
+//! DFS and BFS on graphs: the tree code plus a visited set.
+//!
+//! # From trees to graphs
+//!
+//! A tree has no cycles and exactly one path to each node, so a walk never
+//! meets a node twice. A graph can have cycles and many paths, so every walk
+//! keeps a visited set and skips the nodes already in it.
+//!
+//! | Tree | Graph |
+//! |---|---|
+//! | start at the root | start anywhere; loop over every node to reach every component |
+//! | children: `node.left`, `node.right` | neighbours: `graph[node]` |
+//! | no visited set | a visited set, checked before each visit |
+//! | BFS level = depth | BFS level = distance in edges from the start |
+//!
+//! # Representation
+//!
+//! An adjacency list: the nodes are `0..n`, and `graph[node]` is the list of
+//! a node's neighbours, so the graph is a `Vec[Vec[usize]]`. An undirected
+//! edge (a, b) is stored twice, as b in `graph[a]` and a in `graph[b]`.
+//! Since the nodes are numbers from 0, the visited set is a `Vec[bool]`
+//! with one flag per node: `visited[node]` is a lookup, as in a set, without
+//! hashing.
+//!
+//! Functions take the graph as `&[Vec[usize]]`, a borrowed slice, so they
+//! work on any list of lists and not only on a `Vec` the caller owns.
+//!
+//! # When to mark a node visited
+//!
+//! - Recursive DFS: on entry, before looping over neighbours.
+//! - BFS: when the node is *queued*, not when it is popped. Marking on pop
+//!   lets several neighbours queue the same node.
+//! - Iterative DFS: on pop, skipping nodes already visited. This keeps the
+//!   same order as the recursive version; a node may sit on the stack twice.
+//!
+//! # Complexity
+//!
+//! O(V + E) time: each node is visited once and each edge is checked once
+//! from each end. O(V) space for the visited set plus the stack or queue
+//! (iterative DFS can hold O(E) stack entries).
+//!
+//! Graph used in the examples: `build_graph(7, &EDGES)`
+//!
+//! ```text
+//! 0 ----- 1
+//! |       |
+//! 2 ----- 3 ----- 4        5 ----- 6
+//! ```
+
+use std.collections.VecDeque
+
+/// The edges of the graph in the examples.
+pub const EDGES: [(usize, usize); 6] = [(0, 1), (0, 2), (1, 3), (2, 3), (3, 4), (5, 6)]
+
+/// Return an undirected adjacency list for nodes `0..n`.
+///
+/// Every node gets an entry, even with no edges, so loops over the graph see
+/// isolated nodes too.
+pub fn build_graph(n: usize, edges: &[(usize, usize)]) -> Vec[Vec[usize]]
+  let mut graph = vec(Vec.new(); n)
+  for &(a, b) in edges
+    graph[a].push(b)  // undirected: store the edge from both ends
+    graph[b].push(a)
+  graph
+
+/// Return the nodes reachable from `start` in recursive DFS order.
+///
+/// Steps:
+/// 1. Mark the node visited and record it.
+/// 2. Recurse into every neighbour that is not visited yet.
+///
+/// Pitfall: mark *before* recursing. Marking after would let a cycle lead
+/// back into the same node forever.
+///
+/// Complexity: O(V + E) time, O(V) space for the visited set and call stack.
+pub fn dfs(graph: &[Vec[usize]], start: usize) -> Vec[usize]
+  fn visit(graph: &[Vec[usize]], node: usize, visited: &mut [bool], order: &mut Vec[usize])
+    visited[node] = true  // 1. mark first, so cycles stop here
+    order.push(node)
+    for &neighbor in &graph[node]  // 2.
+      if not visited[neighbor]
+        visit(graph, neighbor, visited, order)
+
+  let mut order = Vec.new()
+  visit(graph, start, &mut vec(false; graph.len()), &mut order)
+  order
+
+/// DFS with an explicit stack, in the same order as `dfs`.
+///
+/// Steps:
+/// 1. Push `start`.
+/// 2. Pop. If the node is already visited, skip it: another neighbour pushed
+///    it earlier.
+/// 3. Otherwise mark and record it.
+/// 4. Push its unvisited neighbours in *reverse*, so the first neighbour is
+///    popped next, as in the recursive version.
+///
+/// Complexity: O(V + E) time, O(E) stack entries in the worst case.
+pub fn dfs_iterative(graph: &[Vec[usize]], start: usize) -> Vec[usize]
+  let mut order = Vec.new()
+  let mut visited = vec(false; graph.len())
+  let mut stack = vec(start)  // 1.
+  while let Some(node) = stack.pop()
+    if visited[node]  // 2. pushed twice; the first pop already ran
+      continue
+    visited[node] = true  // 3.
+    order.push(node)
+    for &neighbor in graph[node].iter().rev()  // 4.
+      if not visited[neighbor]
+        stack.push(neighbor)
+  order
+
+/// Return the nodes reachable from `start` in BFS order.
+///
+/// Steps:
+/// 1. Mark `start` and queue it.
+/// 2. Pop from the front and record the node.
+/// 3. Mark and queue every neighbour not visited yet.
+///
+/// Pitfall: mark when queuing (step 3). Marking when popping lets two
+/// neighbours both queue the same node.
+///
+/// Complexity: O(V + E) time, O(V) space.
+pub fn bfs(graph: &[Vec[usize]], start: usize) -> Vec[usize]
+  let mut order = Vec.new()
+  let mut visited = vec(false; graph.len())  // 1.
+  visited[start] = true
+  let mut queue = VecDeque.from([start])
+  while let Some(node) = queue.pop_front()  // 2.
+    order.push(node)
+    for &neighbor in &graph[node]
+      if not visited[neighbor]  // 3. mark on queue, not on pop
+        visited[neighbor] = true
+        queue.push_back(neighbor)
+  order
+
+/// Return the fewest edges from `start` to `target`, or `None` if it cannot
+/// be reached.
+///
+/// Pattern: BFS reaches nodes in order of distance, so the first time it
+/// finds `target` is along a shortest path. This holds only when every edge
+/// costs the same; weighted graphs need Dijkstra's algorithm.
+///
+/// Steps:
+/// 1. `distance[node]` is `None` until the node is discovered, and then its
+///    distance from `start`. It also serves as the visited set.
+/// 2. Pop a node; each undiscovered neighbour is one edge further away.
+/// 3. Return as soon as `target` is popped.
+///
+/// Complexity: O(V + E) time, O(V) space.
+pub fn shortest_path(graph: &[Vec[usize]], start: usize, target: usize) -> usize?
+  let mut distance = vec(None; graph.len())  // 1.
+  distance[start] = Some(0)
+  let mut queue = VecDeque.from([(start, 0)])
+  while let Some((node, steps)) = queue.pop_front()
+    if node == target  // 3. this also covers start == target
+      return Some(steps)
+    for &neighbor in &graph[node]
+      if distance[neighbor].is_none()  // 2.
+        distance[neighbor] = Some(steps + 1)
+        queue.push_back((neighbor, steps + 1))
+  None
+
+/// Return the number of connected components.
+///
+/// Pattern: an outer loop over every node. Each node not yet visited starts
+/// a new component, and a walk from it visits the whole component. This
+/// outer loop is what grid problems such as Number of Islands use.
+///
+/// Steps:
+/// 1. For each node, skip it if a previous walk already visited it.
+/// 2. Otherwise count a new component.
+/// 3. Visit everything reachable from it (iterative DFS here).
+///
+/// Complexity: O(V + E) time, O(V) space.
+pub fn count_components(graph: &[Vec[usize]]) -> usize
+  let mut visited = vec(false; graph.len())
+  let mut components = 0
+  for node in 0..graph.len()
+    if visited[node]  // 1.
+      continue
+    components += 1  // 2.
+    visited[node] = true  // 3. walk the whole component
+    let mut stack = vec(node)
+    while let Some(current) = stack.pop()
+      for &neighbor in &graph[current]
+        if not visited[neighbor]
+          visited[neighbor] = true
+          stack.push(neighbor)
+  components
+
+test "build graph gives every node an entry"
+  assert_eq(build_graph(3, &[(0, 1)]), vec(vec(1), vec(0), vec()))
+
+test "walks from a start"
+  let graph = build_graph(7, &EDGES)
+  for (
+    start,
+    depth_first,
+    breadth_first
+  ) in [(0, [0, 1, 3, 2, 4], [0, 1, 2, 3, 4]), (4, [4, 3, 1, 0, 2], [4, 3, 1, 2, 0])]
+    assert_eq(dfs(&graph, start), depth_first)
+    assert_eq(dfs_iterative(&graph, start), depth_first)
+    assert_eq(bfs(&graph, start), breadth_first)
+
+test "walks stay in one component and survive self loops"
+  let graph = build_graph(7, &EDGES)
+  let walks: [
+    (&str, fn(&[Vec[usize]], usize) -> Vec[usize]); 3
+  ] = [("dfs", dfs), ("dfs_iterative", dfs_iterative), ("bfs", bfs)]
+  for (name, walk) in walks
+    assert_eq(walk(&graph, 5), vec(5, 6), "{name}")
+    assert_eq(walk(&build_graph(1, &[]), 0), vec(0), "{name}")
+    assert_eq(walk(&[vec(0, 1), vec(0, 1)], 0), vec(0, 1), "{name}")
+
+test "shortest path counts edges"
+  let graph = build_graph(7, &EDGES)
+  let cases = [
+    (0, 4, Some(3)),
+    (0, 0, Some(0)),
+    (2, 1, Some(2)),
+    (4, 0, Some(3)),
+    (0, 5, None),
+    (5, 6, Some(1))
+  ]
+  for (start, target, expected) in cases
+    assert_eq(shortest_path(&graph, start, target), expected, "{start} -> {target}")
+
+test "count components counts isolated nodes too"
+  let cases: [(usize, &[(usize, usize)], usize); 5] = [
+    (7, &EDGES, 2),
+    (3, &[], 3),
+    (1, &[], 1),
+    (0, &[], 0),
+    (4, &[(0, 1), (2, 3)], 2)
+  ]
+  for (n, edges, expected) in cases
+    assert_eq(count_components(&build_graph(n, edges)), expected, "{n} {edges:?}")
+
+test "the iterative walks take a path a million nodes long"
+  let n = 1_000_000
+  let path = build_graph(n, &vec((i, i + 1) for i in 0..n - 1))
+  let all = Vec.from_iter(0..n)
+  assert(dfs_iterative(&path, 0) == all)
+  assert(bfs(&path, 0) == all)
+  assert_eq(shortest_path(&path, 0, n - 1), Some(n - 1))
+  assert_eq(count_components(&path), 1)

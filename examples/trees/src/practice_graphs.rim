@@ -1,0 +1,217 @@
+//! Grid practice: a grid is a graph whose nodes are cells.
+//!
+//! # Grids as graphs
+//!
+//! Cell (r, c) is a node. Its neighbours are the cells up, down, left and
+//! right (`DIRECTIONS`); some problems add the four diagonals. Check bounds
+//! before indexing. Mark cells visited either by overwriting them in place
+//! (`flood_fill`) or in a separate structure: the distance grid in
+//! `update_matrix`, a grid of flags in `shortest_path_binary_matrix`.
+//!
+//! Indices are `usize`, which cannot be negative, so a step is taken with
+//! `checked_add_signed`: it gives `None` for a step off the top or the left
+//! edge, and `< rows` and `< cols` check the other two. `neighbor` does both.
+//!
+//! | Problem | LeetCode | Pattern |
+//! |---|---|---|
+//! | `flood_fill` | 733 | DFS flood fill from one cell |
+//! | `update_matrix` | 542 | multi-source BFS |
+//! | `shortest_path_binary_matrix` | 1091 | BFS shortest path, 8 directions |
+//!
+//! Multi-source BFS: put *every* source in the queue before the loop
+//! starts. The BFS then grows from all of them at once, and each cell is
+//! reached first from its nearest source. One BFS replaces a separate BFS
+//! per source.
+//!
+//! Complexity for every problem: O(rows * cols) time and space.
+//!
+//! # Drill next, unguided
+//!
+//! | Problem | Pattern |
+//! |---|---|
+//! | Number of Islands | outer loop over cells + flood fill |
+//! | Max Area of Island | flood fill that counts the cells it visits |
+//! | Rotting Oranges | multi-source BFS, counted in levels (minutes) |
+//! | Walls and Gates | multi-source BFS from every gate |
+//! | Pacific Atlantic Water Flow | search inward from the borders |
+//! | Word Ladder | BFS shortest path; neighbours are generated |
+//! | Course Schedule | new pattern: cycle detection on a directed graph (topological sort) |
+
+use std.collections.VecDeque
+
+/// Down, up, right, left. The order doesn't change the answers, only the
+/// visit order.
+pub const DIRECTIONS: [(isize, isize); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+
+/// The cell one step from (r, c) in the direction (dr, dc), if it is inside a
+/// grid of `rows` by `cols` cells.
+pub fn neighbor(
+  r: usize,
+  c: usize,
+  direction: (isize, isize),
+  rows: usize,
+  cols: usize
+) -> (usize, usize)?
+  let (dr, dc) = direction
+  let nr = r.checked_add_signed(dr)?
+  let nc = c.checked_add_signed(dc)?
+  (nr < rows and nc < cols).then_some((nr, nc))
+
+/// LeetCode 733 · Flood Fill.
+///
+/// Recolor the cell (sr, sc) and every cell connected to it up, down, left
+/// or right that has the same original color. Changes `image` in place.
+///
+/// Pattern: DFS flood fill. The new color doubles as the visited mark.
+///
+/// Steps:
+/// 1. If the cell already has the new color, return: there is nothing to
+///    do, and step 3 could never tell visited cells from unvisited ones.
+/// 2. Recolor the start cell and push it.
+/// 3. Pop a cell; recolor and push each neighbour inside the grid that still
+///    has the original color.
+///
+/// Pitfalls:
+/// - Without step 1, original == color loops forever: recolored cells still
+///   match the original color.
+/// - A recursive fill on a large grid can overflow the stack; the explicit
+///   stack avoids that.
+pub fn flood_fill(image: &mut [Vec[i32]], sr: usize, sc: usize, color: i32)
+  let original = image[sr][sc]
+  if original == color  // 1.
+    return
+  let (rows, cols) = (image.len(), image[0].len())
+  image[sr][sc] = color  // 2.
+  let mut stack = vec((sr, sc))
+  while let Some((r, c)) = stack.pop()  // 3.
+    for direction in DIRECTIONS
+      if let Some((nr, nc)) = neighbor(r, c, direction, rows, cols) and image[nr][nc] == original
+        image[nr][nc] = color  // mark on push, so no cell is pushed twice
+        stack.push((nr, nc))
+
+/// LeetCode 542 · 01 Matrix.
+///
+/// Return a grid of distances from each cell to the nearest 0, moving up,
+/// down, left or right. Assume the grid has at least one 0.
+///
+/// Pattern: multi-source BFS. Search outward from every 0 at once instead of
+/// searching from each 1.
+///
+/// Steps:
+/// 1. Queue every 0 with distance 0. Mark the other cells -1: not reached.
+/// 2. Pop a cell; each unreached neighbour is one step further away.
+/// 3. A cell's first distance is final, because BFS reaches it first from
+///    the nearest 0.
+///
+/// Pitfall: a separate BFS from every 1 also works, but costs
+/// O((rows * cols)^2). Reversing the direction makes it one BFS.
+///
+/// ```text
+/// 0 0 0          0 0 0
+/// 0 1 0    ->    0 1 0
+/// 1 1 1          1 2 1
+/// ```
+pub fn update_matrix(mat: &[Vec[i32]]) -> Vec[Vec[i32]]
+  let (rows, cols) = (mat.len(), mat[0].len())
+  let mut distance = vec(vec(-1; cols); rows)
+  let mut queue = VecDeque.new()
+  for (r, row) in mat.iter().enumerate()  // 1. every 0 is a source
+    for (c, &cell) in row.iter().enumerate()
+      if cell == 0
+        distance[r][c] = 0
+        queue.push_back((r, c))
+  while let Some((r, c)) = queue.pop_front()  // 2.
+    for direction in DIRECTIONS
+      if let Some((nr, nc)) = neighbor(r, c, direction, rows, cols) and distance[nr][nc] == -1
+        distance[nr][nc] = distance[r][c] + 1  // 3. the first visit is the nearest
+        queue.push_back((nr, nc))
+  distance
+
+/// LeetCode 1091 · Shortest Path in Binary Matrix.
+///
+/// In an n x n grid of 0 (open) and 1 (blocked), return the number of cells
+/// on the shortest path from the top-left to the bottom-right corner,
+/// moving in any of 8 directions, or `None` if there is no path.
+///
+/// Pattern: BFS shortest path on a grid. Store the path length with each
+/// cell; the first time BFS pops the target, that length is the shortest.
+///
+/// Steps:
+/// 1. A blocked start or end means no path.
+/// 2. Queue the start with length 1 (the path counts cells, not moves).
+/// 3. Pop a cell. If it is the target, return its length.
+/// 4. Queue each open, unvisited neighbour among the 8 with length + 1.
+///
+/// Pitfall: the answer counts cells, so a 1 x 1 open grid answers 1, not 0.
+///
+/// ```text
+/// 0 0 0
+/// 1 1 0       path: (0,0) (0,1) (1,2) (2,2) -> 4 cells
+/// 1 1 0
+/// ```
+pub fn shortest_path_binary_matrix(grid: &[Vec[i32]]) -> usize?
+  let n = grid.len()
+  if grid[0][0] == 1 or grid[n - 1][n - 1] == 1  // 1.
+    return None
+  let mut visited = vec(vec(false; n); n)
+  visited[0][0] = true
+  let mut queue = VecDeque.from([(0, 0, 1)])  // 2. (row, col, cells on the path so far)
+  while let Some((r, c, length)) = queue.pop_front()
+    if (r, c) == (n - 1, n - 1)  // 3.
+      return Some(length)
+    for dr in -1..=1  // 4. all 8 directions; (0, 0) is already visited
+      for dc in -1..=1
+        if let Some((nr, nc)) = neighbor(r, c, (dr, dc), n, n)
+            and grid[nr][nc] == 0
+            and not visited[nr][nc]
+          visited[nr][nc] = true
+          queue.push_back((nr, nc, length + 1))
+  None
+
+test "flood fill recolors the connected cells"
+  let cases = [
+    (
+      vec(vec(1, 1, 1), vec(1, 1, 0), vec(1, 0, 1)),
+      (1, 1, 2),
+      vec(vec(2, 2, 2), vec(2, 2, 0), vec(2, 0, 1))
+    ),
+    (vec(vec(0, 0, 0), vec(0, 0, 0)), (0, 0, 0), vec(vec(0, 0, 0), vec(0, 0, 0))),
+    (vec(vec(0, 1), vec(1, 0)), (0, 0, 3), vec(vec(3, 1), vec(1, 0))),
+    (vec(vec(5)), (0, 0, 7), vec(vec(7))),
+  ]
+  for (mut image, (sr, sc, color), expected) in cases
+    flood_fill(&mut image, sr, sc, color)
+    assert_eq(image, expected)
+
+test "flood fill on a large grid needs no recursion"
+  let mut image = vec(vec(1; 300); 300)
+  flood_fill(&mut image, 0, 0, 2)
+  assert(image == vec(vec(2; 300); 300))
+
+test "update matrix measures from the nearest zero"
+  let cases = [
+    (vec(vec(0, 0, 0), vec(0, 1, 0), vec(0, 0, 0)), vec(vec(0, 0, 0), vec(0, 1, 0), vec(0, 0, 0))),
+    (vec(vec(0, 0, 0), vec(0, 1, 0), vec(1, 1, 1)), vec(vec(0, 0, 0), vec(0, 1, 0), vec(1, 2, 1))),
+    (vec(vec(0)), vec(vec(0))),
+    (vec(vec(1, 1, 0, 1, 1)), vec(vec(2, 1, 0, 1, 2))),
+    (vec(vec(0, 1, 1), vec(1, 1, 1), vec(1, 1, 1)), vec(vec(0, 1, 2), vec(1, 2, 3), vec(2, 3, 4))),
+  ]
+  // The input is borrowed without `mut`, so unlike in Python there is no
+  // need to check that it is unchanged.
+  for (mat, expected) in cases
+    assert_eq(update_matrix(&mat), expected)
+
+test "shortest path in a binary matrix"
+  let cases = [
+    (vec(vec(0, 1), vec(1, 0)), Some(2)),
+    (vec(vec(0, 0, 0), vec(1, 1, 0), vec(1, 1, 0)), Some(4)),
+    (vec(vec(1, 0, 0), vec(1, 1, 0), vec(1, 1, 0)), None),
+    (vec(vec(0, 0, 0), vec(1, 1, 0), vec(1, 1, 1)), None),
+    (vec(vec(0)), Some(1)),
+    (vec(vec(1)), None),
+    (vec(vec(1, 0), vec(0, 0)), None),
+    (vec(vec(0, 1, 1), vec(1, 0, 1), vec(1, 1, 0)), Some(3)),
+    (vec(vec(0, 0, 0, 0), vec(1, 1, 1, 0), vec(0, 0, 0, 0), vec(0, 1, 1, 1)), None),
+  ]
+  for (grid, expected) in cases
+    assert_eq(shortest_path_binary_matrix(&grid), expected, "{grid:?}")

@@ -112,6 +112,17 @@ fn test_blocks_run_as_rust_tests() {
     assert!(stdout(&out).contains("2 passed"), "{}", stdout(&out));
 }
 
+/// The tests of the `trees` example, a library in seven modules, run
+/// without a failure or a warning.
+#[test]
+fn the_tests_of_a_library_example_pass() {
+    let dir = root().join("examples/trees");
+    let out = rim(&["test", "--path", path_str(&dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("34 passed; 0 failed"), "{}", stdout(&out));
+    assert!(!stderr(&out).contains("warning"), "{}", stderr(&out));
+}
+
 #[test]
 fn a_panic_is_reported_at_the_rim_line() {
     let dir = root().join("tests/fixtures/panics");

@@ -1,0 +1,65 @@
+//! DFS and BFS on trees and graphs: reference implementations and practice
+//! problems. A port of a set of Python study notes; README.md says what
+//! changed on the way to Rust.
+//!
+//! # Study order
+//!
+//! | Module | What it covers |
+//! |---|---|
+//! | `helpers` | `TreeNode`, `build_tree` and `parse_tree`, shared by the tree modules |
+//! | `dfs` | preorder, inorder, postorder: recursive and with a stack |
+//! | `bfs` | visit order and level-by-level order with a queue |
+//! | `practice_dfs` | eleven tree problems, each tagged with its DFS pattern |
+//! | `practice_bfs` | four tree problems built on the BFS level loop |
+//! | `graphs` | the same walks on a graph: visited set, shortest path, components |
+//! | `practice_graphs` | grids as graphs: flood fill, multi-source BFS, shortest path |
+//!
+//! Each practice module ends its documentation with "Drill next": problems
+//! to try unguided that use the same patterns.
+//!
+//! # DFS or BFS?
+//!
+//! | Clue in the question | Reach for |
+//! |---|---|
+//! | path from the root, path sum, ancestors | DFS, pass state down |
+//! | height, diameter, balanced, subtree answer | DFS, return answers up |
+//! | every root-to-leaf path | DFS with a path list |
+//! | compare two trees, find a subtree | DFS on two trees in lockstep |
+//! | BST order, k-th smallest, validate a BST | DFS inorder (or bounds) |
+//! | level, row, depth by depth, zigzag | BFS level loop |
+//! | minimum depth, nearest, shortest | BFS, stop at the first hit |
+//! | left or right side view | BFS level loop (or DFS) |
+//! | islands, regions, components | outer loop + DFS flood fill |
+//! | distance from many sources at once | multi-source BFS |
+//!
+//! # Every function's documentation has the same parts
+//!
+//! - **Pattern**: the template the solution follows.
+//! - **Steps**: the algorithm in words; the code marks each step `// 1.` `// 2.`
+//! - **Complexity**: time and space, for n nodes and height h, or V nodes and
+//!   E edges.
+//! - **Pitfalls**: the mistakes that usually cost the interview.
+//!
+//! The examples are the `test` blocks at the end of each module.
+//!
+//! # Practice loop
+//!
+//! 1. Pick a function and read its documentation.
+//! 2. Delete its body and rebuild it. Reopen the Steps only when stuck.
+//! 3. Run its tests: `rim test -- max_depth` runs the tests whose name
+//!    contains `max_depth`, and `rim test` runs them all.
+//! 4. Restore the original with `git checkout -- <file>`.
+//!
+//! `rim run` prints the demo of every module. The tree modules use `TreeNode`
+//! and `parse_tree` from `helpers`; `parse_tree` reads trees as LeetCode
+//! writes them, for example `"[3, 9, 20, null, null, 15, 7]"`. The graph
+//! modules need no helpers: a graph is a list of neighbour lists, and a grid
+//! is a list of rows. Everything uses the standard library only.
+
+pub mod helpers
+pub mod dfs
+pub mod bfs
+pub mod practice_dfs
+pub mod practice_bfs
+pub mod graphs
+pub mod practice_graphs

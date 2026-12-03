@@ -1,0 +1,27 @@
+dfs
+  preorder     [1, 2, 4, 5, 3]
+  inorder      [4, 2, 5, 1, 3]
+  postorder    [4, 5, 2, 3, 1]
+  iterative    [1, 2, 4, 5, 3] [4, 2, 5, 1, 3]
+bfs
+  bfs          [3, 9, 20, 15, 7]
+  level order  [[3], [9, 20], [15, 7]]
+practice_dfs
+  max depth    4
+  path sum 22  true
+  diameter     5
+  valid BST    false
+practice_bfs
+  right view   [3, 20, 7]
+  min depth    2
+  zigzag       [[3], [20, 9], [15, 7]]
+  averages     [3.0, 14.5, 11.0]
+graphs
+  dfs          [0, 1, 3, 2, 4] [0, 1, 3, 2, 4]
+  bfs          [0, 1, 2, 3, 4]
+  0 -> 4       3 edges
+  components   2
+practice_graphs
+  flood fill   [[2, 2, 2], [2, 2, 0], [2, 0, 1]]
+  01 matrix    [[0, 0, 0], [0, 1, 0], [1, 2, 1]]
+  shortest     4 cells

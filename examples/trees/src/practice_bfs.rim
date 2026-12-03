@@ -1,0 +1,220 @@
+//! BFS practice: four interview problems built on the level loop.
+//!
+//! # The level loop (see `bfs.level_order`)
+//!
+//! ```rim
+//! while not queue.is_empty()
+//!   let level_size = queue.len()  // this many nodes are in this level
+//!   for i in 0..level_size
+//!     let node = queue.pop_front().unwrap()
+//!     // the only part that changes
+//!     queue.extend(node.left.as_deref())
+//!     queue.extend(node.right.as_deref())
+//! ```
+//!
+//! | Problem | LeetCode | What changes in the loop |
+//! |---|---|---|
+//! | `right_side_view` | 199 | keep the last node of each level |
+//! | `min_depth` | 111 | stop at the first leaf found |
+//! | `zigzag_level_order` | 103 | reverse every other row |
+//! | `average_of_levels` | 637 | sum the row instead of storing it |
+//!
+//! Why BFS for these: every question is about levels, or about the
+//! *nearest* something. BFS reaches nodes in order of depth, so the first
+//! match is the shallowest one and the loop can stop there.
+//!
+//! Complexity for every problem: O(n) time, O(w) queue space (w = widest
+//! level).
+
+use std.collections.VecDeque
+
+use crate.helpers.TreeNode
+
+/// LeetCode 199 · Binary Tree Right Side View.
+///
+/// Return the values you would see looking at the tree from the right, top
+/// to bottom: the last node of every level.
+///
+/// Pattern: level loop; record the node when `i == level_size - 1`.
+///
+/// Steps:
+/// 1. Empty tree -> an empty list.
+/// 2. For each level, read its size.
+/// 3. Pop that many nodes; the last one popped is the rightmost.
+/// 4. Push children left, then right, so the order stays left to right.
+///
+/// Pitfall: the rightmost node is not always a right child. Below, 4 is a
+/// left child but nothing is to its right, so it is visible.
+///
+/// ```text
+///     1
+///    / \
+///   2   3       view: [1, 3, 4]
+///  /
+/// 4
+/// ```
+pub fn right_side_view(root: &TreeNode?) -> Vec[i32]
+  let Some(root) = root else  // 1.
+    return Vec.new()
+  let mut view = Vec.new()
+  let mut queue = VecDeque.from([root])
+  while not queue.is_empty()
+    let level_size = queue.len()  // 2.
+    for i in 0..level_size
+      let node = queue.pop_front().unwrap()
+      if i == level_size - 1  // 3. the last in this level
+        view.push(node.val)
+      queue.extend(node.left.as_deref())  // 4.
+      queue.extend(node.right.as_deref())
+  view
+
+/// LeetCode 111 · Minimum Depth of Binary Tree.
+///
+/// Return the number of nodes on the shortest path from the root to a leaf.
+///
+/// Pattern: BFS with the depth stored next to each node; stop at the first
+/// leaf. BFS meets nodes in order of depth, so the first leaf is the
+/// nearest. DFS would have to explore the whole tree.
+///
+/// Steps:
+/// 1. Empty tree -> 0.
+/// 2. Queue `(root, 1)`.
+/// 3. Pop. If the node is a leaf, return its depth.
+/// 4. Otherwise queue its children with `depth + 1`.
+///
+/// Pitfall: a node with one child is not a leaf. In the chain below the
+/// root has no left child, but the minimum depth is 3, not 1. A DFS written
+/// as `1 + min(left, right)` gets this wrong.
+///
+/// ```text
+/// 1
+///  \
+///   2           min depth 3
+///    \
+///     3
+/// ```
+pub fn min_depth(root: &TreeNode?) -> usize
+  let Some(root) = root else  // 1.
+    return 0
+  let mut queue = VecDeque.from([(root, 1)])  // 2.
+  while let Some((node, depth)) = queue.pop_front()
+    if node.left.is_none() and node.right.is_none()  // 3. the first leaf is the nearest
+      return depth
+    queue.extend(node.left.as_deref().map(child => (child, depth + 1)))  // 4.
+    queue.extend(node.right.as_deref().map(child => (child, depth + 1)))
+  unreachable("a tree that is not empty has a leaf")
+
+/// LeetCode 103 · Binary Tree Zigzag Level Order Traversal.
+///
+/// Return the levels, reading the first left to right, the next right to
+/// left, and so on.
+///
+/// Pattern: plain level loop, then reverse every other row.
+///
+/// Steps:
+/// 1. Empty tree -> an empty list.
+/// 2. Build each row exactly as in `level_order`.
+/// 3. Save it as it is, or reversed, depending on a flag.
+/// 4. Flip the flag after every level.
+///
+/// Pitfall: don't change the order children are queued. Reversing the row
+/// keeps the queue simple; queuing right before left breaks the levels
+/// below.
+pub fn zigzag_level_order(root: &TreeNode?) -> Vec[Vec[i32]]
+  let Some(root) = root else  // 1.
+    return Vec.new()
+  let mut levels = Vec.new()
+  let mut left_to_right = true
+  let mut queue = VecDeque.from([root])
+  while not queue.is_empty()
+    let mut row = Vec.new()
+    for _ in 0..queue.len()  // 2. the range reads the size once
+      let node = queue.pop_front().unwrap()
+      row.push(node.val)
+      queue.extend(node.left.as_deref())
+      queue.extend(node.right.as_deref())
+    if not left_to_right  // 3.
+      row.reverse()
+    levels.push(row)
+    left_to_right = not left_to_right  // 4.
+  levels
+
+/// LeetCode 637 · Average of Levels in Binary Tree.
+///
+/// Return the mean value of each level, top to bottom.
+///
+/// Pattern: level loop; keep a running total instead of a row.
+///
+/// Steps:
+/// 1. Empty tree -> an empty list.
+/// 2. For each level, read its size and pop that many nodes.
+/// 3. Add up their values, in an `i64` so the sum cannot overflow.
+/// 4. Divide by the level size.
+///
+/// Pitfall: dividing two integers rounds down. Convert both to `f64` first:
+/// `(total / level_size as i64) as f64` would turn 14.5 into 14.0.
+pub fn average_of_levels(root: &TreeNode?) -> Vec[f64]
+  let Some(root) = root else  // 1.
+    return Vec.new()
+  let mut averages = Vec.new()
+  let mut queue = VecDeque.from([root])
+  while not queue.is_empty()
+    let level_size = queue.len()  // 2.
+    let mut total = 0i64
+    for _ in 0..level_size
+      let node = queue.pop_front().unwrap()
+      total += i64.from(node.val)  // 3.
+      queue.extend(node.left.as_deref())
+      queue.extend(node.right.as_deref())
+    averages.push(total as f64 / level_size as f64)  // 4.
+  averages
+
+@cfg(test)
+const EXAMPLE: &str = "[3, 9, 20, null, null, 15, 7]"
+
+@cfg(test)
+fn tree(text: &str) -> crate.helpers.Tree = crate.helpers.parse_tree(text)
+
+test "right side view keeps the last node of each level"
+  let cases = [
+    ("[]", vec()),
+    ("[1]", vec(1)),
+    ("[1, 2, 3, null, 5, null, 4]", vec(1, 3, 4)),
+    ("[1, 2, 3, 4]", vec(1, 3, 4)),
+    ("[1, 2]", vec(1, 2)),
+  ]
+  for (text, expected) in cases
+    assert_eq(right_side_view(tree(text).as_deref()), expected, "{text}")
+
+test "min depth stops at the nearest leaf"
+  let cases = [
+    ("[]", 0),
+    ("[1]", 1),
+    (EXAMPLE, 2),
+    ("[2, null, 3, null, 4, null, 5, null, 6]", 5),
+    ("[1, 2, 3, 4, 5]", 2),
+    ("[1, null, 2, null, 3]", 3)
+  ]
+  for (text, expected) in cases
+    assert_eq(min_depth(tree(text).as_deref()), expected, "{text}")
+
+test "zigzag level order reverses every other row"
+  let cases = [
+    ("[]", vec()),
+    ("[1]", vec(vec(1))),
+    (EXAMPLE, vec(vec(3), vec(20, 9), vec(15, 7))),
+    ("[1, 2, 3, 4, null, null, 5]", vec(vec(1), vec(3, 2), vec(4, 5))),
+    ("[1, 2, 3, 4, 5, 6, 7, 8]", vec(vec(1), vec(3, 2), vec(4, 5, 6, 7), vec(8))),
+  ]
+  for (text, expected) in cases
+    assert_eq(zigzag_level_order(tree(text).as_deref()), expected, "{text}")
+
+test "average of levels divides as floats"
+  let cases = [
+    ("[]", vec()),
+    ("[5]", vec(5.0)),
+    (EXAMPLE, vec(3.0, 14.5, 11.0)),
+    ("[1, -1, 2]", vec(1.0, 0.5))
+  ]
+  for (text, expected) in cases
+    assert_eq(average_of_levels(tree(text).as_deref()), expected, "{text}")

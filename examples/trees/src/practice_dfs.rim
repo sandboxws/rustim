@@ -1,0 +1,624 @@
+//! DFS practice: eleven interview problems, each tagged with its pattern.
+//!
+//! # Six DFS patterns cover most tree questions
+//!
+//! | Pattern | How |
+//! |---|---|
+//! | Top-down | pass state *into* the call: remaining sum, allowed range, depth so far. The answer is decided at a node, often a leaf. |
+//! | Bottom-up | each call *returns* an answer for its subtree; the parent combines its children's answers (postorder). |
+//! | Bottom-up + best so far | the same, but the best answer can sit anywhere in the tree, so a `&mut best` passed down records it while the return value carries something else, usually a height. |
+//! | Two trees | recurse on a *pair* of nodes in lockstep: left with left, right with right. |
+//! | Path list | push on the way down, pop on the way back, copy the list at a leaf. This is backtracking on a tree. |
+//! | BST-guided | the ordering decides where to go: inorder is sorted, and one comparison rules out a whole subtree. |
+//!
+//! | Problem | LeetCode | Pattern |
+//! |---|---|---|
+//! | `max_depth` | 104 | bottom-up |
+//! | `invert_tree` | 226 | visit each node once, mutate |
+//! | `is_same_tree` | 100 | two trees |
+//! | `is_subtree` | 572 | two trees, tried at every node |
+//! | `has_path_sum` | 112 | top-down |
+//! | `path_sum_ii` | 113 | path list |
+//! | `diameter` | 543 | bottom-up + best so far |
+//! | `is_valid_bst` | 98 | top-down with bounds |
+//! | `kth_smallest` | 230 | BST-guided: inorder, stop early |
+//! | `lowest_common_ancestor` | 236 | bottom-up search |
+//! | `lowest_common_ancestor_bst` | 235 | BST-guided: walk down one path |
+//!
+//! # Ask yourself before coding
+//!
+//! 1. What does a call return for an empty subtree (the base case)?
+//! 2. What does a node need from its parent (pass down)?
+//! 3. What does a node need from its children (return up)?
+//!
+//! Unless the documentation says otherwise: O(n) time, O(h) recursion space.
+//!
+//! # Drill next, unguided
+//!
+//! | Problem | Pattern |
+//! |---|---|
+//! | Balanced Binary Tree | bottom-up |
+//! | Count Good Nodes in Binary Tree | top-down |
+//! | Binary Tree Maximum Path Sum | bottom-up + best so far |
+//! | Serialize and Deserialize Binary Tree | preorder, with a marker for `None` |
+//! | Construct Binary Tree from Preorder and Inorder Traversal | preorder picks the root, inorder splits left from right |
+
+use crate.helpers.{Tree, TreeNode}
+
+/// LeetCode 104 · Maximum Depth of Binary Tree.
+///
+/// Return the number of nodes on the longest root-to-leaf path.
+///
+/// Pattern: bottom-up. Ask each child for its depth, then combine.
+///
+/// Steps:
+/// 1. Empty subtree -> 0.
+/// 2. Get the depth of the left and the right subtree.
+/// 3. Return 1 (this node) + the larger of the two.
+///
+/// Pitfall: this problem counts nodes, so a single node has depth 1. Height
+/// usually counts edges, which would make it 0.
+///
+/// ```text
+///     3
+///    / \
+///   9   20         depth 3
+///      /  \
+///     15   7
+/// ```
+pub fn max_depth(root: &TreeNode?) -> usize
+  let Some(node) = root else  // 1.
+    return 0
+  let left = max_depth(node.left.as_deref())  // 2.
+  let right = max_depth(node.right.as_deref())
+  1 + left.max(right)  // 3.
+
+/// LeetCode 226 · Invert Binary Tree.
+///
+/// Mirror the tree in place.
+///
+/// Pattern: visit every node once and swap its children. Pre-, in- or
+/// postorder all work, as long as each node is swapped exactly once.
+///
+/// Steps:
+/// 1. Empty subtree -> nothing to do.
+/// 2. Swap the node's left and right children.
+/// 3. Invert both (already swapped) children.
+///
+/// The tree changes in place through `&mut`, so there is nothing to return.
+///
+/// Pitfall: with an inorder swap (left, swap, left again) the second call
+/// must go to the *new* left, otherwise one subtree is inverted twice.
+///
+/// ```text
+///     4                4
+///    / \              / \
+///   2   7     ->     7   2
+///  / \                  / \
+/// 1   3                3   1
+/// ```
+pub fn invert_tree(root: &mut Tree)
+  let Some(node) = root else  // 1.
+    return
+  std.mem.swap(&mut node.left, &mut node.right)  // 2. Python's `a, b = b, a`
+  invert_tree(&mut node.left)  // 3.
+  invert_tree(&mut node.right)
+
+/// LeetCode 100 · Same Tree.
+///
+/// Do two trees have the same shape and the same value at every position?
+///
+/// Pattern: two trees. One call compares one pair of nodes, then hands the
+/// left pair and the right pair to recursive calls.
+///
+/// Steps:
+/// 1. Match the pair: two empty trees match, and one empty tree does not
+///    match one that is not.
+/// 2. The values must be equal.
+/// 3. Left must match left, and right must match right.
+///
+/// Pitfalls:
+/// - Python has to check for `None` before reading `.val`. Here there is no
+///   `.val` until the pattern has matched a node, so that check cannot be
+///   forgotten.
+/// - Equal traversals are not enough. `[1, 2]` and `[1, null, 2]` both have
+///   preorder `[1, 2]` but different shapes.
+///
+/// ```text
+///     1          1
+///    /            \
+///   2              2        not the same tree
+/// ```
+pub fn is_same_tree(p: &TreeNode?, q: &TreeNode?) -> bool
+  match (p, q)
+    (None, None) -> true  // 1.
+    (Some(p), Some(q)) ->
+      p.val == q.val  // 2.
+        and is_same_tree(p.left.as_deref(), q.left.as_deref())  // 3.
+        and is_same_tree(p.right.as_deref(), q.right.as_deref())
+    _ -> false
+
+/// LeetCode 572 · Subtree of Another Tree.
+///
+/// Is `sub` identical to some node of `root` together with *all* of that
+/// node's descendants?
+///
+/// Pattern: two trees, tried at every node. An outer DFS picks a candidate,
+/// and `is_same_tree` compares from there.
+///
+/// Steps:
+/// 1. If the tree starting here equals `sub`, done.
+/// 2. An empty tree has no more candidates.
+/// 3. Otherwise look for a match in the left or the right subtree.
+///
+/// Complexity: O(n * m) time for n nodes in `root` and m in `sub`.
+///
+/// Pitfall: the match must run to the leaves. Below, the 4 under 3 has an
+/// extra grandchild 0, so `[4, 1, 2]` is *not* a subtree.
+///
+/// ```text
+///       3
+///      / \
+///     4   5         sub:   4
+///    / \                  / \
+///   1   2                1   2
+///      /
+///     0
+/// ```
+pub fn is_subtree(root: &TreeNode?, sub: &TreeNode?) -> bool
+  if is_same_tree(root, sub)  // 1.
+    return true
+  let Some(node) = root else  // 2.
+    return false
+  is_subtree(node.left.as_deref(), sub) or is_subtree(node.right.as_deref(), sub)  // 3.
+
+/// LeetCode 112 · Path Sum.
+///
+/// Is there a root-to-leaf path whose values add up to `target`?
+///
+/// Pattern: top-down. Pass the sum still needed into each call.
+///
+/// Steps:
+/// 1. Empty subtree -> false (there is no path through nothing).
+/// 2. Subtract this node's value from the target.
+/// 3. At a leaf, the path is complete: succeed if nothing remains.
+/// 4. Otherwise try the left subtree, then the right (`or` stops early).
+///
+/// Pitfalls:
+/// - The path must end at a leaf. In `[1, 2]` with target 1, the root alone
+///   does not count, because it has a child.
+/// - Values can be negative, so you cannot stop once the sum passes the
+///   target.
+///
+/// ```text
+///       5
+///      / \
+///     4   8          5 + 4 + 11 + 2 = 22
+///    /   / \
+///   11  13  4
+///  /  \
+/// 7    2
+/// ```
+pub fn has_path_sum(root: &TreeNode?, target: i32) -> bool
+  let Some(node) = root else  // 1.
+    return false
+  let remaining = target - node.val  // 2.
+  if node.left.is_none() and node.right.is_none()  // 3. a leaf ends the path
+    return remaining == 0
+  // 4. `or` skips the right subtree once the left one succeeds.
+  has_path_sum(node.left.as_deref(), remaining) or has_path_sum(node.right.as_deref(), remaining)
+
+/// LeetCode 113 · Path Sum II.
+///
+/// Return every root-to-leaf path whose values add up to `target`.
+///
+/// Pattern: path list (backtracking). One shared `Vec` holds the current path.
+///
+/// Steps:
+/// 1. Choose: push the node's value onto `path`.
+/// 2. At a leaf with nothing remaining, save a *copy* of `path`.
+/// 3. Explore both children.
+/// 4. Undo: pop the value before returning, so the parent's path is exactly
+///    as it was before this call.
+///
+/// Complexity: O(n * h) time, because each saved path is copied (O(n^2) for
+/// a chain). O(h) space, not counting the output.
+///
+/// Pitfalls:
+/// - In Python, `paths.append(path)` saves the same list object every time,
+///   and every saved path ends up empty. Here `paths.push(path)` would move
+///   the one path away, which the compiler refuses: the copy, `clone()`, has
+///   to be written, and it can be seen.
+/// - Forgetting the pop leaves values from finished branches in the path.
+///
+/// ```text
+///       5
+///      / \
+///     4   8           5 + 4 + 11 + 2 = 22
+///    /   / \          5 + 8 + 4 + 5  = 22
+///   11  13  4
+///  /  \    / \
+/// 7    2  5   1
+/// ```
+pub fn path_sum_ii(root: &TreeNode?, target: i32) -> Vec[Vec[i32]]
+  fn walk(node: &TreeNode?, remaining: i32, path: &mut Vec[i32], paths: &mut Vec[Vec[i32]])
+    let Some(node) = node else
+      return
+    path.push(node.val)  // 1. choose
+    let remaining = remaining - node.val
+    if node.left.is_none() and node.right.is_none() and remaining == 0
+      paths.push(path.clone())  // 2. a copy: `path` keeps changing
+    walk(node.left.as_deref(), remaining, path, paths)  // 3. explore
+    walk(node.right.as_deref(), remaining, path, paths)
+    path.pop()  // 4. undo
+
+  let mut paths = Vec.new()
+  walk(root, target, &mut Vec.new(), &mut paths)
+  paths
+
+/// LeetCode 543 · Diameter of Binary Tree.
+///
+/// Return the number of edges on the longest path between any two nodes.
+///
+/// Pattern: bottom-up + best so far. Each call returns its height, while the
+/// best path is recorded on the side, because it may not pass through the
+/// root.
+///
+/// Steps:
+/// 1. The height of an empty subtree is 0, counting nodes.
+/// 2. Get the left and right heights.
+/// 3. The longest path that turns at this node has left + right edges; keep
+///    the best one seen.
+/// 4. Return 1 + the taller side, the height this node gives its parent.
+///
+/// Python keeps `best` in the enclosing function and needs `nonlocal` to
+/// change it. Here the helper takes `best: &mut usize`.
+///
+/// Pitfalls:
+/// - Returning the diameter from the helper mixes two different answers.
+///   The helper returns a height; the diameter lives in `best`.
+/// - The path need not pass through the root (see the tests).
+///
+/// ```text
+///       1
+///      / \
+///     2   3        4 -> 2 -> 1 -> 3 has 3 edges
+///    / \
+///   4   5
+/// ```
+pub fn diameter(root: &TreeNode?) -> usize
+  fn height(node: &TreeNode?, best: &mut usize) -> usize
+    let Some(node) = node else  // 1.
+      return 0
+    let left = height(node.left.as_deref(), best)  // 2.
+    let right = height(node.right.as_deref(), best)
+    *best = (*best).max(left + right)  // 3. the path that turns here
+    1 + left.max(right)  // 4.
+
+  let mut best = 0
+  height(root, &mut best)
+  best
+
+/// LeetCode 98 · Validate Binary Search Tree.
+///
+/// Every value in a left subtree is smaller than the node and every value in
+/// a right subtree is larger. Duplicates are not allowed.
+///
+/// Pattern: top-down with bounds. Pass the open range `(low, high)` that the
+/// node's value must fall inside.
+///
+/// Steps:
+/// 1. Start with a range that every value is inside.
+/// 2. Empty subtree -> true.
+/// 3. The value must satisfy low < val < high.
+/// 4. Going left, the node's value becomes the new `high`; going right, it
+///    becomes the new `low`.
+///
+/// Python starts with (-inf, inf). The values here are `i32`, so the bounds
+/// are `i64` and start at its extremes: no `i32` is equal to them, so even
+/// `i32.MIN` and `i32.MAX` are inside the open range.
+///
+/// Pitfalls:
+/// - Comparing a node only with its children is not enough. In the tree
+///   below, 3 is smaller than its parent 6, but it sits in the right subtree
+///   of 5, so the tree is not a BST.
+/// - Rust has no chained comparison: `low < val < high` does not compile.
+///   Write both halves.
+///
+/// ```text
+///     5
+///    / \
+///   4   6
+///      / \
+///     3   7
+/// ```
+///
+/// Alternative: an inorder walk of a valid BST is strictly increasing.
+pub fn is_valid_bst(root: &TreeNode?) -> bool
+  fn valid(node: &TreeNode?, low: i64, high: i64) -> bool
+    let Some(node) = node else  // 2.
+      return true
+    let val = i64.from(node.val)
+    if not (low < val and val < high)  // 3.
+      return false
+    // 4. Left children must stay below val, right children above it.
+    valid(node.left.as_deref(), low, val) and valid(node.right.as_deref(), val, high)
+
+  valid(root, i64.MIN, i64.MAX)  // 1.
+
+/// LeetCode 230 · Kth Smallest Element in a BST.
+///
+/// Return the k-th smallest value, counting from 1, or `None` if the tree
+/// has fewer than k nodes.
+///
+/// Pattern: BST-guided. Inorder visits a BST in sorted order, so the k-th
+/// node it records is the answer. The iterative version can stop right
+/// there.
+///
+/// Steps:
+/// 1. Run the iterative inorder walk (see `dfs.inorder_iterative`).
+/// 2. Count each node as it is popped.
+/// 3. When the count reaches k, return that node's value.
+///
+/// Complexity: O(h + k) time: walk down the left edge, then k pops. O(h)
+/// space.
+///
+/// Pitfall: collecting the whole inorder list and indexing `[k - 1]` is
+/// correct but always O(n); say so, then stop early.
+///
+/// ```text
+///       5
+///      / \
+///     3   6           sorted: 1 2 3 4 5 6
+///    / \              3rd smallest = 3
+///   2   4
+///  /
+/// 1
+/// ```
+pub fn kth_smallest(root: &TreeNode?, k: usize) -> i32?
+  let mut stack = Vec.new()
+  let mut current = root
+  let mut count = 0
+  loop  // 1. iterative inorder
+    while let Some(node) = current
+      stack.push(node)
+      current = node.left.as_deref()
+    let node = stack.pop()?  // every node is counted, and k was not reached
+    count += 1  // 2.
+    if count == k  // 3. stop early: no need to visit the rest
+      return Some(node.val)
+    current = node.right.as_deref()
+
+/// LeetCode 236 · Lowest Common Ancestor of a Binary Tree.
+///
+/// Return the deepest node that has both `p` and `q` in its subtree. A node
+/// counts as an ancestor of itself. Assume both nodes are in the tree.
+///
+/// Pattern: bottom-up search. Each call returns `p`, `q`, their ancestor, or
+/// `None` if neither is below it.
+///
+/// Steps:
+/// 1. Empty subtree -> `None`. If this node is p or q, return it: whatever is
+///    below cannot be a lower common ancestor.
+/// 2. Search the left and the right subtree.
+/// 3. Found on both sides: this node is where the paths split -> answer.
+/// 4. Otherwise pass up whichever side found something (or `None`).
+///
+/// The answer borrows from the tree, so it lives as long as the tree: the
+/// lifetime `a` says so.
+///
+/// Pitfall: compare nodes with `std.ptr.eq`, as Python does with `is`.
+/// Values can repeat in a general tree.
+///
+/// ```text
+///       3
+///     /   \
+///    5     1        LCA(5, 1) = 3
+///   / \   / \       LCA(5, 4) = 5
+///  6   2 0   8
+///     / \
+///    7   4
+/// ```
+pub fn lowest_common_ancestor[a](root: &a TreeNode?, p: &TreeNode, q: &TreeNode) -> &a TreeNode?
+  let node = root?  // 1.
+  if std.ptr.eq(node, p) or std.ptr.eq(node, q)
+    return Some(node)
+  let left = lowest_common_ancestor(node.left.as_deref(), p, q)  // 2.
+  let right = lowest_common_ancestor(node.right.as_deref(), p, q)
+  if left.is_some() and right.is_some()  // 3. one on each side
+    return Some(node)
+  left.or(right)  // 4.
+
+/// LeetCode 235 · Lowest Common Ancestor of a Binary Search Tree.
+///
+/// Same question as `lowest_common_ancestor`, but the tree is a BST.
+///
+/// Pattern: BST-guided. Compare values instead of searching: if both
+/// targets are smaller, the answer is on the left; if both are larger, on
+/// the right. Otherwise the paths to p and q split here, so this node is the
+/// answer.
+///
+/// Steps:
+/// 1. Start at the root.
+/// 2. Both values smaller -> go left.
+/// 3. Both values larger -> go right.
+/// 4. Anything else (one each side, or equal to p or q) -> this node.
+///
+/// Complexity: O(h) time, O(1) space: one path down, no recursion.
+///
+/// Pitfall: the general solution works too, but visits O(n) nodes. In an
+/// interview, point out that the BST ordering is what makes O(h) possible.
+///
+/// ```text
+///       6
+///     /   \
+///    2     8        LCA(2, 8) = 6
+///   / \   / \       LCA(2, 4) = 2
+///  0   4 7   9      LCA(3, 5) = 4
+///     / \
+///    3   5
+/// ```
+pub fn lowest_common_ancestor_bst[a](root: &a TreeNode?, p: &TreeNode, q: &TreeNode) -> &a TreeNode?
+  let mut node = root  // 1.
+  while let Some(current) = node
+    if p.val < current.val and q.val < current.val  // 2.
+      node = current.left.as_deref()
+    else if p.val > current.val and q.val > current.val  // 3.
+      node = current.right.as_deref()
+    else  // 4. the split point
+      return Some(current)
+  None
+
+@cfg(test)
+fn tree(text: &str) -> Tree = crate.helpers.parse_tree(text)
+
+/// The node holding `val`, for the tests: the first found in preorder.
+@cfg(test)
+fn find(root: &TreeNode?, val: i32) -> &TreeNode
+  let mut stack = Vec.from_iter(root)
+  while let Some(node) = stack.pop()
+    if node.val == val
+      return node
+    stack.extend(node.right.as_deref())
+    stack.extend(node.left.as_deref())
+  panic("no node holds {val}")
+
+test "max depth counts the nodes of the longest path"
+  for (
+    text,
+    expected
+  ) in [("[]", 0), ("[1]", 1), ("[1, null, 2]", 2), ("[3, 9, 20, null, null, 15, 7]", 3)]
+    assert_eq(max_depth(tree(text).as_deref()), expected, "{text}")
+
+test "invert tree mirrors in place"
+  for text in ["[]", "[1]", "[2, 1, 3]", "[4, 2, 7, 1, 3, 6, 9]"]
+    let mut root = tree(text)
+    let mut before = crate.dfs.inorder(root.as_deref())
+    invert_tree(&mut root)
+    before.reverse()
+    assert_eq(crate.dfs.inorder(root.as_deref()), before, "{text}")
+  let mut root = tree("[4, 2, 7, 1, 3]")
+  invert_tree(&mut root)
+  assert_eq(crate.dfs.preorder(root.as_deref()), vec(4, 7, 2, 3, 1))
+
+test "has path sum needs a path that ends at a leaf"
+  let example = "[5, 4, 8, 11, null, 13, 4, 7, 2]"
+  let cases = [
+    (example, 22, true),
+    (example, 26, true),
+    (example, 18, false),
+    (example, 9, false),
+    ("[]", 0, false),
+    ("[1, 2]", 1, false),
+    ("[-2, null, -3]", -5, true),
+    ("[1, -2, 3]", -1, true),
+  ]
+  for (text, target, expected) in cases
+    assert_eq(has_path_sum(tree(text).as_deref(), target), expected, "{text} {target}")
+
+test "diameter counts the edges of the longest path"
+  let cases = [
+    ("[]", 0),
+    ("[1]", 0),
+    ("[1, 2]", 1),
+    ("[1, 2, 3, 4, 5]", 3),
+    ("[1, 2, null, 3, 4, 5, null, null, 6]", 4)
+  ]
+  for (text, expected) in cases
+    assert_eq(diameter(tree(text).as_deref()), expected, "{text}")
+
+test "is valid bst holds every node to its bounds"
+  let cases = [
+    ("[]", true),
+    ("[2, 1, 3]", true),
+    ("[5, 1, 4, null, null, 3, 6]", false),
+    ("[5, 4, 6, null, null, 3, 7]", false),
+    ("[2, 2]", false),
+    ("[2, null, 2]", false),
+    ("[-2147483648, null, 2147483647]", true),
+  ]
+  for (text, expected) in cases
+    assert_eq(is_valid_bst(tree(text).as_deref()), expected, "{text}")
+
+test "lowest common ancestor is where the paths split"
+  let root = tree("[3, 5, 1, 6, 2, 0, 8, null, null, 7, 4]")
+  let root = root.as_deref()
+  for (p, q, expected) in [(5, 1, 3), (5, 4, 5), (6, 4, 5), (7, 8, 3), (0, 0, 0)]
+    let answer = lowest_common_ancestor(root, find(root, p), find(root, q)).unwrap()
+    assert(std.ptr.eq(answer, find(root, expected)), "{p} {q}")
+
+test "lowest common ancestor uses identity, not values"
+  let root = tree("[1, 1, 1]").unwrap()
+  let (left, right) = (root.left.as_deref().unwrap(), root.right.as_deref().unwrap())
+  let answer = lowest_common_ancestor(Some(&root), left, right).unwrap()
+  assert(std.ptr.eq(answer, &*root))
+
+test "is same tree compares shapes and values"
+  let cases = [
+    ("[]", "[]", true),
+    ("[1]", "[]", false),
+    ("[1, 2, 3]", "[1, 2, 3]", true),
+    ("[1, 2]", "[1, null, 2]", false),
+    ("[1, 2, 1]", "[1, 1, 2]", false),
+    ("[0, null, 0]", "[0, null, 0]", true),
+  ]
+  for (first, second, expected) in cases
+    assert_eq(
+      is_same_tree(tree(first).as_deref(), tree(second).as_deref()),
+      expected,
+      "{first} {second}"
+    )
+
+test "is subtree matches down to the leaves"
+  let cases = [
+    ("[3, 4, 5, 1, 2]", "[4, 1, 2]", true),
+    ("[3, 4, 5, 1, 2, null, null, null, null, 0]", "[4, 1, 2]", false),
+    ("[3, 4, 5, 1, 2]", "[3, 4, 5, 1, 2]", true),
+    ("[1, 1]", "[1]", true),
+    ("[1, 2, 3]", "[2, 3]", false),
+    ("[]", "[1]", false),
+  ]
+  for (text, sub, expected) in cases
+    assert_eq(is_subtree(tree(text).as_deref(), tree(sub).as_deref()), expected, "{text} {sub}")
+
+test "path sum ii finds every path"
+  let cases = [
+    (
+      "[5, 4, 8, 11, null, 13, 4, 7, 2, null, null, 5, 1]",
+      22,
+      vec(vec(5, 4, 11, 2), vec(5, 8, 4, 5))
+    ),
+    ("[1, 2, 3]", 5, vec()),
+    ("[1, 2]", 1, vec()),
+    ("[]", 0, vec()),
+    ("[-2, null, -3]", -5, vec(vec(-2, -3))),
+    ("[1, 2, 2]", 3, vec(vec(1, 2), vec(1, 2))),
+  ]
+  for (text, target, expected) in cases
+    assert_eq(path_sum_ii(tree(text).as_deref(), target), expected, "{text} {target}")
+
+test "kth smallest counts from 1"
+  let cases = [
+    ("[3, 1, 4, null, 2]", 1, 1),
+    ("[3, 1, 4, null, 2]", 4, 4),
+    ("[5, 3, 6, 2, 4, null, null, 1]", 3, 3),
+    ("[5, 3, 6, 2, 4, null, null, 1]", 6, 6),
+  ]
+  for (text, k, expected) in cases
+    assert_eq(kth_smallest(tree(text).as_deref(), k), Some(expected), "{text} {k}")
+
+test "kth smallest on a deep chain, and past the end"
+  let n = 5000
+  let mut values = vec(Some(0))
+  values.extend(vec(v for i in 1..n for v in [None, Some(i)]))
+  let chain = crate.helpers.build_tree(&values)
+  assert_eq(kth_smallest(chain.as_deref(), n as usize), Some(n - 1))
+  assert_eq(kth_smallest(chain.as_deref(), n as usize + 1), None)
+  assert_eq(kth_smallest(chain.as_deref(), 0), None)
+
+test "lowest common ancestor in a bst"
+  let root = tree("[6, 2, 8, 0, 4, 7, 9, null, null, 3, 5]")
+  let root = root.as_deref()
+  for (p, q, expected) in [(2, 8, 6), (2, 4, 2), (3, 5, 4), (7, 9, 8), (0, 5, 2), (9, 3, 6)]
+    let answer = lowest_common_ancestor_bst(root, find(root, p), find(root, q)).unwrap()
+    assert(std.ptr.eq(answer, find(root, expected)), "{p} {q}")

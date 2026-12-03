@@ -199,6 +199,7 @@ Each directory in [examples/](examples) is a runnable project
 | `mixed` | `.rim` and `.rs` modules in one crate, and a `rust` block |
 | `workspace` | a Cargo workspace: two Rustim packages and a plain Rust one |
 | `dsl` | extension traits, operators, pipes, comprehensions and closure shorthands: a router, a query, a vector type |
+| `trees` | DFS and BFS on trees, graphs and grids, with 18 interview problems: a library in seven modules, with 34 tests |
 | `tour` | most of the language in one file |
 
 ## How it works

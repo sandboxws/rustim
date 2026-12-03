@@ -1,0 +1,9 @@
+[package]
+name = "trees"
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata.rustim]
+edition = "1"
+
+[dependencies]
