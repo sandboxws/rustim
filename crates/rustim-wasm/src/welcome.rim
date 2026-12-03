@@ -1,0 +1,26 @@
+// Rustim is Rust with another spelling. Edit this, and the Rust it
+// becomes is on the right.
+
+use std.collections.HashMap
+
+@derive(Debug)
+struct Cache[a, V]
+  name: &a str
+  entries: HashMap[String, V]
+
+  fn get(self, key: &str) -> &V?
+    self.entries.get(key)
+
+  fn insert(mut self, key: &str, value: V) -> V?
+    self.entries.insert(key.to_string(), value)
+
+fn parse_all(lines: &[&str]) -> Vec[i32] ! std.num.ParseIntError
+  lines.iter().map(l => l.trim().parse[i32]()).collect()
+
+fn main() -> () ! std.num.ParseIntError
+  let mut cache = Cache { name: "words", entries: HashMap.new() }
+  cache.insert("one", 1)
+  let lengths = vec(w.len() for w in vec("a", "bb", "ccc") if w.len() > 1)
+  let numbers = parse_all(&["1", " 2"])?
+  println("{cache.name}: {cache.get("one"):?}, {lengths:?}, {numbers:?}")
+  Ok(())

@@ -51,7 +51,7 @@ function rim() {
   const name = process.platform === "win32" ? "rim.exe" : "rim";
   const program = process.env.RIM || path.join(repository, "target", "debug", name);
   if (!fs.existsSync(program)) {
-    fail(`${program} does not exist: run \`cargo build -p rim\` or set RIM`);
+    fail(`${program} does not exist: run \`cargo build -p rustim-cli\` or set RIM`);
   }
   return program;
 }

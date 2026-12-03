@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rustim playground</title>
+<link rel="icon" href="data:,">
+<meta name="description" content="Rustim is Rust with another spelling: indentation instead of braces, and the same semantics. Write Rustim and see the Rust it becomes.">
+<style>
+  :root {
+    --bg: #fbfaf8; --panel: #ffffff; --ink: #1d1b19; --muted: #6b6560; --line: #e4e0db;
+    --accent: #b5462a; --accent-ink: #ffffff; --error-bg: #fdf0ec; --error-line: #e7b9aa;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161514; --panel: #1e1d1b; --ink: #ebe7e2; --muted: #9b948d; --line: #33302d;
+      --accent: #e0714f; --accent-ink: #161514; --error-bg: #2c1f1a; --error-line: #6b3a2b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: baseline; gap: 1.25rem; flex-wrap: wrap; padding: 1.1rem 1.5rem 0.4rem; }
+  header h1 { margin: 0; font-size: 1.35rem; letter-spacing: -0.01em; }
+  header p { margin: 0; color: var(--muted); }
+  header nav { margin-left: auto; display: flex; gap: 1rem; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .bar { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; padding: 0.6rem 1.5rem; }
+  .bar label { color: var(--muted); display: flex; align-items: center; gap: 0.4rem; }
+  select, button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.6rem; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .status { margin-left: auto; color: var(--muted); font-size: 0.9em; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; padding: 0 1.5rem 1.5rem; height: calc(100vh - 7.5rem); min-height: 28rem; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; height: auto; } .pane { min-height: 22rem; } }
+  .pane { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .pane h2 { margin: 0; padding: 0.45rem 0.8rem; font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); border-bottom: 1px solid var(--line); }
+  textarea, pre.code { flex: 1; margin: 0; padding: 0.8rem; border: 0; font: 13.5px/1.55 var(--mono); color: var(--ink); background: transparent; tab-size: 2; overflow: auto; white-space: pre; }
+  textarea { resize: none; outline: none; }
+  pre.code.stale { opacity: 0.45; }
+  .error { border-top: 1px solid var(--error-line); background: var(--error-bg); padding: 0.7rem 0.8rem; font-size: 0.92em; max-height: 45%; overflow: auto; }
+  .error[hidden] { display: none; }
+  .error .head { font-family: var(--mono); font-weight: 600; }
+  .error .where { font-family: var(--mono); color: var(--muted); }
+  .error .where button { padding: 0 0.35rem; font: inherit; color: var(--accent); background: none; border: 0; text-decoration: underline; }
+  .error .help { margin-top: 0.25rem; }
+  .error details { margin-top: 0.5rem; }
+  .error summary { cursor: pointer; color: var(--accent); }
+  .page h3 { margin: 0.6rem 0 0.2rem; font-size: 0.95em; }
+  .page pre { font: 12.5px/1.5 var(--mono); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 0.5rem 0.6rem; overflow: auto; }
+  .page p { margin: 0.3rem 0; }
+  code { font-family: var(--mono); font-size: 0.92em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Rustim</h1>
+  <p>Rust with another spelling. Write Rustim on the left; the Rust it becomes is on the right.</p>
+  <nav>
+    <a href="https://github.com/sandboxws/rustim/blob/main/docs/guide.md">Guide</a>
+    <a href="https://github.com/sandboxws/rustim/blob/main/docs/spec.md">Reference</a>
+    <a href="https://github.com/sandboxws/rustim">GitHub</a>
+  </nav>
+</header>
+
+<div class="bar">
+  <label>Example <select id="examples"></select></label>
+  <label title="Top-level statements are the body of main, as in rim run file.rim"><input type="checkbox" id="script"> Script</label>
+  <button id="format" class="primary">Format</button>
+  <span class="status" id="status">Loading the compiler…</span>
+</div>
+
+<main>
+  <section class="pane">
+    <h2>Rustim</h2>
+    <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Rustim source"></textarea>
+    <div class="error" id="error" hidden role="status" aria-live="polite"></div>
+  </section>
+  <section class="pane">
+    <h2>Rust</h2>
+    <pre class="code" id="rust" aria-label="Generated Rust"></pre>
+  </section>
+</main>
+
+<script type="module">
+import { load } from "./rustim.js";
+
+const $ = (id) => document.getElementById(id);
+const source = $("source"), rust = $("rust"), error = $("error"), status = $("status");
+const examples = $("examples"), script = $("script");
+
+let rustim;
+try {
+  rustim = await load();
+} catch (problem) {
+  status.textContent = "The compiler did not load: run website/build.sh, and serve this directory over HTTP.";
+  throw problem;
+}
+
+const list = rustim.examples();
+for (const example of list) examples.add(new Option(example.title, example.name));
+
+function show(name) {
+  const example = list.find((e) => e.name === name) ?? list[0];
+  examples.value = example.name;
+  source.value = example.source;
+  script.checked = false;
+  compile();
+}
+
+function compile() {
+  const started = performance.now();
+  const result = rustim.compile(source.value, script.checked);
+  const took = performance.now() - started;
+  if (result.ok) {
+    rust.textContent = result.rust;
+    rust.classList.remove("stale");
+    error.hidden = true;
+    status.textContent = `Translated in ${took < 1 ? "under 1" : Math.round(took)} ms`;
+  } else {
+    rust.classList.add("stale");
+    showError(result.error);
+    status.textContent = "";
+  }
+}
+
+function showError(e) {
+  error.replaceChildren();
+  const head = document.createElement("div");
+  head.className = "head";
+  head.textContent = `error[${e.code}]: ${e.message}`;
+  const where = document.createElement("div");
+  where.className = "where";
+  const go = document.createElement("button");
+  go.textContent = `line ${e.start.line}, column ${e.start.column}`;
+  go.onclick = () => select(e.start, e.end);
+  where.append("at ", go);
+  error.append(head, where);
+  if (e.help) {
+    const help = document.createElement("div");
+    help.className = "help";
+    help.textContent = `help: ${e.help}`;
+    error.append(help);
+  }
+  const page = rustim.explain(e.code);
+  if (page.ok) {
+    const more = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = `${e.code}: ${page.title}`;
+    more.append(summary, render(page.page));
+    error.append(more);
+  }
+  error.hidden = false;
+}
+
+// The pages of error codes are Markdown with headings, paragraphs and code
+// blocks; that is all this reads.
+function render(markdown) {
+  const out = document.createElement("div");
+  out.className = "page";
+  const lines = markdown.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith("# ")) continue;
+    if (line.startsWith("```")) {
+      const code = [];
+      while (++i < lines.length && !lines[i].startsWith("```")) code.push(lines[i]);
+      const pre = document.createElement("pre");
+      pre.textContent = code.join("\n");
+      out.append(pre);
+    } else if (line.startsWith("## ")) {
+      const h = document.createElement("h3");
+      h.textContent = line.slice(3);
+      out.append(h);
+    } else if (line.trim()) {
+      const text = [line];
+      while (i + 1 < lines.length && lines[i + 1].trim() && !/^(#|```)/.test(lines[i + 1])) text.push(lines[++i]);
+      const p = document.createElement("p");
+      for (const [n, part] of text.join(" ").split("`").entries()) {
+        if (n % 2) { const c = document.createElement("code"); c.textContent = part; p.append(c); }
+        else p.append(part);
+      }
+      out.append(p);
+    }
+  }
+  return out;
+}
+
+// Lines and columns count from 1, in characters.
+function offset({ line, column }) {
+  const chars = Array.from(source.value);
+  let at = 0, l = 1;
+  while (at < chars.length && l < line) if (chars[at++] === "\n") l++;
+  return chars.slice(0, at + column - 1).join("").length;
+}
+
+function select(start, end) {
+  source.focus();
+  source.setSelectionRange(offset(start), Math.max(offset(end), offset(start) + 1));
+}
+
+// Rustim is indented with spaces: Tab indents by two, Enter keeps the
+// indentation of the line, and goes one deeper after a line that opens a block.
+source.addEventListener("keydown", (event) => {
+  const { selectionStart: at, selectionEnd: to, value } = source;
+  if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    event.preventDefault();
+    const lineStart = value.lastIndexOf("\n", at - 1) + 1;
+    if (event.shiftKey) {
+      if (value.startsWith("  ", lineStart)) {
+        source.setRangeText("", lineStart, lineStart + 2, "end");
+        source.setSelectionRange(Math.max(lineStart, at - 2), Math.max(lineStart, to - 2));
+      }
+    } else {
+      source.setRangeText("  ", at, to, "end");
+    }
+    compile();
+  } else if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey && at === to) {
+    const lineStart = value.lastIndexOf("\n", at - 1) + 1;
+    const line = value.slice(lineStart, at);
+    let indent = line.match(/^ */)[0];
+    const body = line.trim();
+    const opens = /^(pub\s+|async\s+|unsafe\s+|const\s+)*(fn|struct|enum|trait|impl|mod|union|if|else|elif|while|for|loop|match|test|unsafe)\b/.test(body)
+      && !/=\s*\S/.test(body.replace(/=>|==|!=|<=|>=/g, ""));
+    if (opens || /=>$/.test(body)) indent += "  ";
+    event.preventDefault();
+    source.setRangeText("\n" + indent, at, to, "end");
+    compile();
+  }
+});
+
+let pending;
+source.addEventListener("input", () => {
+  clearTimeout(pending);
+  pending = setTimeout(compile, 80);
+});
+script.addEventListener("change", compile);
+examples.addEventListener("change", () => {
+  show(examples.value);
+  history.replaceState(null, "", `#${examples.value}`);
+});
+$("format").addEventListener("click", () => {
+  const result = rustim.format(source.value);
+  if (result.ok) {
+    const { selectionStart } = source;
+    source.value = result.rim;
+    source.setSelectionRange(selectionStart, selectionStart);
+    compile();
+  } else {
+    showError(result.error);
+  }
+});
+
+show(location.hash.slice(1));
+</script>
+</body>
+</html>

@@ -3,7 +3,10 @@ name = "tree-sitter-rustim"
 description = "Rustim grammar for tree-sitter"
 version.workspace = true
 edition.workspace = true
+# tree-sitter-language needs 1.90.
+rust-version = "1.90"
 license.workspace = true
+repository.workspace = true
 publish = false
 build = "bindings/rust/build.rs"
 include = ["bindings/rust/*", "grammar.js", "queries/*", "src/*", "tree-sitter.json"]

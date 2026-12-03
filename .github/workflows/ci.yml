@@ -42,6 +42,28 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+  # The playground's compiler builds for WebAssembly.
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: rustup target add wasm32-unknown-unknown
+      - name: Build
+        run: website/build.sh
+
+  # The oldest Rust that builds the compiler and the tool: `rust-version`
+  # in Cargo.toml.
+  msrv:
+    name: Rust 1.88
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: rustup toolchain install 1.88 --profile minimal
+      - name: Build
+        run: cargo +1.88 check -p rustim -p rustim-cli --all-targets
+
   # What is only meaningful in an optimized build: the speed (100,000
   # lines in under a second) and a longer run of the fuzz test.
   release:
@@ -90,7 +112,7 @@ jobs:
         working-directory: editors/tree-sitter-rustim
         run: npx --yes tree-sitter-cli@0.26.3 test
       - name: Build rim
-        run: cargo build -p rim
+        run: cargo build -p rustim-cli
       - name: VS Code
         run: |
           curl -fsSL "https://update.code.visualstudio.com/latest/linux-x64/stable" -o "$RUNNER_TEMP/vscode.tar.gz"

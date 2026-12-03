@@ -4,3 +4,5 @@ node_modules/
 # What Zed builds when the extension is installed for development.
 editors/zed/grammars/
 editors/zed/*.wasm
+# Built by website/build.sh.
+website/rustim.wasm

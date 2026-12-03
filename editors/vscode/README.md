@@ -50,7 +50,7 @@ editors see [../README.md](../README.md).
 ## Tests
 
 ```
-cargo build -p rim
+cargo build -p rustim-cli
 cd editors/vscode && npm install && npm test
 ```
 

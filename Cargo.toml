@@ -1,9 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/rustim", "crates/rim", "editors/tree-sitter-rustim"]
+members = ["crates/rustim", "crates/rim", "crates/rustim-wasm", "editors/tree-sitter-rustim"]
 exclude = ["examples"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+# Let chains, which the compiler uses, are stable from 1.88.
+rust-version = "1.88"
 license = "MIT"
+repository = "https://github.com/sandboxws/rustim"

@@ -1,0 +1,15 @@
+[package]
+name = "rustim-wasm"
+description = "Rustim's compiler as a WebAssembly module, for the playground of the website"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rustim = { path = "../rustim" }

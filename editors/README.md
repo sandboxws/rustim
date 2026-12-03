@@ -112,11 +112,22 @@ cp editors/tree-sitter-rustim/queries/helix/*.scm ~/.config/helix/runtime/querie
 ## Zed
 
 [zed](zed) is an extension with the grammar, highlighting, the outline and
-bracket matching. Set `rev` in `zed/extension.toml` to the commit to build
-(for a checkout on your machine, `repository = "file:///path/to/rustim"`),
-then run `zed: install dev extension` and choose the `editors/zed`
-directory. It does not start the language server yet: that takes extension
-code, which is not written.
+bracket matching. Zed builds the grammar from a Git repository, at the
+commit named in `zed/extension.toml`, so the extension as it is in the
+repository works once that commit is on GitHub. To install it from a
+checkout instead:
+
+```
+editors/zed/dev-extension.sh
+```
+
+This writes `target/zed-extension`, a copy of the extension that takes the
+grammar from the checkout, at its last commit. In Zed, run
+`zed: install dev extension` and choose that directory. Run the script
+again after committing a change to the grammar.
+
+It does not start the language server yet: that takes extension code,
+which is not written.
 
 The Helix and Zed setups were written from those editors' documentation and
 checked against the grammar (every query compiles), but have not been run in

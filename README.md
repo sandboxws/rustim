@@ -79,11 +79,17 @@ and the full reference is in [docs/spec.md](docs/spec.md).
 
 ## Install
 
-Requires a Rust toolchain (1.85 or newer, for edition 2024).
+`rim` builds with cargo, so it needs a Rust toolchain: 1.88 or newer
+([rustup.rs](https://rustup.rs)). From this repository:
 
 ```
 cargo install --path crates/rim
 ```
+
+Rustim has not had a release yet. From the first one on, there will also
+be `cargo install rustim-cli` (the package that installs `rim`), binaries
+on the GitHub releases page, and a Homebrew formula;
+[docs/releasing.md](docs/releasing.md) says how a release is made.
 
 ## Quick start
 
@@ -206,10 +212,14 @@ the code quoted in each message to Rustim spelling.
 ```
 crates/rustim   the compiler as a library: lexer, parser, emitter, source map
                 errors/ holds the page of each error code
-crates/rim      the command line tool and the language server
+crates/rim      the command line tool and the language server (package rustim-cli)
+crates/rustim-wasm  the compiler as a WebAssembly module, for the playground
+website/        the playground: website/build.sh, then serve the directory
 editors/        the VS Code extension, the tree-sitter grammar, setup for other editors
 docs/spec.md    language reference, with the grammar and the error codes
 docs/guide.md   Rustim for Rust developers
+docs/releasing.md  how a release is made
+packaging/      the Homebrew formula
 examples/       runnable projects
 tests/golden/   .rim inputs with their expected .rs output
 ```

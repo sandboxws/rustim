@@ -1,16 +1,25 @@
 [package]
-name = "rim"
-description = "Command line tool for Rustim: build, run, test and eject .rim projects"
+# `rim` is taken on crates.io: the package is `rustim-cli`, and what it
+# installs is the `rim` command.
+name = "rustim-cli"
+description = "The rim command for Rustim: build, run, test, format, import and eject .rim projects, and a language server"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+keywords = ["syntax", "transpiler", "language", "cargo", "lsp"]
+categories = ["command-line-utilities", "development-tools", "compilers"]
+# The tests read files from the rest of the repository.
+exclude = ["tests"]
 
 [[bin]]
 name = "rim"
 path = "src/main.rs"
 
 [dependencies]
-rustim = { path = "../rustim" }
+rustim = { path = "../rustim", version = "0.1.0" }
 clap = { version = "4", features = ["derive", "env"] }
 serde_json = "1"
 toml_edit = "0.22"

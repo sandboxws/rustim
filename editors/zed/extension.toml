@@ -6,8 +6,9 @@ schema_version = 1
 authors = ["The Rustim authors"]
 repository = "https://github.com/sandboxws/rustim"
 
-# `rev` is the commit of the grammar to build. For a checkout on this
-# machine, use `repository = "file:///path/to/rustim"` and its HEAD commit.
+# `rev` is the commit of the grammar to build: Zed fetches it from the
+# repository, so it must be pushed there. To install the extension from a
+# checkout, with the grammar taken from it, run `dev-extension.sh`.
 [grammars.rustim]
 repository = "https://github.com/sandboxws/rustim"
 rev = "main"
