@@ -1,0 +1,4 @@
+ largest: 42
+    area: 9
+  groups: ["circle", "rect"]
+ by tens: {0: [4, 8], 1: [15, 16], 2: [23], 4: [42]}

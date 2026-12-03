@@ -1,0 +1,11 @@
+// This program does not compile, on purpose. rustc's error points at
+// the line of the .rim file, with the code it quotes in Rustim.
+//
+//   rim run examples/showcase/broken/moved.rim
+
+fn shout(text: String) -> String = text.to_uppercase()
+
+fn main()
+  let name = String.from("rim")
+  let loud = shout(name)
+  println("{loud} {name}")

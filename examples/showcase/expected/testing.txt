@@ -1,0 +1,5 @@
+1h30m -> Ok(5400)
+  45s -> Ok(45)
+   2h -> Ok(7200)
+   90 -> Err("`90` has no unit")
+   3d -> Err("unknown unit `d`")

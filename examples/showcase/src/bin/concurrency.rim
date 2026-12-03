@@ -1,0 +1,29 @@
+// Threads, channels and scoped borrows. rustc checks them as it always
+// does; only the punctuation is gone.
+use std.sync.mpsc
+use std.thread
+
+fn main()
+  let words = ["apple", "banana", "cherry", "date", "elderberry", "fig"]
+
+  // Scoped threads borrow `words` directly: no Arc, no clone.
+  let letters = thread.scope s =>
+    let handles = vec(
+      s.spawn(move () => chunk.iter().map(.len()).sum[usize]())
+      for chunk in words.chunks(2)
+    )
+    vec(h.join().unwrap() for h in handles)
+  println("letters per pair of words: {letters:?}")
+
+  // Workers send their results over a channel.
+  let (tx, rx) = mpsc.channel()
+  for id in 1..=3
+    let tx = tx.clone()
+    thread.spawn move () =>
+      let total = (n * id for n in 1..=10).sum[u32]()
+      tx.send((id, total)).unwrap()
+  drop(tx)
+
+  let mut results = vec(r for r in rx)
+  results.sort()
+  println("results: {results:?}")

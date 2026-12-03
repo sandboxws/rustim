@@ -1,0 +1,3 @@
+["disk at 91%", "lost connection to db"]
+Some(Entry { level: "INFO", message: "started" })
+longest: lost connection to db

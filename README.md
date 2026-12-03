@@ -201,6 +201,7 @@ Each directory in [examples/](examples) is a runnable project
 | `dsl` | extension traits, operators, pipes, comprehensions and closure shorthands: a router, a query, a vector type |
 | `trees` | DFS and BFS on trees, graphs and grids, with 18 interview problems: a library in seven modules, with 34 tests |
 | `tour` | most of the language in one file |
+| `showcase` | sixteen short programs, one idea each, with the Rust each one becomes next to it: run one with `--bin hero` |
 
 ## How it works
 
@@ -227,7 +228,8 @@ tests/golden/   .rim inputs with their expected .rs output
 ```
 
 Run the tests with `cargo test --workspace`. The end-to-end tests build every
-example, so the first run downloads the `json` example's dependencies.
+example, so the first run downloads the dependencies of the `json` and
+`showcase` examples.
 
 Two tests say more in an optimized build:
 

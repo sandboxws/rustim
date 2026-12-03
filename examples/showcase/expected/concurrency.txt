@@ -1,0 +1,2 @@
+letters per pair of words: [11, 10, 13]
+results: [(1, 55), (2, 110), (3, 165)]

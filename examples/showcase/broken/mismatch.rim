@@ -1,0 +1,11 @@
+// This program does not compile, on purpose. The types in rustc's
+// message are respelled: `Option<u16>` reads `u16?`, and
+// `Result<u16, ParseIntError>` reads `u16 ! ParseIntError`.
+//
+//   rim run examples/showcase/broken/mismatch.rim
+
+fn port(text: &str) -> u16?
+  text.trim().parse[u16]()
+
+fn main()
+  println("{port("8080"):?}")

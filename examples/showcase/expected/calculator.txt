@@ -1,0 +1,6 @@
+1 + 2 * 3      = 7
+(1 + 2) * 3    = 9
+1.5 * 4 - 0.5  = 5.5
+1 / (2 - 2)    error: division by zero
+2 +            error: unexpected end
+2 ^ 3          error: unexpected `^`

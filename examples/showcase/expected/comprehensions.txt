@@ -1,0 +1,6 @@
+odd squares: 165
+[(3, 4, 5), (6, 8, 10), (5, 12, 13), (9, 12, 15), (8, 15, 17), (12, 16, 20)]
+Ok([90, 85, 77])
+Err(ParseIntError { kind: InvalidDigit })
+[31, 45]
+{"fig": 3, "kiwi": 4, "pear": 4}

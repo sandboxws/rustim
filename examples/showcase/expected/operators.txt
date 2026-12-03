@@ -1,0 +1,3 @@
+bill $11.25, with tip $13.50, each $6.75
+refund -$11.25, over $10: true
+change from $20: $6.50

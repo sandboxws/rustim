@@ -1,0 +1,39 @@
+// Rust's runtime, with a syntax you can read at a glance.
+use std.collections.BTreeMap
+use std.fmt
+
+/// Settings read from `key = value` lines, borrowed from the text.
+struct Config[a]
+  entries: BTreeMap[&a str, &a str]
+
+  fn parse(text: &a str) -> Self ! String
+    let mut entries = BTreeMap.new()
+    for (n, line) in text.lines().enumerate()
+      let line = line.trim()
+      if line.is_empty() or line.starts_with('#')
+        continue
+      let Some((key, value)) = line.split_once('=') else
+        return Err(f"line {n + 1}: expected `key = value`")
+      entries.insert(key.trim(), value.trim())
+    Ok(Config { entries })
+
+  fn get(self, key: &str) -> &a str?
+    self.entries.get(key).copied()
+
+  fn port(self) -> u16 ! String
+    let raw = self.get("port").ok_or("no port given")?
+    raw.parse().map_err(e => f"port `{raw}`: {e}")
+
+  impl fmt.Display
+    fn fmt(self, f: &mut fmt.Formatter) -> fmt.Result
+      for (key, value) in &self.entries
+        writeln(f, "{key:>5} = {value}")?
+      Ok(())
+
+fn main() -> () ! String
+  let text = "# server\nhost = localhost\nport = 8080\n"
+  let config = Config.parse(text)?
+  print("{config}")
+  println("host {config.get("host"):?}, port {config.port()?}")
+  println("{Config.parse("oops").err():?}")
+  Ok(())

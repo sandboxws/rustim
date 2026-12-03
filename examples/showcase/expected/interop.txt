@@ -1,0 +1,2 @@
+rust block: e3685d4d
+crc.rs:     6b546023

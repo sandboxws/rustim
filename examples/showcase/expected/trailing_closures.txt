@@ -1,0 +1,7 @@
+signup: welcome, ada!
+signup: sent a confirmation to ada@example.com
+attempt 1
+attempt 2
+attempt 3
+Ok(42)
+worker: 500500

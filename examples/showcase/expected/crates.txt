@@ -1,0 +1,3 @@
+api: port 8080, health check true
+web: port 3000, health check false
+bad reply: invalid type: string "five", expected u16 at line 1 column 29

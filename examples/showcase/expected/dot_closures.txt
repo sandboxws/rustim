@@ -1,0 +1,4 @@
+adults ["ada", "cyd"], admins 1, rust users 2
+most languages: Some("cyd")
+languages named in two letters or less: 3
+youngest first: ["bob", "ada", "cyd"]

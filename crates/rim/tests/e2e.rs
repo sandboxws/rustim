@@ -1,7 +1,8 @@
 //! End-to-end tests: run the real `rim` binary on real projects.
 //!
 //! These call cargo and rustc, so they are slower than the unit tests. The
-//! `json` example downloads crates the first time it is built.
+//! `json` and `showcase` examples download crates the first time they are
+//! built.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -142,6 +143,92 @@ fn rim_test_takes_the_arguments_of_cargo_test() {
     let out = rim(&["test", "--path", path_str(&dir), "--no-such-option"]);
     assert!(!out.status.success());
     assert!(stderr(&out).contains("--no-such-option"), "{}", stderr(&out));
+}
+
+/// The programs of the `showcase` example, each with its source: one per
+/// `src/bin/<name>.rim`, or `src/bin/<name>/main.rim` for one with modules.
+fn showcase_programs() -> Vec<(String, PathBuf)> {
+    let bin = root().join("examples/showcase/src/bin");
+    let mut programs: Vec<(String, PathBuf)> = fs::read_dir(&bin)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter_map(|path| {
+            let name = path.file_stem()?.to_str()?.to_string();
+            if path.is_dir() {
+                Some((name, path.join("main.rim")))
+            } else {
+                (path.extension()? == "rim").then_some((name, path))
+            }
+        })
+        .collect();
+    programs.sort();
+    programs
+}
+
+/// Each program of the `showcase` example prints what its file in
+/// `expected/` says, and builds without a warning; its `test` blocks pass.
+/// The checks run one after another because they build the same package.
+#[test]
+fn the_showcase_programs_print_the_expected_output() {
+    let dir = root().join("examples/showcase");
+    let programs = showcase_programs();
+    assert!(programs.len() >= 16, "found {programs:?}");
+    for (name, _) in &programs {
+        let out = rim(&["run", "--path", path_str(&dir), "--bin", name]);
+        assert!(out.status.success(), "{name} failed:\n{}", stderr(&out));
+        assert!(!stderr(&out).contains("warning"), "{name} built with warnings:\n{}", stderr(&out));
+        let expected = dir.join("expected").join(format!("{name}.txt"));
+        let expected = fs::read_to_string(&expected).unwrap_or_else(|_| panic!("{} is missing", expected.display()));
+        assert_eq!(stdout(&out), expected, "output of {name}");
+    }
+    let outputs = fs::read_dir(dir.join("expected")).unwrap().count();
+    assert_eq!(outputs, programs.len(), "a file in expected/ has no program");
+
+    let out = rim(&["test", "--path", path_str(&dir), "--bin", "testing"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("5 passed; 0 failed"), "{}", stdout(&out));
+}
+
+/// `examples/showcase/rust` holds the Rust that `rim emit` writes for each
+/// program, to be shown next to it. Without rustfmt the output has no
+/// comments and cannot match, so there is nothing to compare.
+#[test]
+fn the_rust_next_to_the_showcase_is_what_rim_emit_writes() {
+    let rustfmt = Command::new("rustfmt").arg("--version").output();
+    if !rustfmt.is_ok_and(|out| out.status.success()) {
+        eprintln!("rustfmt is not installed: the Rust of the showcase is not compared");
+        return;
+    }
+    let rust = root().join("examples/showcase/rust");
+    let programs = showcase_programs();
+    for (name, source) in &programs {
+        let out = rim(&["emit", path_str(source)]);
+        assert!(out.status.success(), "{name}: {}", stderr(&out));
+        let expected = fs::read_to_string(rust.join(format!("{name}.rs"))).unwrap_or_default();
+        assert!(stdout(&out) == expected, "rust/{name}.rs is not what `rim emit` writes; see examples/showcase/README.md");
+    }
+    assert_eq!(fs::read_dir(&rust).unwrap().count(), programs.len(), "a file in rust/ has no program");
+}
+
+/// The programs in `examples/showcase/broken` do not build, and the errors
+/// are the ones their screenshots show: at the `.rim` line, in Rustim.
+#[test]
+fn the_broken_showcase_programs_fail_as_shown() {
+    let dir = scratch("broken");
+    let cache = dir.join("cache");
+    let broken = root().join("examples/showcase/broken");
+    for (file, wanted) in [
+        ("moved.rim", ["error[E0382]: borrow of moved value: `name`", "moved.rim:11:20"]),
+        ("mismatch.rim", ["expected `u16?`, found `u16 ! ParseIntError`", "mismatch.rim:8:3"]),
+    ] {
+        let out = rim_with_cache(&cache, &["run", path_str(&broken.join(file))]);
+        assert!(!out.status.success(), "{file} built");
+        for text in wanted {
+            assert!(stderr(&out).contains(text), "{file}: no `{text}` in\n{}", stderr(&out));
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

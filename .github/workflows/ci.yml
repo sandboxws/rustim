@@ -18,7 +18,8 @@ env:
 jobs:
   # The compiler, the tool and the tree-sitter grammar, on the three
   # systems. The end-to-end tests build every example with cargo, so they
-  # need the network for the dependencies of the `json` example.
+  # need the network for the dependencies of the `json` and `showcase`
+  # examples.
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -31,7 +32,7 @@ jobs:
       - name: Rust
         shell: bash
         run: |
-          rustup toolchain install "$RUST" --profile minimal --component clippy,rust-analyzer
+          rustup toolchain install "$RUST" --profile minimal --component clippy,rust-analyzer,rustfmt
           rustup default "$RUST"
       - uses: actions/cache@v4
         with:

@@ -1,0 +1,4 @@
+name=ada&age=36  36
+name=bob         error: no age given
+age=old          error: not a number: invalid digit found in string
+age=200          error: 200 is not a plausible age

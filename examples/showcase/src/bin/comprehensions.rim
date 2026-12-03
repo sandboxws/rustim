@@ -1,0 +1,30 @@
+// Comprehensions. `(e for x in xs)` is a lazy iterator. `vec(...)` is a
+// loop that builds a Vec, so a `?` inside it returns from the function.
+use std.collections.BTreeMap
+use std.num.ParseIntError
+
+fn parse_all(text: &str) -> Vec[u32] ! ParseIntError
+  Ok(vec(word.parse()? for word in text.split_whitespace()))
+
+fn main()
+  let odd_squares = (n * n for n in 1..=9 if n % 2 == 1)
+  println("odd squares: {odd_squares.sum[u32]()}")
+
+  let triples = vec(
+    (a, b, c)
+    for c in 1..=20
+    for b in 1..c
+    for a in 1..b
+    if a * a + b * b == c * c
+  )
+  println("{triples:?}")
+
+  println("{parse_all("90 85 77"):?}")
+  println("{parse_all("90 eighty 77"):?}")
+
+  let ages = [Some(31), None, Some(17), Some(45)]
+  let adults = vec(age for entry in ages if let Some(age) = entry if age >= 18)
+  println("{adults:?}")
+
+  let sizes = BTreeMap.from_iter((w, w.len()) for w in ["fig", "kiwi", "pear"])
+  println("{sizes:?}")

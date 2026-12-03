@@ -1,0 +1,41 @@
+// An operator is a function named by its symbol. `fn +` is
+// `impl Add`, with the trait, its `Output` and `add` written for you.
+use std.fmt
+
+@derive(Clone, Copy, PartialEq, PartialOrd)
+struct Money
+  cents: i64
+
+  fn +(own self, rhs: Money) -> Money = Money { cents: self.cents + rhs.cents }
+  fn -(own self, rhs: Money) -> Money = Money { cents: self.cents - rhs.cents }
+  fn *(own self, n: i64) -> Money = Money { cents: self.cents * n }
+  fn /(own self, n: i64) -> Money = Money { cents: self.cents / n }
+  fn -(own self) -> Money = Money { cents: -self.cents }
+
+  fn +=(mut self, rhs: Money)
+    self.cents += rhs.cents
+
+  impl fmt.Display
+    fn fmt(self, f: &mut fmt.Formatter) -> fmt.Result
+      let sign = if self.cents < 0 then "-" else ""
+      let cents = self.cents.abs()
+      write(f, "{sign}${cents / 100}.{cents % 100:02}")
+
+fn usd(amount: f64) -> Money = Money { cents: (amount * 100.0).round() as i64 }
+
+struct Menu
+  items: Vec[(&static str, Money)]
+
+  fn [](self, name: &str) -> &Money
+    &self.items.iter().find(item => item.0 == name).expect("not on the menu").1
+
+fn main()
+  let menu = Menu { items: vec(("tea", usd(3.5)), ("cake", usd(4.25))) }
+
+  let bill = menu["tea"] * 2 + menu["cake"]
+  let mut total = bill
+  total += usd(2.25)  // the tip
+
+  println("bill {bill}, with tip {total}, each {total / 2}")
+  println("refund {-bill}, over $10: {bill > usd(10.0)}")
+  println("change from $20: {usd(20.0) - total}")
