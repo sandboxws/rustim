@@ -1,0 +1,144 @@
+// The features that let Rustim code read like a small language of its own:
+// a router, a query over a list, and a vector type. Each one is plain Rust
+// underneath; `rim emit examples/dsl/src/main.rim` shows it.
+use std.collections.HashMap
+use std.time.Duration
+
+// Extension traits: methods for types that belong to someone else.
+trait Minutes for u64
+  fn minutes(own self) -> Duration = Duration.from_secs(self * 60)
+
+trait Shout for str
+  fn shout(self) -> String = f"{self.to_uppercase()}!"
+
+// Operator functions: the trait, its `Output` and the method's name all
+// follow from the signature.
+@derive(Debug, Clone, Copy)
+struct Vec2
+  x: f64
+  y: f64
+
+  fn +(own self, other: Vec2) -> Vec2 = Vec2 { x: self.x + other.x, y: self.y + other.y }
+
+  fn *(own self, k: f64) -> Vec2 = Vec2 { x: self.x * k, y: self.y * k }
+
+  fn -(own self) -> Vec2 = Vec2 { x: -self.x, y: -self.y }
+
+  fn [](self, i: usize) -> &f64 = if i == 0 then &self.x else &self.y
+
+  fn ==(self, other: &Vec2) -> bool = self.x == other.x and self.y == other.y
+
+// A router. Handlers are closures, registered with a trailing closure.
+type Reply = String ! String
+
+struct Request
+  path: String
+  params: HashMap[String, String]
+
+  fn param(self, name: &str) -> &str ! String
+    self.params.get(name).map(.as_str()).ok_or(f"{self.path}: no parameter `{name}`")
+
+struct Router
+  routes: Vec[(String, Box[dyn Fn(&Request) -> Reply])]
+
+  fn new() -> Router = Router { routes: vec() }
+
+  fn get(mut self, pattern: &str, handler: impl Fn(&Request) -> Reply + static)
+    self.routes.push((pattern.to_string(), Box.new(handler)))
+
+  fn dispatch(self, path: &str) -> Reply
+    for (pattern, handler) in &self.routes
+      if let Some(params) = match_route(pattern, path)
+        return handler(&Request { path: path.to_string(), params })
+    Err(f"no route for {path}")
+
+// `/users/:id` against `/users/7` gives `{id: 7}`.
+fn match_route(pattern: &str, path: &str) -> HashMap[String, String]?
+  let names = pattern.split('/').collect[Vec[_]]()
+  let parts = path.split('/').collect[Vec[_]]()
+  let fits = names.len() == parts.len()
+    and names.iter().zip(&parts).all(((n, p)) => n.starts_with(':') or n == p)
+  if not fits
+    return None
+  Some(HashMap.from_iter(
+    (&n[1..], p) |> owned
+    for (n, p) in names.iter().zip(parts)
+    if n.starts_with(':')
+  ))
+
+fn owned(pair: (&str, &str)) -> (String, String) = (pair.0.to_string(), pair.1.to_string())
+
+@derive(Debug, Clone)
+struct User
+  id: u64
+  name: String
+  age: u8
+  active: bool
+  tags: Vec[String]
+
+fn user(id: u64, name: &str, age: u8, active: bool, tags: &[&str]) -> User
+  User { id, name: name.to_string(), age, active, tags: vec(t.to_string() for t in tags) }
+
+fn sample_users() -> Vec[User]
+  vec(
+    user(1, "ann", 34, true, &["admin", "ops"]),
+    user(2, "bob", 17, true, &["guest"]),
+    user(3, "cyd", 52, false, &["ops"]),
+    user(4, "dee", 29, true, &[]),
+  )
+
+fn mean(ages: Vec[u8]) -> f64 = (*a as f64 for a in &ages).sum[f64]() / ages.len() as f64
+
+fn rounded(x: f64, places: i32) -> f64
+  let scale = 10f64.powi(places)
+  (x * scale).round() / scale
+
+fn main() -> () ! String
+  // Extension traits.
+  let wait: u64 = 5
+  println("{wait.minutes().as_secs()} seconds, {"done".shout()}")
+
+  // Operators.
+  let v = Vec2 { x: 1.0, y: 2.0 } + Vec2 { x: 0.5, y: 0.5 } * 2.0
+  println("{v:?} {-v:?} {v[0]} {v[1]} {v == Vec2 { x: 2.0, y: 3.0 }}")
+
+  // The router. Each handler is the last argument of its `get`.
+  let directory = sample_users()
+  let mut app = Router.new()
+  app.get("/users/:id") move req =>
+    let id = req.param("id")?.parse[u64]().map_err(.to_string())?
+    let found = directory.iter().find(.id == id).ok_or(f"no user {id}")?
+    Ok(f"{found.name}, {found.age}")
+  app.get("/hello/:name") req => Ok(req.param("name")?.shout())
+  app.get("/health") _req => "ok".to_string() |> Ok
+
+  for path in ["/users/3", "/hello/rim", "/health", "/users/9", "/users/x", "/nope"]
+    match app.dispatch(path)
+      Ok(body) -> println("{path} -> {body}")
+      Err(why) -> println("{path} -> error: {why}")
+
+  // The query. Lazy comprehensions are iterators; `vec(...)` is a loop.
+  let people = sample_users()
+  let adults = vec(u.name.as_str() for u in &people if u.age >= 18 and u.active)
+  let years = (u.age as u32 for u in &people).sum[u32]()
+  let tagged = vec((u.name.as_str(), t.as_str()) for u in &people for t in &u.tags if t != "guest")
+  let by_tag = HashMap[&str, usize].from_iter(
+    (t, tagged.iter().filter(.1 == t).count())
+    for t in ["admin", "ops"]
+  )
+  println("{adults:?} {years} {tagged:?} admin={by_tag["admin"]} ops={by_tag["ops"]}")
+
+  // `?` inside the eager form leaves `main`, as it would in a loop.
+  let ids = vec(w.parse[u64]().map_err(.to_string())? for w in ["1", "2", "3"])
+  println("{ids:?}")
+
+  // Pipes read free functions left to right, as methods already do.
+  let average = vec(u.age for u in &people if u.active) |> mean |> rounded(1)
+  println("mean age of active users: {average}")
+
+  // The closure shorthand: `.name` is `u => u.name`.
+  let mut sorted = people.clone()
+  sorted.sort_by_key(.age)
+  let longest = sorted.iter().map(.tags.iter().map(.len()).max().unwrap_or(0)).max()
+  println("{sorted.iter().map(.name.as_str()).collect[Vec[_]]():?} {longest:?}")
+  Ok(())

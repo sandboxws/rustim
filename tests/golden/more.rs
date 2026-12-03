@@ -117,3 +117,31 @@ mod nested {
     pub const TEXT: &str = "line one
 line two";
 }
+struct c_point {
+    x: i32,
+    y: i32,
+}
+impl c_point {
+    fn origin() -> c_point {
+        c_point { x: 0, y: 0 }
+    }
+}
+type handle = Vec<c_point>;
+const limit: u32 = 3;
+struct Ring<const N: usize> {
+    slots: [u8; N],
+}
+impl<const N: usize> Ring<N> {
+    fn capacity(&self) -> usize {
+        N.max(1)
+    }
+}
+fn clamp<const N: usize>(x: usize) -> usize {
+    N.min(x)
+}
+fn declared_names() -> u32 {
+    let p = c_point::origin();
+    let h = handle::with_capacity(2);
+    let q = make::<c_point>();
+    limit.pow(2) + c_point::default.len() as u32
+}

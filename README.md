@@ -62,12 +62,20 @@ fn parse_all(lines: &[&str]) -> Result<Vec<i32>, std::num::ParseIntError> {
 | `\|x\| x + 1` | `x => x + 1` |
 | `&&`, `\|\|`, `!x` | `and`, `or`, `not x` |
 | `println!("{}", a.len())` | `println("{a.len()}")` |
+| `trait Shout { .. }` + `impl Shout for str { .. }` | `trait Shout for str` |
+| `impl Add<Vec2> for Vec2 { type Output = ..; fn add .. }` | `fn +(own self, other: Vec2) -> Vec2` |
+| `load(clean(raw), env)?` | `raw \|> clean \|> load(env)?` |
+| `IntoIterator::into_iter(xs).map(\|x\| x * 2)` | `(x * 2 for x in xs)` |
+| a `for` loop that pushes into a `Vec` | `vec(parse(w)? for w in words)` |
+| `.map(\|u\| u.name.len())` | `.map(.name.len())` |
+| `spawn(move \|\| { .. })` | `spawn move () =>` + block |
 | `#[cfg(test)] mod tests { #[test] fn ... }` | `test "what it checks"` |
 
 What does not change: the semantics. Nothing is inferred that rustc would not
 infer, and no clone, box or reference count is ever inserted for you.
 
-The full reference is in [docs/spec.md](docs/spec.md).
+[docs/guide.md](docs/guide.md) is the short way in for someone who knows Rust,
+and the full reference is in [docs/spec.md](docs/spec.md).
 
 ## Install
 
@@ -85,6 +93,18 @@ cd hello
 rim run
 ```
 
+Or with no project at all: put statements in a file and run it.
+
+```
+// hello.rim
+let name = std.env.args().nth(1).unwrap_or("world".to_string())
+println("hello, {name}")
+```
+
+```
+rim run hello.rim -- Rustim
+```
+
 A Rustim project is an ordinary Cargo package, or a workspace of them, whose
 sources end in `.rim`. Add dependencies to `Cargo.toml` as you would in Rust.
 In a workspace, `-p <name>` and `--workspace` choose packages as in cargo.
@@ -93,11 +113,17 @@ In a workspace, `-p <name>` and `--workspace` choose packages as in cargo.
 |---|---|
 | `rim new <name> [--lib]` | create a project |
 | `rim run`, `rim build`, `rim check` | as in cargo |
-| `rim test` | run `test` blocks |
+| `rim run <file.rim>` | run a single-file program |
+| `rim test`, `rim bench` | run `test` blocks, and benchmarks |
+| `rim clippy`, `rim doc` | lint, and build the documentation |
+| `rim cargo <command>` | any other cargo command: `rim cargo add serde` |
+| `rim publish` | publish the package as plain Rust |
 | `rim lsp` | the language server for editors |
 | `rim fmt` | format `.rim` files |
 | `rim emit <file>` | print the Rust generated for one file |
+| `rim explain <code>` | say more about an error: `rim explain RIM0007` |
 | `rim eject <dir>` | write the project out as a plain Rust crate |
+| `rim import <path>` | write a Rust file, package or workspace as Rustim |
 
 ## Errors point at your code
 
@@ -117,18 +143,28 @@ error[E0382]: borrow of moved value: `name`
    |                   ---- value moved here
 ```
 
+Rustim's own errors, the ones about syntax, come with a code, and
+`rim explain RIM0007` prints a page about that kind of mistake, with the
+mistake and its correction.
+
 ## You are never stuck
 
 - Any Rust can be written inline in a `rust` block.
 - `.rim` and `.rs` files can sit side by side in the same crate.
 - `rim eject` turns the whole project into formatted Rust with no dependency
   on Rustim. Comments and blank lines come along.
+- `rim import` goes the other way, for a file or a whole workspace. Every
+  item it writes is translated back and compared with the original Rust, and
+  what does not match stays as Rust in a `rust` block, so the imported
+  project is the same program. Rustim's own compiler, imported this way,
+  passes its own test suite.
 
 ## Editor support
 
 `rim lsp` is a language server: syntax errors as you type, rustc's errors on
 save, formatting, the outline, and (through rust-analyzer, on the generated
-Rust) hover, go to definition, find references and completion.
+Rust) hover, go to definition, find references, completion, rename,
+signature help, type hints and the "import this name" fix.
 
 `editors/vscode` is the VS Code extension, with syntax highlighting and the
 client for the server:
@@ -138,7 +174,8 @@ cd editors/vscode && npm install
 ln -s "$(pwd)" ~/.vscode/extensions/rustim-0.1.0
 ```
 
-[editors/README.md](editors/README.md) has the setup for Neovim and Helix.
+`editors/tree-sitter-rustim` is a tree-sitter grammar for Neovim, Helix and
+Zed. [editors/README.md](editors/README.md) has the setup for each.
 
 ## Examples
 
@@ -155,6 +192,7 @@ Each directory in [examples/](examples) is a runnable project
 | `json` | crates.io dependencies: serde derive and `serde_json` |
 | `mixed` | `.rim` and `.rs` modules in one crate, and a `rust` block |
 | `workspace` | a Cargo workspace: two Rustim packages and a plain Rust one |
+| `dsl` | extension traits, operators, pipes, comprehensions and closure shorthands: a router, a query, a vector type |
 | `tour` | most of the language in one file |
 
 ## How it works
@@ -167,9 +205,11 @@ the code quoted in each message to Rustim spelling.
 
 ```
 crates/rustim   the compiler as a library: lexer, parser, emitter, source map
+                errors/ holds the page of each error code
 crates/rim      the command line tool and the language server
-editors/        the VS Code extension, and setup for other editors
-docs/spec.md    language reference
+editors/        the VS Code extension, the tree-sitter grammar, setup for other editors
+docs/spec.md    language reference, with the grammar and the error codes
+docs/guide.md   Rustim for Rust developers
 examples/       runnable projects
 tests/golden/   .rim inputs with their expected .rs output
 ```
@@ -177,12 +217,26 @@ tests/golden/   .rim inputs with their expected .rs output
 Run the tests with `cargo test --workspace`. The end-to-end tests build every
 example, so the first run downloads the `json` example's dependencies.
 
+Two tests say more in an optimized build:
+
+```
+cargo test --release -p rustim --test speed -- --nocapture   # 100,000 lines in under a second
+RIM_FUZZ=300000 cargo test --release -p rustim --test fuzz   # damaged files never crash anything
+```
+
+The fuzz test damages the files of the repository at random and gives them
+to the lexer, the compiler, the formatter and the respeller: none may panic,
+an error must point into the text, formatting twice must be formatting
+once, and formatting must not change the program. A case that fails is
+written to `target/fuzz/`.
+
 ## Status
 
-Version 0.1. The compiler covers the language described in the spec, Cargo
-workspaces build as they do in Rust, and there is a formatter, a language
-server and syntax highlighting. Section 13 of the spec lists the known rough
-edges; anything without a Rustim spelling can go in a `rust` block.
+Version 0.1, of edition 1 of the language. The compiler covers the language
+described in the spec, Cargo workspaces build as they do in Rust, and there
+is a formatter, a language server and syntax highlighting. Section 13 of the
+spec lists the known rough edges; anything without a Rustim spelling can go
+in a `rust` block.
 
 ## Related work
 

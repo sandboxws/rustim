@@ -2,8 +2,10 @@
 
 mod analyzer;
 mod cargo;
+mod import;
 mod lsp;
 mod project;
+mod relay;
 mod report;
 
 use std::fs;
@@ -64,8 +66,10 @@ enum Cmd {
         #[command(flatten)]
         scope: Scope,
     },
-    /// Compile and run the project
+    /// Compile and run the project, or a single .rim file
     Run {
+        /// A single-file program to run, instead of a project
+        file: Option<PathBuf>,
         #[arg(long)]
         release: bool,
         #[arg(long, default_value = ".")]
@@ -93,6 +97,49 @@ enum Cmd {
         #[arg(last = true)]
         args: Vec<String>,
     },
+    /// Lint the project with Clippy
+    Clippy {
+        #[command(flatten)]
+        scope: Scope,
+        /// Arguments for Clippy, after `--`: `rim clippy -- -D warnings`
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
+    /// Build the documentation of the project
+    Doc {
+        /// Open it in the browser when it is built
+        #[arg(long)]
+        open: bool,
+        /// Leave out the documentation of dependencies
+        #[arg(long)]
+        no_deps: bool,
+        #[command(flatten)]
+        scope: Scope,
+    },
+    /// Run the project's benchmarks
+    Bench {
+        #[command(flatten)]
+        scope: Scope,
+        /// Arguments for the benchmarks, after `--`
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
+    /// Run any cargo command on the project: `rim cargo tree`, `rim cargo add serde`
+    Cargo {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        /// The cargo command and its arguments
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        args: Vec<String>,
+    },
+    /// Publish the package as plain Rust, so that using it needs no Rustim
+    Publish {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        /// Arguments for `cargo publish`, such as `--dry-run`
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Write the project out as plain Rust with no dependency on Rustim
     Eject {
         /// Directory to write the Rust crate into
@@ -100,10 +147,20 @@ enum Cmd {
         #[arg(long, default_value = ".")]
         path: PathBuf,
     },
+    /// Turn Rust into Rustim: one `.rs` file, or a whole package
+    Import {
+        /// A Rust file, or a directory with a Cargo.toml
+        path: PathBuf,
+        /// Where to write: a `.rim` file for a file (default: next to it),
+        /// a new directory for a package
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+    },
     /// Format .rim files: two-space indentation and consistent spacing
     Fmt {
-        /// Files to format. Without any, every .rim file of the package, or
-        /// of the whole workspace when run at its root.
+        /// Files to format, or directories, for every .rim file in them.
+        /// Without any, every .rim file of the package, or of the whole
+        /// workspace when run at its root.
         files: Vec<PathBuf>,
         /// Change nothing; exit with an error if a file is not formatted
         #[arg(long)]
@@ -120,18 +177,29 @@ enum Cmd {
         #[arg(long)]
         no_rust_analyzer: bool,
     },
+    /// Say more about an error by its code: `rim explain RIM0007`
+    Explain {
+        /// A code of Rustim (`RIM0007`) or of rustc (`E0382`)
+        code: String,
+    },
     /// Print the Rust generated for a single .rim file
     Emit {
         file: PathBuf,
         /// Print the compiler's output as is, without formatting it
         #[arg(long)]
         raw: bool,
+        /// Read the file as a single-file program, as `rim run <file>` does
+        #[arg(long)]
+        script: bool,
     },
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match dispatch(cli.command) {
+    // The parser limits how deeply a program may nest. The work is done
+    // where there is room for that limit, also in a build without
+    // optimization, where every call takes far more of the stack.
+    match rustim::depth::with_room(move || dispatch(cli.command)) {
         Ok(code) => ExitCode::from(code),
         Err(message) => {
             eprintln!("error: {message}");
@@ -151,7 +219,8 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             let (_, ok) = build(&scope.path, "check", false, &scope.cargo_args())?;
             Ok(if ok.is_some() { 0 } else { 1 })
         }
-        Cmd::Run { release, path, package, bin, args } => {
+        Cmd::Run { file: Some(file), release, args, .. } => run_script(&file, release, &args),
+        Cmd::Run { file: None, release, path, package, bin, args } => {
             let mut extra = Vec::new();
             if let Some(p) = &package {
                 extra.extend(["--package".to_string(), p.clone()]);
@@ -160,11 +229,7 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             let Some(result) = result else { return Ok(1) };
             let wanted = bin.as_deref().or(package.as_deref()).or(project.package.as_deref());
             let exe = pick_executable(&result, wanted, bin.is_some())?;
-            let status = Command::new(&exe)
-                .args(&args)
-                .status()
-                .map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
-            Ok(status.code().unwrap_or(1) as u8)
+            Ok(relay::run(Command::new(&exe).args(&args), &project, false)? as u8)
         }
         Cmd::Test { scope, args } => {
             let Some(project) = generate(&scope.path)? else { return Ok(1) };
@@ -177,11 +242,83 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             }
             let mut cargo_args = vec!["test".to_string(), "--quiet".to_string()];
             cargo_args.extend(scope.cargo_args());
+            cargo_args.push("--".into());
+            // The test runner writes to a pipe here, and would drop its colors.
+            if std::io::IsTerminal::is_terminal(&std::io::stdout())
+                && std::env::var_os("NO_COLOR").is_none()
+                && !project.own_harness
+                && !args.iter().any(|a| a.starts_with("--color"))
+            {
+                cargo_args.push("--color=always".into());
+            }
+            cargo_args.extend(args);
+            Ok(relay::run(Command::new("cargo").args(&cargo_args).current_dir(&project.cwd), &project, true)? as u8)
+        }
+        Cmd::Clippy { scope, args } => {
+            let mut extra = scope.cargo_args();
+            if !args.is_empty() {
+                extra.push("--".into());
+                extra.extend(args);
+            }
+            let (_, ok) = build(&scope.path, "clippy", false, &extra)?;
+            Ok(if ok.is_some() { 0 } else { 1 })
+        }
+        Cmd::Doc { open, no_deps, scope } => {
+            let mut extra = scope.cargo_args();
+            extra.extend(open.then(|| "--open".to_string()));
+            extra.extend(no_deps.then(|| "--no-deps".to_string()));
+            let (_, ok) = build(&scope.path, "doc", false, &extra)?;
+            Ok(if ok.is_some() { 0 } else { 1 })
+        }
+        Cmd::Bench { scope, args } => {
+            let Some(project) = generate(&scope.path)? else { return Ok(1) };
+            let mut build_args = vec!["bench".to_string(), "--no-run".to_string()];
+            build_args.extend(scope.cargo_args());
+            let ok = run_cargo(&project, &build_args)?.is_some();
+            project::sync_lock(&project);
+            if !ok {
+                return Ok(1);
+            }
+            let mut cargo_args = vec!["bench".to_string(), "--quiet".to_string()];
+            cargo_args.extend(scope.cargo_args());
             if !args.is_empty() {
                 cargo_args.push("--".into());
                 cargo_args.extend(args);
             }
-            Ok(cargo::passthrough(&project.cwd, &cargo_args)? as u8)
+            Ok(relay::run(Command::new("cargo").args(&cargo_args).current_dir(&project.cwd), &project, true)? as u8)
+        }
+        Cmd::Cargo { path, args } => any_cargo(&path, args),
+        Cmd::Publish { path, args } => publish(&path, "publish", &args),
+        Cmd::Import { path, out } => {
+            let reports = import::run(&path, out.as_deref())?;
+            let (mut items, mut kept, mut failed) = (0, 0, 0);
+            // Files of a package are named from its root.
+            let base = out.as_deref().filter(|o| o.is_dir()).and_then(|o| fs::canonicalize(o).ok());
+            for report in &reports {
+                let full = fs::canonicalize(&report.path).unwrap_or_else(|_| report.path.clone());
+                let shown = base.as_deref().and_then(|b| full.strip_prefix(b).ok()).unwrap_or(&report.path);
+                match &report.outcome {
+                    Ok(imported) => {
+                        items += imported.items;
+                        kept += imported.raw.len();
+                        println!("imported {}", shown.display());
+                        for (line, why) in &imported.raw {
+                            println!("  line {line}: kept as Rust: {why}");
+                        }
+                    }
+                    Err(why) => {
+                        failed += 1;
+                        println!("left as Rust {}: {why}", shown.display());
+                    }
+                }
+            }
+            println!(
+                "{} file(s), {items} item(s): {} written as Rustim, {kept} kept in `rust` blocks, {failed} file(s) left as Rust",
+                reports.len(),
+                items - kept
+            );
+            // Nothing imported at all is a failure.
+            Ok(if failed > 0 && failed == reports.len() { 1 } else { 0 })
         }
         Cmd::Eject { out, path } => {
             let layout = project::layout(&path)?;
@@ -208,7 +345,7 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             }
         }
         Cmd::Fmt { files, check, path } => {
-            let files = if files.is_empty() { project::rim_files(&project::layout(&path)?) } else { files };
+            let files = if files.is_empty() { project::rim_files(&project::layout(&path)?) } else { listed(files) };
             let (mut changed, mut failed) = (0, 0);
             for file in &files {
                 let name = file.display().to_string();
@@ -236,9 +373,11 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             Ok(if failed > 0 || (check && changed > 0) { 1 } else { 0 })
         }
         Cmd::Lsp { rust_analyzer, no_rust_analyzer } => lsp::run((!no_rust_analyzer).then_some(rust_analyzer)),
-        Cmd::Emit { file, raw } => {
+        Cmd::Explain { code } => explain(&code),
+        Cmd::Emit { file, raw, script } => {
             let source = fs::read_to_string(&file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-            match rustim::compile(&source) {
+            let compiled = if script { rustim::compile_script(&source) } else { rustim::compile(&source) };
+            match compiled {
                 Ok(output) => {
                     print!("{}", if raw { output.rust } else { project::prettify(&output.rust) });
                     Ok(0)
@@ -307,6 +446,87 @@ fn build(
     Ok((project, result))
 }
 
+/// `rim cargo ...`: any cargo command, run on the generated project.
+fn any_cargo(path: &Path, mut args: Vec<String>) -> Result<u8, String> {
+    // What leaves the project is Rust made to be kept, not the build's copy.
+    if matches!(args[0].as_str(), "publish" | "package") {
+        return publish(path, &args[0], &args[1..]);
+    }
+    let layout = project::layout(path)?;
+    let shadow = layout.root.join("target").join("rim");
+    let project = match project::generate(&layout, &shadow, false, &mut print_syntax_error) {
+        Ok(project) => project,
+        Err(failures) => {
+            print_failures(&failures);
+            return Ok(1);
+        }
+    };
+    let command = args[0].clone();
+    let code = match command.as_str() {
+        // These report what rustc says: show it as the other commands do.
+        "build" | "b" | "check" | "c" | "clippy" | "doc" | "d" | "rustc" | "rustdoc" => {
+            if run_cargo(&project, &args)?.is_some() { 0 } else { 1 }
+        }
+        // These change the manifest. They change the generated one, and
+        // what they changed is then carried over to the one that was written.
+        "add" | "remove" | "rm" => {
+            // cargo runs in another directory than the one a path was written for.
+            let here = std::env::current_dir().map_err(|e| e.to_string())?;
+            for i in 1..args.len() {
+                if args[i - 1] == "--path" {
+                    args[i] = here.join(&args[i]).display().to_string();
+                } else if let Some(p) = args[i].strip_prefix("--path=") {
+                    args[i] = format!("--path={}", here.join(p).display());
+                }
+            }
+            let before = project::manifests(&layout, &shadow);
+            let code = cargo::passthrough(&project.cwd, &args)?;
+            for file in project::carry_back(&layout, &shadow, &before)? {
+                println!("Updated {}", file.strip_prefix(&here).unwrap_or(&file).display());
+            }
+            code
+        }
+        // A test runner reports panics on its standard output.
+        "test" | "t" | "bench" => relay::run(Command::new("cargo").args(&args).current_dir(&project.cwd), &project, true)?,
+        _ => relay::run(Command::new("cargo").args(&args).current_dir(&project.cwd), &project, false)?,
+    };
+    project::sync_lock(&project);
+    Ok(code as u8)
+}
+
+/// `rim publish`: write the package out as Rust, and let cargo publish
+/// that. `command` is `publish`, or `package` to stop short of sending it.
+fn publish(path: &Path, command: &str, args: &[String]) -> Result<u8, String> {
+    // Errors are best read where the code was written.
+    let (_, ok) = build(path, "check", false, &[])?;
+    if ok.is_none() {
+        return Ok(1);
+    }
+    let layout = project::layout(path)?;
+    let start = &layout.units[layout.start];
+    if start.name.is_none() {
+        return Err("this is a workspace: choose the package to publish with `--path <its directory>`".into());
+    }
+    let out = layout.root.join("target").join("rim-publish");
+    if out.exists() {
+        fs::remove_dir_all(&out).map_err(|e| format!("cannot clear {}: {e}", out.display()))?;
+    }
+    fs::create_dir_all(&out).map_err(|e| format!("cannot create {}: {e}", out.display()))?;
+    let project = match project::generate(&layout, &out, true, &mut print_syntax_error) {
+        Ok(project) => project,
+        Err(failures) => {
+            print_failures(&failures);
+            return Ok(1);
+        }
+    };
+    // It is written under `target/`, inside the project: cargo must not
+    // take the project's manifest for the root of its workspace.
+    project::stand_alone(&out)?;
+    let mut cargo_args = vec![command.to_string()];
+    cargo_args.extend(args.iter().cloned());
+    Ok(cargo::passthrough(&project.cwd, &cargo_args)? as u8)
+}
+
 /// Choose the program to run: the one called `wanted` if there is one, and
 /// otherwise the only one. `strict` means `wanted` was asked for by name.
 fn pick_executable(result: &cargo::BuildResult, wanted: Option<&str>, strict: bool) -> Result<PathBuf, String> {
@@ -327,6 +547,123 @@ fn pick_executable(result: &cargo::BuildResult, wanted: Option<&str>, strict: bo
     }
 }
 
+/// Where the build of a single-file program is kept between runs.
+fn script_dir(file: &Path, name: &str) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let base = std::env::var_os("RIM_CACHE_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(|d| PathBuf::from(d).join("rim")))
+        .or_else(|| std::env::var_os("HOME").map(|d| PathBuf::from(d).join(".cache").join("rim")))
+        .unwrap_or_else(|| std::env::temp_dir().join("rim"));
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    file.hash(&mut hasher);
+    base.join("scripts").join(format!("{name}-{:016x}", hasher.finish()))
+}
+
+/// Write `text` to `path` unless it is already there, so cargo sees no change.
+fn write_if_changed(path: &Path, text: &str) -> Result<(), String> {
+    if fs::read_to_string(path).is_ok_and(|old| old == text) {
+        return Ok(());
+    }
+    fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// Run a single-file program: a `.rim` file with no `Cargo.toml`, whose
+/// top-level statements are the program.
+fn run_script(file: &Path, release: bool, args: &[String]) -> Result<u8, String> {
+    let display = file.display().to_string();
+    if file.extension().is_none_or(|e| e != "rim") {
+        return Err(format!("{display} is not a .rim file (to run a project, use `rim run --path <dir>`)"));
+    }
+    let source = fs::read_to_string(file).map_err(|e| format!("cannot read {display}: {e}"))?;
+    let output = match rustim::compile_script(&source) {
+        Ok(output) => output,
+        Err(diag) => {
+            report::syntax_error(&display, &source, &diag);
+            return Ok(1);
+        }
+    };
+    let rim_path = file.canonicalize().map_err(|e| format!("cannot find {display}: {e}"))?;
+    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("script");
+    let mut name: String =
+        stem.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect();
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        name.insert_str(0, "script-");
+    }
+    let dir = script_dir(&rim_path, &name);
+    fs::create_dir_all(dir.join("src")).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let manifest = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n"
+    );
+    write_if_changed(&dir.join("Cargo.toml"), &manifest)?;
+    write_if_changed(&dir.join("src").join("main.rs"), &output.rust)?;
+    let project = Project {
+        root: rim_path.parent().map(Path::to_path_buf).unwrap_or_default(),
+        shadow: dir.clone(),
+        cwd: dir,
+        package: Some(name.clone()),
+        files: vec![project::Generated {
+            rs_rel: PathBuf::from("src/main.rs"),
+            display_path: display,
+            rim_path,
+            source,
+            rust: output.rust,
+            map: output.map,
+        }],
+        own_harness: false,
+    };
+    let mut cargo_args = vec!["build".to_string(), "--quiet".to_string()];
+    if release {
+        cargo_args.push("--release".into());
+    }
+    let Some(result) = run_cargo(&project, &cargo_args)? else { return Ok(1) };
+    let exe = pick_executable(&result, Some(&name), false)?;
+    Ok(relay::run(Command::new(&exe).args(args), &project, false)? as u8)
+}
+
+/// The files that were named, and for a directory every `.rim` file in it,
+/// not counting what is built (`target`).
+fn listed(named: Vec<PathBuf>) -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else { return };
+        let mut entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                if path.file_name().is_some_and(|n| n != "target" && n != "node_modules" && n != ".git") {
+                    walk(&path, out);
+                }
+            } else if path.extension().is_some_and(|e| e == "rim") {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for path in named {
+        if path.is_dir() { walk(&path, &mut out) } else { out.push(path) }
+    }
+    out
+}
+
+/// Print the page of an error code. rustc explains its own codes, in Rust.
+fn explain(code: &str) -> Result<u8, String> {
+    if let Some(known) = rustim::codes::find(code) {
+        print!("{}", known.page);
+        return Ok(0);
+    }
+    let code = code.trim();
+    let of_rustc = code.len() == 5 && code.starts_with(['E', 'e']) && code[1..].chars().all(|c| c.is_ascii_digit());
+    if of_rustc {
+        let status = std::process::Command::new("rustc")
+            .args(["--explain", &code.to_ascii_uppercase()])
+            .status()
+            .map_err(|e| format!("cannot run rustc: {e}"))?;
+        return Ok(if status.success() { 0 } else { 1 });
+    }
+    let (first, last) = (rustim::codes::CODES[0].id, rustim::codes::CODES[rustim::codes::CODES.len() - 1].id);
+    Err(format!("`{code}` is not an error code: Rustim's are {first} to {last}, and rustc's are like E0382"))
+}
+
 fn new_project(name: &str, lib: bool) -> Result<u8, String> {
     let dir = PathBuf::from(name);
     if dir.exists() {
@@ -340,7 +677,10 @@ fn new_project(name: &str, lib: bool) -> Result<u8, String> {
     };
     write(
         "Cargo.toml",
-        format!("[package]\nname = \"{package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n"),
+        format!(
+            "[package]\nname = \"{package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[package.metadata.rustim]\nedition = \"{}\"\n\n[dependencies]\n",
+            project::EDITION
+        ),
     )?;
     write(".gitignore", "target/\n".to_string())?;
     if lib {

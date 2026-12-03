@@ -1,7 +1,21 @@
 // Expressions, operators, control flow, closures and patterns.
 
 fn literals()
-  let a = (1, 2.5, 1_000u64, 0xFF, 1e-3, 'c', '\n', b'x', "s", b"bytes", r"raw\d", r#"quote " inside"#, true)
+  let a = (
+    1,
+    2.5,
+    1_000u64,
+    0xFF,
+    1e-3,
+    'c',
+    '\n',
+    b'x',
+    "s",
+    b"bytes",
+    r"raw\d",
+    r#"quote " inside"#,
+    true
+  )
   let b = [1, 2, 3]
   let c = [0u8; 16]
   let d = ()
@@ -145,3 +159,74 @@ fn blocks(p: *const u8) -> u8
         break search i
     break 0
   a + b
+
+fn pipes(raw: &str, n: i32) -> Config ! Error
+  let total = 0..n |> sum
+  let boxed = n + 1 |> double |> Some |> Box.new
+  let seen = items.iter().copied()
+    |> HashSet[i32].from_iter
+  if total |> is_big
+    total |> dbg
+  let lens = words.iter().map(w => w.len() |> double).collect[Vec[_]]()
+  let page = (raw |> fetch.await?).len()
+  raw |> clean |> Config.load(boxed)?
+    |> validate(seen, lens)
+
+fn comprehensions(users: &[User], words: &[&str], k: i32) -> Vec[i32] ! ParseIntError
+  let names = vec(u.name.clone() for u in users if u.age >= 18)
+  let total = (u.age as u32 * 2 for u in users).sum[u32]()
+  let lens = HashSet[usize].from_iter(w.len() for w in words)
+  let pairs = vec((a, b) for a in 0..3 for b in "xy".chars() if a > 0 if b == 'y')
+  let evens = (x for x in 1.. if x % 2 == 0).take(3)
+  let somes = vec(n + k for o in [Some(1), None] if let Some(n) = o if n > 0)
+  let scaled = (move x * k for x in 0..k)
+  let nested = vec(vec(i * j for j in 1..3) for i in 1..3)
+  let firsts = (
+    if w.len() > 2 then &w[..2] else w
+    for w in words
+  )
+  let merged = zip((x for x in names), lens)
+  Ok(vec(
+    w.parse[i32]()?
+    for w in words
+    if not w.is_empty()
+  ))
+
+fn closure_shorthand(users: &mut Vec[User], pairs: &[(u8, &str)]) -> usize
+  users.sort_by_key(.name.len())
+  let names = users.iter().map(.name.clone()).collect[Vec[_]]()
+  let adults = users.iter().filter(.age >= 18 and .active).count()
+  let firsts = pairs.iter().map(.0 * 2).max()
+  let found = users.iter().find(.name.starts_with("b")).map(.age)
+  let spans = fold(0, .checked_add(1)?, .get(0.. .len()))
+  users.iter().map(.tags.iter().filter(.len() > 1).count()).sum()
+
+fn trailing_closures(app: &mut App, items: &[u8]) -> i32
+  app.get("/users/:id") req =>
+    let id = req.param("id")?.parse[u64]()?
+    db.find(id)
+  let handle = thread.spawn move () =>
+    let report = build()
+    send(report)
+  items.iter().for_each x => println("{x}")
+  let sum = fold(0, 1) (a, b) => a + b
+  let typed = fold(0, 1) (a: i32, b: i32) -> i32 => a + b
+  let nested = twice(1, x => twice(x) y => y + 1)
+  retry(3) move attempt =>
+    connect(attempt)
+
+// A path that starts with `::` names a crate.
+fn crate_paths(a: &mut u8, b: &mut u8) -> ::core.primitive.usize
+  ::std.mem.swap(a, b)
+  let big = ::core.cmp.max(*a, *b) as ::core.primitive.usize
+  match ::core.option.Option.Some(big)
+    ::core.option.Option.Some(n) -> n + ::core.mem.size_of[u8]()
+    ::core.option.Option.None -> ::core.unreachable!()
+
+// ---- let chains ----
+
+fn chains(first: i32?, second: i32?) -> i32
+  if let Some(a) = first and a > 0 and let Some(b) = second
+    a + b
+  else
+    0

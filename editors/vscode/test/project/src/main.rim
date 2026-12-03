@@ -1,0 +1,11 @@
+struct Shape
+  name: String
+  sides: u32
+
+fn largest(shapes: &[Shape]) -> &Shape?
+  shapes.iter().max_by_key(.sides)
+
+fn main()
+  let all = vec(Shape { name: "square".to_string(), sides: 4 })
+  if let Some(s) = largest(&all)
+    println("{s.name}")

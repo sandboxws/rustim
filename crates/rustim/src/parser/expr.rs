@@ -7,23 +7,25 @@ const ASSIGN_OPS: &[&str] =
 
 /// Would this type, written as a generic argument, be mistaken for an index
 /// expression? Lowercase names look like variables, so they do not count as types.
-fn type_like(t: &Type) -> bool {
+fn type_like(t: &Type, names_type: &dyn Fn(&str) -> bool) -> bool {
     match &t.kind {
         TypeKind::Path(p) => {
             let first = &p.segments[0];
             let last = p.segments.last().unwrap();
-            is_type_name(&first.name) || first.name == "Self" || (p.segments.len() > 1 && is_type_name(&last.name))
+            names_type(&first.name) || first.name == "Self" || (p.segments.len() > 1 && names_type(&last.name))
         }
-        TypeKind::Ref { inner, .. } | TypeKind::Ptr { inner, .. } => type_like(inner),
-        TypeKind::Slice(inner) | TypeKind::Paren(inner) | TypeKind::Array(inner, _) => type_like(inner),
-        TypeKind::Tuple(items) => items.iter().all(type_like),
+        TypeKind::Ref { inner, .. } | TypeKind::Ptr { inner, .. } => type_like(inner, names_type),
+        TypeKind::Slice(inner) | TypeKind::Paren(inner) | TypeKind::Array(inner, _) => {
+            type_like(inner, names_type)
+        }
+        TypeKind::Tuple(items) => items.iter().all(|t| type_like(t, names_type)),
         _ => true,
     }
 }
 
-fn arg_type_like(a: &GenericArg) -> bool {
+fn arg_type_like(a: &GenericArg, names_type: &dyn Fn(&str) -> bool) -> bool {
     match a {
-        GenericArg::Type(t) => type_like(t),
+        GenericArg::Type(t) => type_like(t, names_type),
         GenericArg::Const(_) => false,
         GenericArg::Lifetime(_) | GenericArg::Binding(..) | GenericArg::Constraint(..) => true,
     }
@@ -41,6 +43,8 @@ fn last_segment(e: &Expr) -> Option<&str> {
 fn is_path_like(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Ident(_) => true,
+        // `(T as Trait)::name` and `([u8])::len`.
+        ExprKind::PathSeg { base, .. } if matches!(base.kind, ExprKind::Paren(_)) => true,
         ExprKind::Field { base, .. } | ExprKind::PathSeg { base, .. } | ExprKind::Generic { base, .. } => {
             is_path_like(base)
         }
@@ -49,10 +53,15 @@ fn is_path_like(e: &Expr) -> bool {
 }
 
 /// Can `Name { ... }` after this expression be a struct literal?
-fn is_struct_path(e: &Expr) -> bool {
+fn is_struct_path(e: &Expr, declared: &HashSet<String>) -> bool {
     match &e.kind {
-        ExprKind::Generic { base, .. } => is_struct_path(base),
-        _ => is_path_like(e) && last_segment(e).map(|n| is_capitalized(n) && !is_all_caps(n)).unwrap_or(false),
+        ExprKind::Generic { base, .. } => is_struct_path(base, declared),
+        _ => {
+            is_path_like(e)
+                && last_segment(e)
+                    .map(|n| (is_capitalized(n) && !is_all_caps(n)) || declared.contains(n))
+                    .unwrap_or(false)
+        }
     }
 }
 
@@ -80,13 +89,15 @@ impl Parser {
 
     // ---- statements ----------------------------------------------------
 
-    fn at_item_keyword(&self) -> bool {
+    pub(super) fn at_item_keyword(&self) -> bool {
         match self.peek() {
             Tok::Ident(s) => match s.as_str() {
-                "fn" | "struct" | "enum" | "trait" | "impl" | "use" | "mod" | "type" | "static"
-                | "pub" | "const" => true,
+                "fn" | "struct" | "enum" | "trait" | "impl" | "use" | "mod" | "type" | "static" | "pub" => true,
+                // `const` on a line of its own starts a block that runs at
+                // compile time, not an item.
+                "const" => !(matches!(self.peek_at(1), Tok::Newline) && matches!(self.peek_at(2), Tok::Indent)),
                 "unsafe" | "async" => {
-                    self.kw_at(1, "fn") || self.kw_at(1, "impl") || self.kw_at(1, "trait")
+                    self.kw_at(1, "fn") || self.kw_at(1, "impl") || self.kw_at(1, "trait") || self.kw_at(1, "extern")
                         || (self.kw_at(1, "unsafe") && self.kw_at(2, "fn"))
                 }
                 "extern" => true,
@@ -143,7 +154,14 @@ impl Parser {
 
     pub(super) fn expr(&mut self) -> PResult<Expr> {
         let start = self.span();
+        // `[first, @cfg(unix) second]`: an attribute on one element.
+        if matches!(self.peek(), Tok::Attr { inner: false, .. }) {
+            let meta = self.meta();
+            let expr = self.expr()?;
+            return Ok(self.mk(ExprKind::Meta { meta, expr: Box::new(expr) }, start));
+        }
         let lhs = self.range()?;
+        let lhs = self.pipes(lhs, start)?;
         let op: Option<&'static str> = match self.peek() {
             Tok::Punct(p) if !self.after_block() => ASSIGN_OPS.iter().copied().find(|o| o == p),
             _ => None,
@@ -156,19 +174,98 @@ impl Parser {
         Ok(lhs)
     }
 
+    /// `value |> f |> g(x)?`: each stage is a function name or a call of
+    /// one, and receives the value so far as its first argument.
+    pub(super) fn pipes(&mut self, mut value: Expr, start: Span) -> PResult<Expr> {
+        while !self.after_block() && self.at("|>") {
+            self.bump();
+            let target = self.unary()?;
+            let call = Self::pipe_into(value, target)?;
+            value = self.mk(ExprKind::Pipe(Box::new(call)), start);
+        }
+        Ok(value)
+    }
+
+    fn pipe_into(value: Expr, target: Expr) -> PResult<Expr> {
+        let span = target.span;
+        let whole = value.span.to(span);
+        let kind = match target.kind {
+            ExprKind::Try(inner) => ExprKind::Try(Box::new(Self::pipe_into(value, *inner)?)),
+            ExprKind::Await(inner) => ExprKind::Await(Box::new(Self::pipe_into(value, *inner)?)),
+            ExprKind::Call { callee, mut args, semi: false } if is_path_like(&callee) => {
+                args.insert(0, value);
+                ExprKind::Call { callee, args, semi: false }
+            }
+            kind => {
+                let target = Expr { kind, span };
+                if !is_path_like(&target) {
+                    return Err(Diag::new("the right side of `|>` is a function name or a call of one", span)
+                        .with_help(
+                            "to do more with the result, put the pipeline in parentheses: `(value |> f).len()`",
+                        ));
+                }
+                ExprKind::Call { callee: Box::new(target), args: vec![value], semi: false }
+            }
+        };
+        Ok(Expr { kind, span: whole })
+    }
+
+    /// Whether an expression follows `..`. In a comprehension clause, `for`
+    /// and `if` start the next clause instead: `(x for x in 1.. if odd(x))`.
+    fn range_has_end(&self) -> bool {
+        self.can_start_expr() && !(self.in_clause && (self.at_kw("for") || self.at_kw("if")))
+    }
+
+    /// Whether a comprehension starts with `move`, which would otherwise
+    /// begin a closure: `(move x * k for x in xs)` against `(move x => x)`.
+    fn eat_comprehension_move(&mut self) -> bool {
+        if !self.at_kw("move") {
+            return false;
+        }
+        self.pos += 1;
+        let closure = self.at_n(1, "=>") || (self.at("(") && self.paren_is_closure());
+        if closure {
+            self.pos -= 1;
+        }
+        !closure
+    }
+
+    /// The clauses of a comprehension, after its element: `for x in xs`,
+    /// then any mix of `if cond` and further `for`s.
+    fn comprehension(&mut self, element: Expr, moves: bool, start: Span) -> PResult<Expr> {
+        let outer = std::mem::replace(&mut self.in_clause, true);
+        let result = (|| -> PResult<Vec<Clause>> {
+            let mut clauses = Vec::new();
+            loop {
+                if self.eat_kw("for") {
+                    let pat = self.pattern()?;
+                    self.expect_kw("in")?;
+                    let iter = self.range()?;
+                    clauses.push(Clause::For { pat, iter });
+                } else if self.eat_kw("if") {
+                    clauses.push(Clause::If(self.binary(0)?));
+                } else {
+                    return Ok(clauses);
+                }
+            }
+        })();
+        self.in_clause = outer;
+        Ok(self.mk(ExprKind::Comprehension { element: Box::new(element), clauses: result?, moves }, start))
+    }
+
     fn range(&mut self) -> PResult<Expr> {
         let start = self.span();
         if self.at("..") || self.at("..=") {
             let inclusive = self.at("..=");
             self.bump();
-            let hi = if self.can_start_expr() { Some(Box::new(self.binary(0)?)) } else { None };
+            let hi = if self.range_has_end() { Some(Box::new(self.binary(0)?)) } else { None };
             return Ok(self.mk(ExprKind::Range { lo: None, hi, inclusive }, start));
         }
         let lhs = self.binary(0)?;
         if !self.after_block() && (self.at("..") || self.at("..=")) {
             let inclusive = self.at("..=");
             self.bump();
-            let hi = if self.can_start_expr() { Some(Box::new(self.binary(0)?)) } else { None };
+            let hi = if self.range_has_end() { Some(Box::new(self.binary(0)?)) } else { None };
             return Ok(self.mk(ExprKind::Range { lo: Some(Box::new(lhs)), hi, inclusive }, start));
         }
         Ok(lhs)
@@ -179,10 +276,12 @@ impl Parser {
     pub(super) fn binary(&mut self, min: u8) -> PResult<Expr> {
         let start = self.span();
         let mut lhs = self.unary()?;
+        let mut chain = self.chain();
         loop {
             if self.after_block() {
                 break;
             }
+            self.link(&mut chain)?;
             let (op, prec): (&'static str, u8) = match self.peek() {
                 Tok::Ident(s) if s == "or" => ("||", 1),
                 Tok::Ident(s) if s == "and" => ("&&", 2),
@@ -215,6 +314,7 @@ impl Parser {
     }
 
     pub(super) fn unary(&mut self) -> PResult<Expr> {
+        let _held = self.deeper()?;
         let start = self.span();
         match self.peek() {
             Tok::Punct("-") => {
@@ -254,11 +354,22 @@ impl Parser {
     fn postfix(&mut self) -> PResult<Expr> {
         let start = self.span();
         let mut e = self.primary()?;
+        let mut chain = self.chain();
         loop {
             if self.after_block() {
                 break;
             }
+            self.link(&mut chain)?;
+            if self.trailing_closure_follows(&e) {
+                e = self.trailing_closure(e, start)?;
+                break;
+            }
             match self.peek().clone() {
+                Tok::Punct("=>") if matches!(e.kind, ExprKind::Call { .. }) => {
+                    return Err(Diag::new("expected the closure's parameters before `=>`", self.span()).with_help(
+                        "a trailing closure names its parameters after the call: `f(a) x => ...`, or `f(a) () => ...` for none",
+                    ));
+                }
                 Tok::Punct(".") => {
                     self.bump();
                     match self.peek().clone() {
@@ -291,8 +402,49 @@ impl Parser {
                     self.bump();
                     let mut args = Vec::new();
                     let mut semi = false;
+                    let outer_header = std::mem::replace(&mut self.in_header, false);
+                    let outer = std::mem::replace(&mut self.in_clause, false);
+                    let arg_start = self.span();
+                    let moves = self.eat_comprehension_move();
+                    if moves || !self.at(")") {
+                        let first = self.call_arg();
+                        self.in_clause = outer;
+                        let first = first?;
+                        if self.at_kw("for") && matches!(first.kind, ExprKind::DotClosure(_)) {
+                            return Err(Diag::new(
+                                "the element of a comprehension cannot be a `.name` shorthand",
+                                first.span,
+                            )
+                            .with_help("name the variable: `(w.len() for w in words)`"));
+                        }
+                        if self.at_kw("for") {
+                            // `f(x * x for x in xs)`: the only argument.
+                            let comprehension = self.comprehension(first, moves, arg_start)?;
+                            if self.at(",") {
+                                return Err(Diag::new(
+                                    "a comprehension without parentheses is the only argument of its call",
+                                    comprehension.span,
+                                )
+                                .with_help("to pass more arguments, put the comprehension in parentheses"));
+                            }
+                            args.push(comprehension);
+                        } else if moves {
+                            return self.err(format!(
+                                "expected `for` after the element of a comprehension, found {}",
+                                self.describe()
+                            ));
+                        } else {
+                            args.push(first);
+                            if self.eat(";") {
+                                semi = true;
+                            } else if !self.at(")") {
+                                self.expect(",")?;
+                            }
+                        }
+                    }
+                    self.in_clause = outer;
                     while !self.at(")") {
-                        args.push(self.expr()?);
+                        args.push(self.call_arg()?);
                         if self.eat(";") {
                             semi = true;
                             continue;
@@ -302,6 +454,7 @@ impl Parser {
                         }
                     }
                     self.expect(")")?;
+                    self.in_header = outer_header;
                     e = self.mk(ExprKind::Call { callee: Box::new(e), args, semi }, start);
                 }
                 Tok::Punct("[") => {
@@ -318,7 +471,14 @@ impl Parser {
                     self.bump();
                     e = self.mk(ExprKind::Try(Box::new(e)), start);
                 }
-                Tok::Punct("{") if is_struct_path(&e) => {
+                // A name that reads as a type, or any path when what is in
+                // the braces can only be the fields of a struct.
+                // In the head of a `match`, `{}` says there are no arms.
+                Tok::Punct("{")
+                    if !(self.in_header && self.at_n(1, "}"))
+                        && (is_struct_path(&e, &self.declared_types)
+                            || (is_path_like(&e) && self.struct_fields_follow())) =>
+                {
                     e = self.struct_literal(e, start)?;
                 }
                 Tok::MacroBang if is_path_like(&e) => {
@@ -342,7 +502,11 @@ impl Parser {
         if !is_path_like(base) && !matches!(base.kind, ExprKind::Field { .. }) {
             return Ok(None);
         }
-        if is_type_name(name) || name == "Self" {
+        // An element of a constant, whatever its name looks like.
+        if matches!(base.kind, ExprKind::Ident(_)) && self.declared_values.contains(name) {
+            return Ok(None);
+        }
+        if self.names_type(name) || name == "Self" {
             return Ok(Some(self.generic_args()?));
         }
         if is_all_caps(name) {
@@ -350,11 +514,23 @@ impl Parser {
         }
         let save = self.pos;
         if let Ok(args) = self.generic_args()
-            && self.at("(") && args.iter().all(arg_type_like) {
+            && self.at("(") && args.iter().all(|a| arg_type_like(a, &|n| self.names_type(n))) {
                 return Ok(Some(args));
             }
         self.pos = save;
         Ok(None)
+    }
+
+    /// Whether the `{` here starts `{}`, `{ ..base }`, `{ name: value }` or
+    /// `{ name, ... }`. Blocks are indented in Rustim, so braces after a
+    /// path that hold this are a struct literal whatever the path's
+    /// spelling: `libc.timeval { tv_sec: 0, tv_usec: 0 }`, `RGB { r, g, b }`.
+    fn struct_fields_follow(&self) -> bool {
+        match self.peek_at(1) {
+            Tok::Punct("}" | "..") | Tok::Attr { .. } => true,
+            Tok::Ident(_) | Tok::Num(_) => matches!(self.peek_at(2), Tok::Punct(":" | "," | "}")),
+            _ => false,
+        }
     }
 
     fn struct_literal(&mut self, path: Expr, start: Span) -> PResult<Expr> {
@@ -371,6 +547,7 @@ impl Parser {
                 }
                 break;
             }
+            let meta = self.meta();
             let name = match self.peek().clone() {
                 Tok::Num(n) => {
                     self.bump();
@@ -379,7 +556,7 @@ impl Parser {
                 _ => self.ident()?,
             };
             let value = if self.eat(":") { Some(self.expr()?) } else { None };
-            fields.push((name, value));
+            fields.push(FieldInit { meta, name, value });
             // A field whose value ended with an indented block needs no comma.
             if !self.eat(",") && !self.after_block() {
                 break;
@@ -400,10 +577,12 @@ impl Parser {
                 let close = if open == "(" { ")" } else { "]" };
                 let mut args = Vec::new();
                 let mut seps = Vec::new();
+                let raw_form = |d: Diag| match d.help {
+                    Some(_) => d,
+                    None => d.with_help("macro arguments that are not expressions need the raw form: `name! { ... }`"),
+                };
                 while !self.at(close) {
-                    let arg = self.expr().map_err(|d| {
-                        d.with_help("macro arguments that are not expressions need the raw form: `name! { ... }`")
-                    })?;
+                    let arg = self.expr().map_err(raw_form)?;
                     args.push(arg);
                     if self.eat(",") {
                         seps.push(',');
@@ -413,7 +592,7 @@ impl Parser {
                         break;
                     }
                 }
-                self.expect(close)?;
+                self.expect(close).map_err(raw_form)?;
                 Ok(MacroBody::Args { open: open.chars().next().unwrap(), args, seps })
             }
             _ => self.err("expected macro arguments"),
@@ -521,19 +700,15 @@ impl Parser {
                 if self.eat(")") {
                     return Ok(self.mk(ExprKind::Tuple(Vec::new()), start));
                 }
-                let first = self.expr()?;
-                if self.eat(")") {
-                    return Ok(self.mk(ExprKind::Paren(Box::new(first)), start));
-                }
-                let mut items = vec![first];
-                while self.eat(",") {
-                    if self.at(")") {
-                        break;
-                    }
-                    items.push(self.expr()?);
-                }
-                self.expect(")")?;
-                Ok(self.mk(ExprKind::Tuple(items), start))
+                let outer = std::mem::replace(&mut self.in_clause, false);
+                let outer_header = std::mem::replace(&mut self.in_header, false);
+                let moves = self.eat_comprehension_move();
+                let first = self.expr();
+                self.in_clause = outer;
+                let first = first?;
+                let rest = self.paren_rest(first, moves, start);
+                self.in_header = outer_header;
+                rest
             }
             Tok::Punct("[") => {
                 self.bump();
@@ -567,8 +742,135 @@ impl Parser {
                 self.loop_expr(Some(label))
             }
             Tok::Ident(name) => self.keyword_or_ident(name, start),
+            // The parameter of a `.name` shorthand. The dot itself is left
+            // for the member access that follows.
+            Tok::Punct(".") if self.in_dot => Ok(Expr { kind: ExprKind::It, span: Span::new(start.start, start.start) }),
+            Tok::Punct(".") => Err(Diag::new("expected an expression, found `.`", start).with_help(
+                "the `.name` shorthand for a closure is written at the start of a call argument: `f(.name)`; elsewhere write `x => x.name`",
+            )),
+            // A line indented more than the one above it, which opens no block.
+            Tok::Indent => Err(Diag::new("unexpected indentation", start)
+                .with_help("this line is indented more than the line above, which does not open a block")),
             _ => self.err(format!("expected an expression, found {}", self.describe())),
         }
+    }
+
+    /// What follows the first expression inside parentheses: the clauses of
+    /// a comprehension, the closing parenthesis, or the rest of a tuple.
+    fn paren_rest(&mut self, first: Expr, moves: bool, start: Span) -> PResult<Expr> {
+        if self.at_kw("for") {
+            let comprehension = self.comprehension(first, moves, start)?;
+            self.expect(")")?;
+            return Ok(comprehension);
+        }
+        if moves {
+            return self.err(format!("expected `for` after the element of a comprehension, found {}", self.describe()));
+        }
+        if self.eat(")") {
+            return Ok(self.mk(ExprKind::Paren(Box::new(first)), start));
+        }
+        let mut items = vec![first];
+        while self.eat(",") {
+            if self.at(")") {
+                break;
+            }
+            items.push(self.expr()?);
+        }
+        self.expect(")")?;
+        Ok(self.mk(ExprKind::Tuple(items), start))
+    }
+
+    /// Whether a closure follows a call, or a function's name, on the same
+    /// line: `route("/users") req => ...`, `thread.spawn move () => ...`.
+    fn trailing_closure_follows(&mut self, e: &Expr) -> bool {
+        let call = matches!(e.kind, ExprKind::Call { semi: false, .. });
+        let name = matches!(e.kind, ExprKind::Ident(_) | ExprKind::Field { .. } | ExprKind::PathSeg { .. });
+        if !(call || name) || self.pos == 0 {
+            return false;
+        }
+        let before = self.toks[self.pos - 1].span.end.saturating_sub(1);
+        if self.line_of(before) != self.line_of(self.span().start) {
+            return false;
+        }
+        match self.peek() {
+            Tok::Ident(s) if s == "move" => {
+                self.pos += 1;
+                let closure = (matches!(self.peek(), Tok::Ident(_)) && self.at_n(1, "=>"))
+                    || (self.at("(") && self.paren_is_closure());
+                self.pos -= 1;
+                closure
+            }
+            Tok::Ident(s) if !KEYWORDS.contains(&s.as_str()) => self.at_n(1, "=>"),
+            // After a name, `(` opens the arguments. After a call it can
+            // only be a closure's parameters.
+            Tok::Punct("(") => call && self.paren_is_closure(),
+            _ => false,
+        }
+    }
+
+    /// Parse the closure that follows `e` and make it the last argument.
+    fn trailing_closure(&mut self, e: Expr, start: Span) -> PResult<Expr> {
+        if self.in_header {
+            return Err(Diag::new(
+                "a trailing closure cannot be used in the head of `if`, `while`, `for` or `match`",
+                self.span(),
+            )
+            .with_help("pass the closure in parentheses: `f(x => ...)`"));
+        }
+        let head = self.pos;
+        let closure = if self.eat_kw("move") { self.closure("move ".into())? } else { self.closure(String::new())? };
+        self.check_closure_fits(head)?;
+        let kind = match e.kind {
+            ExprKind::Call { callee, mut args, semi } => {
+                args.push(closure);
+                ExprKind::Call { callee, args, semi }
+            }
+            kind => ExprKind::Call { callee: Box::new(Expr { kind, span: e.span }), args: vec![closure], semi: false },
+        };
+        Ok(self.mk(kind, start))
+    }
+
+    /// A trailing closure is the end of its statement. Its body is an
+    /// indented block, or an expression that stays on the line; a body that
+    /// went on over further lines would swallow whatever was meant to
+    /// follow the call.
+    fn check_closure_fits(&self, head: usize) -> PResult<()> {
+        let mut depth = 0usize;
+        let mut arrow = None;
+        for i in head..self.pos {
+            match &self.toks[i].tok {
+                Tok::Punct("(" | "[" | "{") => depth += 1,
+                Tok::Punct(")" | "]" | "}") => depth = depth.saturating_sub(1),
+                Tok::Punct("=>") if depth == 0 && arrow.is_none() => {
+                    if matches!(self.toks.get(i + 1).map(|t| &t.tok), Some(Tok::Newline)) {
+                        return Ok(());
+                    }
+                    arrow = Some(self.line_of(self.toks[i].span.start));
+                }
+                Tok::Newline | Tok::Indent | Tok::Dedent => {}
+                _ if depth == 0 && arrow.is_some_and(|line| self.line_of(self.toks[i].span.start) > line) => {
+                    return Err(Diag::new("a trailing closure with a one-line body ends on that line", self.toks[i].span)
+                        .with_help(
+                            "put the body in an indented block after `=>`, or pass the closure in parentheses to go on after the call",
+                        ));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// One argument of a call. An argument that starts with `.` is a closure
+    /// of one parameter: `.name.len()` is `x => x.name.len()`.
+    fn call_arg(&mut self) -> PResult<Expr> {
+        if !self.at(".") {
+            return self.expr();
+        }
+        let start = self.span();
+        let outer = std::mem::replace(&mut self.in_dot, true);
+        let body = self.expr();
+        self.in_dot = outer;
+        Ok(self.mk(ExprKind::DotClosure(Box::new(body?)), start))
     }
 
     fn keyword_or_ident(&mut self, name: String, start: Span) -> PResult<Expr> {
@@ -672,9 +974,15 @@ impl Parser {
     }
 
     fn if_expr(&mut self) -> PResult<Expr> {
+        let _held = self.deeper_by(1)?;
         let start = self.span();
         self.expect_kw("if")?;
-        let cond = self.binary(0)?;
+        let cond_start = self.span();
+        let outer_header = std::mem::replace(&mut self.in_header, true);
+        let cond = self.binary(0);
+        let cond = cond.and_then(|e| self.pipes(e, cond_start));
+        self.in_header = outer_header;
+        let cond = cond?;
         let then;
         let has_else;
         if self.eat_kw("then") {
@@ -704,7 +1012,18 @@ impl Parser {
     fn match_expr(&mut self) -> PResult<Expr> {
         let start = self.span();
         self.expect_kw("match")?;
-        let scrutinee = self.binary(0)?;
+        let scrutinee_start = self.span();
+        let outer_header = std::mem::replace(&mut self.in_header, true);
+        let scrutinee = self.binary(0);
+        let scrutinee = scrutinee.and_then(|e| self.pipes(e, scrutinee_start));
+        self.in_header = outer_header;
+        let scrutinee = scrutinee?;
+        // `match never {}`: nothing can get here, so there are no arms.
+        if self.at("{") && self.at_n(1, "}") {
+            self.bump();
+            self.bump();
+            return Ok(self.mk(ExprKind::Match { scrutinee: Box::new(scrutinee), arms: Vec::new() }, start));
+        }
         if !self.at_block() {
             return self.err(format!("expected indented match arms, found {}", self.describe()));
         }
@@ -753,7 +1072,12 @@ impl Parser {
 
     fn loop_inner(&mut self, label: Option<String>, start: Span) -> PResult<Expr> {
         if self.eat_kw("while") {
-            let cond = self.binary(0)?;
+            let cond_start = self.span();
+            let outer_header = std::mem::replace(&mut self.in_header, true);
+            let cond = self.binary(0);
+            let cond = cond.and_then(|e| self.pipes(e, cond_start));
+            self.in_header = outer_header;
+            let cond = cond?;
             let body = self.block()?;
             Ok(self.mk(ExprKind::While { label, cond: Box::new(cond), body }, start))
         } else if self.eat_kw("loop") {
@@ -767,7 +1091,12 @@ impl Parser {
             self.expect_kw("for")?;
             let pat = self.pattern()?;
             self.expect_kw("in")?;
-            let iter = self.range()?;
+            let iter_start = self.span();
+            let outer_header = std::mem::replace(&mut self.in_header, true);
+            let iter = self.range();
+            let iter = iter.and_then(|e| self.pipes(e, iter_start));
+            self.in_header = outer_header;
+            let iter = iter?;
             let body = self.block()?;
             Ok(self.mk(ExprKind::For { label, pat, iter: Box::new(iter), body }, start))
         }

@@ -139,6 +139,21 @@ fn strings_and_raw_text_are_left_alone() {
 }
 
 #[test]
+fn a_string_in_a_raw_block_keeps_its_text_when_the_block_moves() {
+    // The block is too deep. Its string has a line deeper than the block,
+    // a line of spaces only, and a line to the left of the block.
+    let src = "fn message() -> &static str\n      rust\n          let text = \"first\n            second\n        \nthird\";\n      text\n";
+    let want = "fn message() -> &static str\n  rust\n    let text = \"first\n      second\n    \n    third\";\n  text\n";
+    let out = format(src).unwrap();
+    assert_eq!(out, want);
+    assert_eq!(format(&out).unwrap(), out);
+    // The Rust that comes out is the same before and after.
+    let rust = |text: &str| rustim::compile(text).unwrap().rust;
+    assert_eq!(rust(src), rust(&out));
+    assert!(rust(&out).contains("\"first\n  second\n\nthird\""), "{}", rust(&out));
+}
+
+#[test]
 fn aligned_where_clauses_keep_their_alignment() {
     let src = "fn f[T, U](t: T, u: U) -> String\n    where T: Display,\n          U: Debug\n    todo()\n";
     assert_eq!(format(src).unwrap(), "fn f[T, U](t: T, u: U) -> String\n  where T: Display,\n        U: Debug\n  todo()\n");
@@ -163,7 +178,12 @@ fn formatting_undoes_reindentation() {
         let lexed = lex_full(&src).unwrap();
         // Doubling the indentation would change text inside multi-line
         // strings and raw blocks, so those files are skipped here.
-        let multi_line = lexed.toks.iter().any(|t| matches!(&t.tok, Tok::Str { raw, .. } if raw.contains('\n')));
+        // The same goes for an attribute whose arguments run over lines.
+        let multi_line = lexed.toks.iter().any(|t| match &t.tok {
+            Tok::Str { raw, .. } => raw.contains('\n'),
+            Tok::Attr { text, .. } => text.contains('\n'),
+            _ => false,
+        });
         // Continuation lines aligned to a column do not survive it either.
         let aligned = src.contains("\n        U: ");
         if multi_line || aligned || !lexed.raw_blocks.is_empty() {
@@ -192,7 +212,116 @@ fn blocks_inside_brackets_are_indented_from_their_line() {
 }
 
 #[test]
+fn long_lines_are_wrapped() {
+    let long = r#"fn register(router: &mut Router, database: &Database, configuration: &Configuration, logger: &Logger) -> Handle ! Error
+  let names = users.iter().filter(u => u.active and u.age >= 18).map(u => u.name.clone()).collect[Vec[_]]()
+  let report = raw_input |> clean_whitespace |> parse_document(options)? |> validate_against(schema) |> render(theme)
+  let adults = vec(format_name(user.first_name, user.last_name) for user in &registered_users if user.age >= 18)
+  let point = Some(Rectangle { top_left: Point { x: 0.0, y: 0.0 }, bottom_right: Point { x: 100.0, y: 200.0 } })
+  let area = first_rectangle.width * first_rectangle.height + second_rectangle.width * second_rectangle.height
+  if first_condition_holds(alpha, beta) and second_condition_holds(gamma) and third_condition_holds(delta, epsilon)
+    go()
+  for user in registered_users.iter().filter(u => u.active).map(u => u.profile()).filter(p => p.visible).take(9)
+    show(user)
+  println("one long string is a single token, so there is nowhere to break it and the line stays: {names:?}")
+  let x = short(a).unwrap_or_else(e => panic("a comment at the end keeps a line as it is: {e} {report}"))  // note
+"#;
+    let wrapped = r#"fn register(
+  router: &mut Router,
+  database: &Database,
+  configuration: &Configuration,
+  logger: &Logger
+) -> Handle ! Error
+  let names = users
+    .iter()
+    .filter(u => u.active and u.age >= 18)
+    .map(u => u.name.clone())
+    .collect[Vec[_]]()
+  let report = raw_input
+    |> clean_whitespace
+    |> parse_document(options)?
+    |> validate_against(schema)
+    |> render(theme)
+  let adults = vec(
+    format_name(user.first_name, user.last_name)
+    for user in &registered_users
+    if user.age >= 18
+  )
+  let point = Some(Rectangle {
+    top_left: Point { x: 0.0, y: 0.0 },
+    bottom_right: Point { x: 100.0, y: 200.0 }
+  })
+  let area = first_rectangle.width * first_rectangle.height +
+    second_rectangle.width * second_rectangle.height
+  if first_condition_holds(alpha, beta)
+      and second_condition_holds(gamma)
+      and third_condition_holds(delta, epsilon)
+    go()
+  for user in registered_users
+      .iter()
+      .filter(u => u.active)
+      .map(u => u.profile())
+      .filter(p => p.visible)
+      .take(9)
+    show(user)
+  println("one long string is a single token, so there is nowhere to break it and the line stays: {names:?}")
+  let x = short(a).unwrap_or_else(e => panic("a comment at the end keeps a line as it is: {e} {report}"))  // note
+"#;
+    assert_eq!(format(long).unwrap(), wrapped);
+    assert_eq!(format(wrapped).unwrap(), wrapped, "wrapping is stable");
+    // The program is the same one.
+    assert_eq!(rustim::compile(long).unwrap().rust, rustim::compile(wrapped).unwrap().rust);
+}
+
+#[test]
+fn lines_are_wrapped_again_when_one_break_is_not_enough() {
+    let long = "fn f()\n  let v = outer_function(first_argument.method_one().method_two(), inner_function(alpha_value, beta_value, gamma_value, delta_value, epsilon_value, zeta_value, eta_value))\n";
+    let wrapped = "fn f()\n  let v = outer_function(\n    first_argument.method_one().method_two(),\n    inner_function(\n      alpha_value,\n      beta_value,\n      gamma_value,\n      delta_value,\n      epsilon_value,\n      zeta_value,\n      eta_value\n    )\n  )\n";
+    assert_eq!(format(long).unwrap(), wrapped);
+    assert_eq!(format(wrapped).unwrap(), wrapped);
+}
+
+#[test]
 fn syntax_errors_are_reported_not_formatted() {
     assert!(format("fn main()\n\tlet x = 1\n").is_err());
     assert!(format("fn main()\n  foo(1\n").is_err());
+}
+
+/// Formatting what is formatted changes nothing. These three were found by
+/// the fuzz test (`tests/fuzz.rs`).
+fn stable(src: &str) -> String {
+    let once = format(src).unwrap();
+    assert_eq!(format(&once).unwrap(), once, "the second run changed:\n{once}");
+    once
+}
+
+#[test]
+fn a_comment_deeper_than_everything_around_it_goes_with_the_code_after_it() {
+    let src = "fn pick(items: &[i64], at: usize) -> i64\n      // Deeper than the body.\n\n  items[at]\n";
+    assert_eq!(stable(src), "fn pick(items: &[i64], at: usize) -> i64\n  // Deeper than the body.\n\n  items[at]\n");
+    // A comment that closes the block above it still does.
+    let src = "fn f()\n  if a\n    b()\n    // of the if\n  c()\n";
+    assert_eq!(stable(src), src);
+}
+
+#[test]
+fn a_comment_after_a_macro_with_a_body_keeps_its_two_spaces() {
+    let src = "fn f()\n  html!     // the page\n    <p>hi</p>\n";
+    assert_eq!(stable(src), "fn f()\n  html!  // the page\n    <p>hi</p>\n");
+    assert_eq!(stable("fn f()\n  html!//! odd\n    <p>hi</p>\n"), "fn f()\n  html!  //! odd\n    <p>hi</p>\n");
+}
+
+#[test]
+fn a_stray_carriage_return_starts_the_indentation_again() {
+    let src = "mod m\n  trait A\n\r    fn a(self)\n  fn u() = 1\n\n// last\n";
+    assert_eq!(stable(src), "mod m\n  trait A\n    fn a(self)\n  fn u() = 1\n\n// last\n");
+}
+
+/// Found by the fuzz test: a line of raw text is measured as the lexer
+/// takes it, with a carriage return as part of its text.
+#[test]
+fn a_carriage_return_in_raw_text_is_text() {
+    let src = "rust\n \r macro_rules! twice {\n      ($e:expr) => { $e };\n  }\n";
+    let once = stable(src);
+    assert_eq!(once, "rust\n  \r macro_rules! twice {\n       ($e:expr) => { $e };\n   }\n");
 }

@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The compiler, the tool and the tree-sitter grammar, on the three
+  # systems. The end-to-end tests build every example with cargo, so they
+  # need the network for the dependencies of the `json` example.
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup update stable
+          rustup default stable
+          rustup component add clippy rust-analyzer
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ matrix.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+      - name: Tests
+        run: cargo test --workspace
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  # What is only meaningful in an optimized build: the speed (100,000
+  # lines in under a second) and a longer run of the fuzz test.
+  release:
+    name: speed and fuzz
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup update stable
+          rustup default stable
+      - name: Speed
+        run: cargo test --release -p rustim --test speed -- --nocapture
+      - name: Fuzz
+        run: cargo test --release -p rustim --test fuzz
+        env:
+          RIM_FUZZ: 300000
+      - name: Failing fuzz cases
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-cases
+          path: target/fuzz
+
+  # The editors: the corpus and highlighting tests of the tree-sitter
+  # grammar, and the VS Code extension in a real VS Code.
+  editors:
+    name: editors
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup update stable
+          rustup default stable
+          rustup component add rust-analyzer
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The generated parser is the grammar's
+        working-directory: editors/tree-sitter-rustim
+        run: |
+          npx --yes tree-sitter-cli@0.26.3 generate
+          git diff --exit-code -- src
+      - name: Tree-sitter tests
+        working-directory: editors/tree-sitter-rustim
+        run: npx --yes tree-sitter-cli@0.26.3 test
+      - name: Build rim
+        run: cargo build -p rim
+      - name: VS Code
+        run: |
+          curl -fsSL "https://update.code.visualstudio.com/latest/linux-x64/stable" -o "$RUNNER_TEMP/vscode.tar.gz"
+          mkdir "$RUNNER_TEMP/vscode"
+          tar -xzf "$RUNNER_TEMP/vscode.tar.gz" -C "$RUNNER_TEMP/vscode" --strip-components=1
+          echo "VSCODE=$RUNNER_TEMP/vscode/code" >> "$GITHUB_ENV"
+      - name: The extension in VS Code
+        working-directory: editors/vscode
+        run: |
+          npm ci
+          xvfb-run -a npm test

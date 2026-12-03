@@ -1,0 +1,476 @@
+====================
+Closures
+====================
+
+let a = xs.map(x => x + 1)
+let b = xs.fold(0, (acc, x: i32) => acc + x)
+let c = move () => done()
+let d = () -> u8 ! String => Ok(1)
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (field_expression
+        (identifier)
+        (identifier))
+      (arguments
+        (closure_expression
+          (identifier)
+          (binary_expression
+            (identifier)
+            (integer_literal))))))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (field_expression
+        (identifier)
+        (identifier))
+      (arguments
+        (integer_literal)
+        (closure_expression
+          (tuple_expression
+            (identifier)
+            (typed_parameter
+              (identifier)
+              (identifier)))
+          (binary_expression
+            (identifier)
+            (identifier))))))
+  (let_declaration
+    (identifier)
+    (closure_expression
+      (unit_expression)
+      (call_expression
+        (identifier)
+        (arguments))))
+  (let_declaration
+    (identifier)
+    (closure_expression
+      (unit_expression)
+      (result_type
+        (identifier)
+        (identifier))
+      (call_expression
+        (identifier)
+        (arguments
+          (integer_literal))))))
+
+====================
+Trailing closures and dot closures
+====================
+
+app.get("/users") req =>
+  db.find(req.id)
+names.sort_by_key(.len())
+let adults = users.iter().filter(.age >= 18 and .active)
+
+---
+
+(source_file
+  (trailing_closure_call
+    (call_expression
+      (field_expression
+        (identifier)
+        (identifier))
+      (arguments
+        (string_literal)))
+    (closure_expression
+      (identifier)
+      (block
+        (call_expression
+          (field_expression
+            (identifier)
+            (identifier))
+          (arguments
+            (field_expression
+              (identifier)
+              (identifier)))))))
+  (call_expression
+    (field_expression
+      (identifier)
+      (identifier))
+    (arguments
+      (call_expression
+        (implicit_field_expression
+          (identifier))
+        (arguments))))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (field_expression
+        (call_expression
+          (field_expression
+            (identifier)
+            (identifier))
+          (arguments))
+        (identifier))
+      (arguments
+        (binary_expression
+          (binary_expression
+            (implicit_field_expression
+              (identifier))
+            (integer_literal))
+          (implicit_field_expression
+            (identifier)))))))
+
+====================
+Pipes
+====================
+
+let config = raw |> clean |> Config.load(env)?
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (identifier))
+      (try_expression
+        (call_expression
+          (field_expression
+            (identifier)
+            (identifier))
+          (arguments
+            (identifier)))))))
+
+====================
+Comprehensions
+====================
+
+let names = vec(u.name.clone() for u in &users if u.age >= 18)
+let total = (o.price * o.qty for o in &orders).sum[f64]()
+let evens = (x for x in 1.. if x % 2 == 0).take(3)
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (comprehension_body
+          (call_expression
+            (field_expression
+              (field_expression
+                (identifier)
+                (identifier))
+              (identifier))
+            (arguments))
+          (for_clause
+            (identifier)
+            (reference_expression
+              (identifier))
+            (if_clause
+              (binary_expression
+                (field_expression
+                  (identifier)
+                  (identifier))
+                (integer_literal))))))))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (index_expression
+        (field_expression
+          (comprehension
+            (comprehension_body
+              (binary_expression
+                (field_expression
+                  (identifier)
+                  (identifier))
+                (field_expression
+                  (identifier)
+                  (identifier)))
+              (for_clause
+                (identifier)
+                (reference_expression
+                  (identifier)))))
+          (identifier))
+        (identifier))
+      (arguments)))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (field_expression
+        (comprehension
+          (comprehension_body
+            (identifier)
+            (for_clause
+              (identifier)
+              (range_expression
+                (integer_literal))
+              (if_clause
+                (binary_expression
+                  (binary_expression
+                    (identifier)
+                    (integer_literal))
+                  (integer_literal))))))
+        (identifier))
+      (arguments
+        (integer_literal)))))
+
+====================
+Match
+====================
+
+match shape
+  Shape.Circle(r) if r > 0.0 -> area(r)
+  Shape.Rect { w, h } -> w * h
+  1 | 2 -> 0.0
+  n @ 3..=9 -> n as f64
+  _ ->
+    log("other")
+    0.0
+
+---
+
+(source_file
+  (match_expression
+    (identifier)
+    (match_block
+      (match_arm
+        (tuple_struct_pattern
+          (pattern_path
+            (identifier)
+            (identifier))
+          (identifier))
+        (binary_expression
+          (identifier)
+          (float_literal))
+        (call_expression
+          (identifier)
+          (arguments
+            (identifier))))
+      (match_arm
+        (struct_pattern
+          (pattern_path
+            (identifier)
+            (identifier))
+          (field_pattern
+            (identifier))
+          (field_pattern
+            (identifier)))
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (match_arm
+        (or_pattern
+          (integer_literal)
+          (integer_literal))
+        (float_literal))
+      (match_arm
+        (captured_pattern
+          (identifier)
+          (range_pattern
+            (integer_literal)
+            (integer_literal)))
+        (cast_expression
+          (identifier)
+          (identifier)))
+      (match_arm
+        (block
+          (call_expression
+            (identifier)
+            (arguments
+              (string_literal)))
+          (float_literal))))))
+
+====================
+Loops and labels
+====================
+
+outer: for i in 0..n
+  while let Some(x) = it.next() and x > 0
+    if x == i
+      break outer
+    continue
+loop
+  break 1
+
+---
+
+(source_file
+  (for_expression
+    (identifier)
+    (identifier)
+    (range_expression
+      (integer_literal)
+      (identifier))
+    (block
+      (while_expression
+        (let_chain
+          (let_condition
+            (tuple_struct_pattern
+              (identifier)
+              (identifier))
+            (call_expression
+              (field_expression
+                (identifier)
+                (identifier))
+              (arguments)))
+          (binary_expression
+            (identifier)
+            (integer_literal)))
+        (block
+          (if_expression
+            (binary_expression
+              (identifier)
+              (identifier))
+            (block
+              (break_expression
+                (identifier))))
+          (continue_expression)))))
+  (loop_expression
+    (block
+      (break_expression
+        (integer_literal)))))
+
+====================
+Strings
+====================
+
+let a = "plain"
+let b = f"{name}: {lookup("key")} {x:>8.2}"
+let c = r#"raw "quoted" text"#
+let d = b"bytes"
+let e = "{"
+let f = '"'
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (string_literal))
+  (let_declaration
+    (identifier)
+    (string_literal))
+  (let_declaration
+    (identifier)
+    (string_literal))
+  (let_declaration
+    (identifier)
+    (string_literal))
+  (let_declaration
+    (identifier)
+    (string_literal))
+  (let_declaration
+    (identifier)
+    (char_literal)))
+
+====================
+Generic arguments that are only types
+====================
+
+let a = size_of[*const u8]()
+let b = into[Box[dyn Error + Send]](e)
+let c = leak[&static str](s)
+let d = it.collect[Vec[u8] ! Error]()
+let e = Buf[{ N + 1 }].new()
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (index_expression
+        (identifier)
+        (pointer_type
+          (identifier)))
+      (arguments)))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (index_expression
+        (identifier)
+        (index_expression
+          (identifier)
+          (dyn_type
+            (bounds
+              (identifier)
+              (identifier)))))
+      (arguments
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (index_expression
+        (identifier)
+        (reference_type
+          (lifetime)
+          (identifier)))
+      (arguments
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (index_expression
+        (field_expression
+          (identifier)
+          (identifier))
+        (result_type
+          (index_expression
+            (identifier)
+            (identifier))
+          (identifier)))
+      (arguments)))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (field_expression
+        (index_expression
+          (identifier)
+          (const_argument
+            (binary_expression
+              (identifier)
+              (integer_literal))))
+        (identifier))
+      (arguments))))
+
+====================
+Let else, and conditions that bind
+====================
+
+let Some(x) = find() else
+  return None
+if let Ok(n) = parse(s) and n > 1
+  use_it(n)
+
+---
+
+(source_file
+  (let_declaration
+    (tuple_struct_pattern
+      (identifier)
+      (identifier))
+    (call_expression
+      (identifier)
+      (arguments))
+    (block
+      (return_expression
+        (identifier))))
+  (if_expression
+    (let_chain
+      (let_condition
+        (tuple_struct_pattern
+          (identifier)
+          (identifier))
+        (call_expression
+          (identifier)
+          (arguments
+            (identifier))))
+      (binary_expression
+        (identifier)
+        (integer_literal)))
+    (block
+      (call_expression
+        (identifier)
+        (arguments
+          (identifier))))))

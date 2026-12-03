@@ -98,6 +98,164 @@ pub mod inner {
         }
     }
 }
+/// Loud strings.
+pub trait Shout {
+    /// The text in capitals.
+    fn shout(&self) -> String;
+}
+impl Shout for str {
+    #[inline]
+    fn shout(&self) -> String {
+        format!("{}!", self.to_uppercase())
+    }
+}
+trait Minutes {
+    fn minutes(self) -> Duration;
+}
+impl Minutes for u64 {
+    fn minutes(self) -> Duration {
+        Duration::from_secs(self * 60)
+    }
+}
+trait Tally<T: Hash + Eq> {
+    fn tally(&self) -> HashMap<&T, usize>;
+}
+impl<T: Hash + Eq> Tally<T> for Vec<T> {
+    fn tally(&self) -> HashMap<&T, usize> {
+        let mut counts = HashMap::new();
+        for item in self {
+            *counts.entry(item).or_insert(0) += 1;
+        }
+        counts
+    }
+}
+unsafe trait Longest<'a, const N: usize = 4>: Sized
+where
+    Self: Copy,
+{
+    fn longest(self) -> Option<&'a str>;
+}
+unsafe impl<'a, const N: usize> Longest<'a, N> for &'a [&'a str; N]
+where
+    Self: Copy,
+{
+    fn longest(self) -> Option<&'a str> {
+        self.iter().copied().max_by_key(|s| s.len())
+    }
+}
+struct Vec2 {
+    x: f64,
+    y: f64,
+}
+impl core::ops::Add<Vec2> for Vec2 {
+    type Output = Vec2;
+    /// Adds two vectors.
+    fn add(self, other: Vec2) -> Vec2 {
+        Vec2::new(self.x + other.x, self.y + other.y)
+    }
+}
+impl core::ops::Add<&Vec2> for &Vec2 {
+    type Output = Vec2;
+    fn add(self, other: &Vec2) -> Vec2 {
+        Vec2::new(self.x + other.x, self.y + other.y)
+    }
+}
+impl core::ops::Neg for Vec2 {
+    type Output = Self;
+    fn neg(self) -> Self {
+        Self::new(-self.x, -self.y)
+    }
+}
+impl<S: Into<f64>> core::ops::Mul<S> for Vec2
+where
+    S: Copy,
+{
+    type Output = Vec2;
+    fn mul(self, k: S) -> Vec2 {
+        let k = k.into();
+        Vec2::new(self.x * k, self.y * k)
+    }
+}
+impl core::ops::AddAssign<Vec2> for Vec2 {
+    fn add_assign(&mut self, other: Vec2) {
+        self.x += other.x;
+    }
+}
+impl core::ops::Index<usize> for Vec2 {
+    type Output = f64;
+    fn index(&self, i: usize) -> &f64 {
+        if i == 0 { &self.x } else { &self.y }
+    }
+}
+impl core::ops::IndexMut<usize> for Vec2 {
+    fn index_mut(&mut self, i: usize) -> &mut f64 {
+        if i == 0 { &mut self.x } else { &mut self.y }
+    }
+}
+impl core::cmp::PartialEq<Vec2> for Vec2 {
+    fn eq(&self, other: &Vec2) -> bool {
+        self.x == other.x && self.y == other.y
+    }
+}
+impl Vec2 {
+    fn new(x: f64, y: f64) -> Vec2 {
+        Vec2 { x, y }
+    }
+}
+struct Flags(u8);
+impl core::ops::BitOr<Flags> for Flags {
+    type Output = Flags;
+    fn bitor(self, other: Flags) -> Flags {
+        Flags(self.0 | other.0)
+    }
+}
+impl core::ops::Not for Flags {
+    type Output = Flags;
+    fn not(self) -> Flags {
+        Flags(!self.0)
+    }
+}
+impl core::ops::ShlAssign<u32> for Flags {
+    fn shl_assign(&mut self, n: u32) {
+        self.0 <<= n;
+    }
+}
+impl<T, const W: usize> Grid<T, W> {
+    fn width(&self) -> usize {
+        W
+    }
+}
+impl<T, const W: usize> core::ops::Index<(usize, usize)> for Grid<T, W> {
+    type Output = T;
+    fn index(&self, (r, c): (usize, usize)) -> &T {
+        &self.cells[r * W + c]
+    }
+}
+/// Variants whose fields have docs or attributes take a line for each.
+pub enum Command {
+    Run {
+        /// The file to run.
+        #[arg(long)]
+        file: PathBuf,
+        release: bool,
+    },
+    Stop(
+        /// The exit code.
+        i32,
+    ),
+}
+pub struct Cursor<'a> {
+    text: &'a str,
+}
+impl<'a> Cursor<'a> {
+    fn rest(&'a self) -> &'a str {
+        self.text
+    }
+    fn advance(&'a mut self) -> &'a str {
+        self.text = &self.text[1..];
+        self.text
+    }
+}
 #[cfg(test)]
 mod rim_tests {
     #[allow(unused_imports)]

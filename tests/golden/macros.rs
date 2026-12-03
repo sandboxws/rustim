@@ -45,6 +45,12 @@ fn shadowed(dbg: u8) -> usize {
     let format = |x: u8| x + 1;
     print("mine") + format(dbg) as usize
 }
+fn quotes_in_interpolation(m: &HashMap<&str, u32>, s: &str) -> String {
+    println!("{:>4} {}", m.get("k").copied().unwrap_or(0), s.replace("{", "("));
+    println!("{}{}", "{", "}");
+    writeln!(out, "{} {}", s.split(':').count(), lookup("old")).unwrap();
+    format!("{} {}", s.trim_matches('"'), "a\"b")
+}
 fn third_party(x: u32, items: Vec<u32>) -> u32 {
     log::info!("x = {}", x);
     let v = smallvec::smallvec![1, 2, x];
@@ -78,4 +84,18 @@ fn inline_raw() -> u8 {
     let a = 1;
     let b: u8 = { a + 1 };
     b
+}
+fn local_macro() -> u8 {
+    macro_rules! two {
+        () => {
+            2
+        };
+    }
+    two!()
+}
+fn type_macros(
+    list: Punctuated<Expr, Token![,]>,
+    arrow: Option<Token![=>]>,
+) -> Vec<my::ty![u8]> {
+    vec![]
 }

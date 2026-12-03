@@ -53,6 +53,7 @@ impl Parser {
     }
 
     pub(super) fn item(&mut self) -> PResult<Item> {
+        let _held = self.deeper()?;
         let start = self.span();
         let meta = self.meta();
         let vis = self.vis()?;
@@ -256,9 +257,32 @@ impl Parser {
         result
     }
 
+    /// The name of an operator function: `fn +(...)`, `fn [](...)`,
+    /// `fn not(...)`.
+    fn operator_name(&mut self) -> PResult<Option<String>> {
+        let name = match self.peek() {
+            Tok::Punct("[") if self.at_n(1, "]") => {
+                self.bump();
+                "[]"
+            }
+            Tok::Ident(s) if s == "not" => "not",
+            Tok::Punct("<" | ">" | "<=" | ">=" | "!=") => {
+                return Err(Diag::new("a comparison cannot be defined as an operator function", self.span())
+                    .with_help("`fn ==` defines `==` and `!=`; for ordering, derive or implement `PartialOrd`"));
+            }
+            Tok::Punct(p) if crate::resolve::OPERATOR_NAMES.contains(p) => p,
+            _ => return Ok(None),
+        };
+        self.bump();
+        Ok(Some(name.to_string()))
+    }
+
     fn fn_decl(&mut self, qualifiers: String) -> PResult<FnDecl> {
         self.expect_kw("fn")?;
-        let name = self.ident()?;
+        let name = match self.operator_name()? {
+            Some(name) => name,
+            None => self.ident()?,
+        };
         // Lifetimes, labels and the body depth belong to this function alone.
         self.lifetimes.push(Vec::new());
         let outer_labels = std::mem::take(&mut self.labels);
@@ -305,6 +329,18 @@ impl Parser {
             return Ok(Param::Variadic);
         }
         let save = self.pos;
+        // `&a self`, `&a mut self`: the borrow of `self` with its lifetime named.
+        if self.at("&")
+            && let Some(Tok::Ident(lifetime)) = self.toks.get(self.pos + 1).map(|t| t.tok.clone())
+            && lifetime != "mut"
+            && lifetime != "self"
+        {
+            let mutable = self.kw_at(2, "mut") && self.kw_at(3, "self");
+            if mutable || self.kw_at(2, "self") {
+                self.pos += if mutable { 4 } else { 3 };
+                return Ok(Param::RefReceiver { lifetime, mutable });
+            }
+        }
         let own = self.at_kw("own") && (self.kw_at(1, "self") || self.kw_at(1, "mut"));
         if own {
             self.bump();
@@ -417,6 +453,13 @@ impl Parser {
         if self.at_kw("where") {
             generics.where_preds = self.where_clause()?;
         }
+        // `struct Empty {}` has braces and no fields, which is not the
+        // same type as `struct Empty`.
+        if matches!(fields, Fields::Unit) && self.at("{") && self.at_n(1, "}") {
+            self.bump();
+            self.bump();
+            fields = Fields::Named(Vec::new());
+        }
         let mut named = Vec::new();
         let mut members = Vec::new();
         if self.at_block() {
@@ -446,6 +489,9 @@ impl Parser {
         if !named.is_empty() {
             if matches!(fields, Fields::Tuple(_)) {
                 return self.err("a tuple struct cannot also have named fields");
+            }
+            if matches!(fields, Fields::Named(_)) {
+                return self.err("a struct written with `{}` has no fields");
             }
             fields = Fields::Named(named);
         }
@@ -524,11 +570,35 @@ impl Parser {
         let result = (|| -> PResult<TraitDecl> {
             let (name, mut generics) = self.type_header()?;
             let supertraits = if self.eat(":") { self.bounds()? } else { Vec::new() };
+            let target = if self.eat_kw("for") { Some(self.ty()?) } else { None };
             if self.at_kw("where") {
                 generics.where_preds = self.where_clause()?;
             }
             let items = self.item_block()?;
-            Ok(TraitDecl { qualifiers, name, generics, supertraits, items })
+            if target.is_some() {
+                // An extension trait is implemented on the spot, so every
+                // member is a function with a body.
+                for item in &items {
+                    match &item.kind {
+                        ItemKind::Fn(f) if f.body.is_some() => {}
+                        ItemKind::Fn(f) => {
+                            return Err(Diag::new(
+                                format!("`{}` needs a body: `trait {name} for ...` also implements the trait", f.name),
+                                item.span,
+                            )
+                            .with_help("give the function a body, or declare a plain `trait` and implement it separately"));
+                        }
+                        _ => {
+                            return Err(Diag::new(
+                                "a `trait ... for ...` holds only functions",
+                                item.span,
+                            )
+                            .with_help("for associated types or constants, declare a plain `trait` and implement it separately"));
+                        }
+                    }
+                }
+            }
+            Ok(TraitDecl { qualifiers, name, generics, supertraits, target, items })
         })();
         self.lifetimes.pop();
         result

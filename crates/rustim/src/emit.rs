@@ -4,7 +4,7 @@
 use crate::ast::*;
 use crate::lexer::{Comment, StrKind};
 use crate::parser::parse_expr_fragment;
-use crate::resolve::{Kind, Scopes, format_arg_index};
+use crate::resolve::{Kind, OPERATOR_NAMES, OperatorKind, Scopes, format_arg_index, operator};
 use crate::sourcemap::{Segment, SourceMap};
 use crate::span::{Diag, Span};
 
@@ -24,6 +24,22 @@ struct Emitter {
     /// Greater than zero while emitting an `if`/`while`/`match`/`for` head,
     /// where Rust needs struct literals wrapped in parentheses.
     cond_depth: usize,
+    /// Set while emitting an operator function that is implemented for a
+    /// reference to its type, where `Self` would not mean the type.
+    self_is_reference: bool,
+    /// Set while emitting the method of an operator's impl, whose name
+    /// (`not`) may look like an operator function's.
+    operator_method: bool,
+    /// Set inside a lazy comprehension, which is a closure: `?`, `.await`
+    /// and `return` there would not mean what they say.
+    in_lazy: bool,
+    /// Set inside a comprehension, whose loop the author cannot see: a bare
+    /// `break` or `continue` has nothing to refer to.
+    in_hidden_loop: bool,
+    /// The parameter names of the `.name` shorthand closures being emitted.
+    it_names: Vec<String>,
+    /// Every word of the source text, for choosing names it does not use.
+    words: std::collections::HashSet<String>,
     errors: Vec<Diag>,
     comments: Vec<Pending>,
     /// Offsets at which each source line starts, to find a position's column.
@@ -60,6 +76,16 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         segments: Vec::new(),
         scopes: Scopes::for_file(file),
         cond_depth: 0,
+        self_is_reference: false,
+        operator_method: false,
+        in_lazy: false,
+        in_hidden_loop: false,
+        it_names: Vec::new(),
+        words: src
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect(),
         errors: Vec::new(),
         comments: comments.into_iter().map(|comment| Pending { comment, state: State::Waiting }).collect(),
         line_starts,
@@ -70,6 +96,17 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         em.meta(m);
     }
     em.items(&file.items);
+    if let (Some(first), Some(last)) = (file.script.first(), file.script.last()) {
+        // A single-file program: its statements are `main`. `main` returns a
+        // result so that `?` works at the top level.
+        if !file.items.is_empty() {
+            em.blank_line();
+        }
+        em.fresh_line();
+        em.w("fn main() -> Result<(), Box<dyn std::error::Error>> ");
+        let body = Block { stmts: file.script.clone(), span: first.span.to(last.span) };
+        em.block_then(&body, Ctx::Unit, Some("Ok(())"));
+    }
     em.comments_before(usize::MAX);
     if let Some(d) = em.errors.into_iter().next() {
         return Err(d);
@@ -84,6 +121,10 @@ fn block_like(e: &Expr) -> bool {
         ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::While { .. } | ExprKind::Loop { .. } | ExprKind::For { .. } => true,
         ExprKind::Block { prefix, .. } => prefix.is_empty() || *prefix == "unsafe ",
         ExprKind::LabeledBlock { .. } => true,
+        // `macro_rules! name { ... }` is an item, wherever it stands.
+        ExprKind::MacroCall { path, body: MacroBody::Raw(_) } => {
+            matches!(&path.kind, ExprKind::Ident(name) if name.starts_with("macro_rules"))
+        }
         _ => false,
     }
 }
@@ -98,79 +139,17 @@ fn unparen(ty: &Type) -> &Type {
 /// For each line of a piece of Rust source, whether the line starts inside a
 /// string literal that began on an earlier line.
 fn lines_inside_strings(text: &str) -> Vec<bool> {
-    let b = text.as_bytes();
-    let mut marks = vec![false];
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'\n' => marks.push(false),
-            b'/' if b.get(i + 1) == Some(&b'/') => {
-                while i + 1 < b.len() && b[i + 1] != b'\n' {
-                    i += 1;
-                }
-            }
-            b'/' if b.get(i + 1) == Some(&b'*') => {
-                let mut depth = 0;
-                while i < b.len() {
-                    if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
-                        depth += 1;
-                        i += 1;
-                    } else if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
-                        depth -= 1;
-                        i += 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    } else if b[i] == b'\n' {
-                        marks.push(false);
-                    }
-                    i += 1;
-                }
-            }
-            b'\'' => {
-                // A char literal ('a', '\n'); anything else is a lifetime.
-                if b.get(i + 1) == Some(&b'\\') {
-                    i += 2;
-                    while i < b.len() && b[i] != b'\'' && b[i] != b'\n' {
-                        i += 1;
-                    }
-                } else if let Some(c) = text[i + 1..].chars().next()
-                    && b.get(i + 1 + c.len_utf8()) == Some(&b'\'')
-                {
-                    i += 1 + c.len_utf8();
-                }
-            }
-            b'"' => {
-                // Count the `#`s of a raw string: r"..", r#".."#, br##".."##.
-                let mut hashes = 0;
-                while i > hashes && b[i - 1 - hashes] == b'#' {
-                    hashes += 1;
-                }
-                let raw = i > hashes && b[i - 1 - hashes] == b'r';
-                let hashes = if raw { hashes } else { 0 };
-                i += 1;
-                while i < b.len() {
-                    match b[i] {
-                        b'\\' if !raw => i += 1,
-                        b'"' if b[i + 1..].iter().take(hashes).filter(|&&c| c == b'#').count() == hashes => break,
-                        b'\n' => marks.push(true),
-                        _ => {}
-                    }
-                    i += 1;
-                }
-                i += hashes;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    marks
+    let mut scan = crate::lexer::StringLines::default();
+    text.lines()
+        .map(|line| {
+            let inside = scan.inside();
+            scan.line(line);
+            inside
+        })
+        .collect()
 }
 
 fn is_plain_capture(s: &str) -> bool {
-    if s == "self" {
-        return false;
-    }
     s.chars().all(|c| c.is_ascii_digit()) || s.chars().all(|c| c == '_' || c.is_alphanumeric())
 }
 
@@ -181,6 +160,17 @@ fn split_spec(content: &str) -> (&str, Option<&str>) {
     let mut i = 0;
     while i < b.len() {
         match b[i] {
+            b'\\' => i += 1,
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    if b[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            b'\'' if b.get(i + 2) == Some(&b'\'') => i += 2,
             b'(' | b'[' | b'{' => depth += 1,
             b')' | b']' | b'}' => depth -= 1,
             b':' if depth == 0 => {
@@ -195,6 +185,60 @@ fn split_spec(content: &str) -> (&str, Option<&str>) {
         i += 1;
     }
     (content, None)
+}
+
+/// The code inside `{...}` of a format string. A quote in it may be written
+/// as is, or `\"` as Rust would need; a string literal written as is keeps
+/// its own escapes.
+fn unescape_fragment(src: &str) -> String {
+    let mut out = String::new();
+    let mut chars = src.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'"') => {
+                chars.next();
+                out.push('"');
+            }
+            '"' => {
+                out.push('"');
+                while let Some(d) = chars.next() {
+                    out.push(d);
+                    if d == '\\' {
+                        out.extend(chars.next());
+                    } else if d == '"' {
+                        break;
+                    }
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// The const generic parameters an item declares.
+fn const_params(kind: &ItemKind) -> Vec<&str> {
+    let generics = match kind {
+        ItemKind::Fn(f) => &f.generics,
+        ItemKind::Struct(s) => &s.generics,
+        ItemKind::Enum(e) => &e.generics,
+        ItemKind::Trait(t) => &t.generics,
+        ItemKind::Impl(imp) => &imp.generics,
+        ItemKind::TypeAlias { generics, .. } => generics,
+        _ => return Vec::new(),
+    };
+    generics
+        .params
+        .iter()
+        .filter_map(|p| match p {
+            GenericParam::Const { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn is_operator_fn(item: &Item) -> bool {
+    matches!(&item.kind, ItemKind::Fn(f) if OPERATOR_NAMES.contains(&f.name.as_str()))
 }
 
 fn slug(name: &str) -> String {
@@ -406,6 +450,16 @@ impl Emitter {
         }
     }
 
+    /// An attribute or doc comment in the middle of a line. `///` would
+    /// take the rest of the line with it, so a doc comment is written as
+    /// the attribute it stands for.
+    fn meta_in_line(&mut self, m: &Meta) {
+        match m {
+            Meta::Doc { inner: false, text } => self.w(&format!("#[doc = {text:?}]")),
+            other => self.meta(other),
+        }
+    }
+
     fn metas(&mut self, meta: &[Meta]) {
         for m in meta {
             self.fresh_line();
@@ -495,6 +549,14 @@ impl Emitter {
         self.metas(&item.meta);
         self.fresh_line();
         let vis = if item.vis.is_empty() { String::new() } else { format!("{} ", item.vis) };
+        // A const parameter is a value for the whole item: `N.max(3)`.
+        let consts = const_params(&item.kind);
+        if !consts.is_empty() {
+            self.scopes.push();
+            for name in &consts {
+                self.scopes.declare(name);
+            }
+        }
         match &item.kind {
             ItemKind::Use(tree) => {
                 self.w(&vis);
@@ -538,7 +600,20 @@ impl Emitter {
                 self.nl();
                 self.w("}");
             }
-            ItemKind::Fn(f) => self.fn_decl(&vis, f),
+            ItemKind::Fn(f) => {
+                if std::mem::take(&mut self.operator_method) {
+                    // The method of an operator's impl.
+                } else if OPERATOR_NAMES.contains(&f.name.as_str()) {
+                    self.errors.push(
+                        Diag::new(
+                            format!("`fn {}` is an operator function, which belongs to a type", f.name),
+                            item.span,
+                        )
+                        .with_help("put it in the body of the type, or in an `impl Type` block"),
+                    );
+                }
+                self.fn_decl(&vis, f)
+            }
             ItemKind::Struct(s) => self.struct_decl(&vis, s),
             ItemKind::Enum(e) => self.enum_decl(&vis, e),
             ItemKind::Trait(t) => {
@@ -552,22 +627,41 @@ impl Emitter {
                     self.bounds(&t.supertraits);
                 }
                 self.where_clause(&t.generics.where_preds);
-                self.item_body(&t.items);
+                match &t.target {
+                    None => self.item_body(&t.items),
+                    Some(target) => self.extension(t, target),
+                }
             }
             ItemKind::Impl(imp) => {
-                self.w(&imp.qualifiers);
-                self.w("impl");
-                self.generic_params(&imp.generics.params);
-                self.w(" ");
-                if let Some(t) = &imp.trait_ {
-                    self.ty(t);
-                    self.w(" for ");
+                // Operator functions leave an `impl Type` block: each is an
+                // impl of its own trait.
+                let inherent = imp.trait_.is_none();
+                let (operators, plain): (Vec<&Item>, Vec<&Item>) =
+                    imp.items.iter().partition(|i| inherent && is_operator_fn(i));
+                if !plain.is_empty() || operators.is_empty() {
+                    self.w(&imp.qualifiers);
+                    self.w("impl");
+                    self.generic_params(&imp.generics.params);
+                    self.w(" ");
+                    if let Some(t) = &imp.trait_ {
+                        self.ty(t);
+                        self.w(" for ");
+                    }
+                    if let Some(t) = &imp.self_ty {
+                        self.ty(t);
+                    }
+                    self.where_clause(&imp.generics.where_preds);
+                    let plain: Vec<Item> = plain.into_iter().cloned().collect();
+                    self.item_body(&plain);
                 }
-                if let Some(t) = &imp.self_ty {
-                    self.ty(t);
+                if let Some(self_ty) = &imp.self_ty {
+                    for (i, item) in operators.iter().enumerate() {
+                        if i > 0 || self.out.len() > start {
+                            self.blank_line();
+                        }
+                        self.operator_impl(item, &imp.generics, &|s| s.ty(self_ty));
+                    }
                 }
-                self.where_clause(&imp.generics.where_preds);
-                self.item_body(&imp.items);
             }
             ItemKind::TypeAlias { name, generics, bounds, ty } => {
                 self.w(&vis);
@@ -618,7 +712,404 @@ impl Emitter {
                 }
             }
         }
+        if !consts.is_empty() {
+            self.scopes.pop();
+        }
         self.seg(start, item.span);
+    }
+
+    /// The rest of `trait Name for Type`: the trait's body, holding the
+    /// signatures, and then the impl for the type, holding the functions.
+    fn extension(&mut self, t: &TraitDecl, target: &Type) {
+        // Documentation belongs to the trait's functions. Other attributes
+        // (`@inline`) act on the code, which is in the impl.
+        let split = |want_docs: bool, with_body: bool| -> Vec<Item> {
+            t.items
+                .iter()
+                .map(|item| {
+                    let mut item = item.clone();
+                    item.meta.retain(|m| matches!(m, Meta::Doc { .. }) == want_docs);
+                    if let ItemKind::Fn(f) = &mut item.kind
+                        && !with_body
+                    {
+                        f.body = None;
+                    }
+                    item
+                })
+                .collect()
+        };
+        self.item_body(&split(true, false));
+        self.blank_line();
+        // An `unsafe trait` needs an `unsafe impl`.
+        self.w(&t.qualifiers);
+        self.w("impl");
+        let params: Vec<GenericParam> = t
+            .generics
+            .params
+            .iter()
+            .cloned()
+            .map(|p| match p {
+                // A default belongs to the declaration only.
+                GenericParam::Type { name, bounds, .. } => GenericParam::Type { name, bounds, default: None },
+                GenericParam::Const { name, ty, .. } => GenericParam::Const { name, ty, default: None },
+                p => p,
+            })
+            .collect();
+        self.generic_params(&params);
+        self.w(" ");
+        self.w(&t.name);
+        self.params_as_args(&params);
+        self.w(" for ");
+        self.ty(target);
+        self.where_clause(&t.generics.where_preds);
+        self.item_body(&split(false, true));
+    }
+
+    /// An operator function, as the impl of the trait it stands for:
+    /// `fn +(own self, other: T) -> R` is `impl Add<T> for Type`.
+    /// `outer` holds the generics of the type or impl block around it.
+    fn operator_impl(&mut self, item: &Item, outer: &Generics, self_ty: &dyn Fn(&mut Self)) {
+        let ItemKind::Fn(f) = &item.kind else { return };
+        let name = &f.name;
+        let fail = |s: &mut Self, message: String, help: &str| {
+            s.errors.push(Diag::new(message, item.span).with_help(help));
+        };
+        let Some((Param::Receiver { own, mutable, ty: None }, rest)) = f.params.split_first() else {
+            return fail(
+                self,
+                format!("`fn {name}` needs a receiver"),
+                "an operator function starts with `self`, `mut self` or `own self`",
+            );
+        };
+        let Some(op) = operator(name, rest.len()) else {
+            return fail(
+                self,
+                format!("`fn {name}` cannot take {} parameter(s) after the receiver", rest.len()),
+                "a binary operator takes one, and unary `-` and `not` take none",
+            );
+        };
+        if !item.vis.is_empty() {
+            return fail(
+                self,
+                format!("`fn {name}` cannot be `{}`", item.vis),
+                "an operator is as public as the types it works on; remove the visibility",
+            );
+        }
+        if !f.qualifiers.is_empty() {
+            return fail(self, format!("`fn {name}` cannot be `{}`", f.qualifiers.trim()), "remove the qualifier");
+        }
+        let other = match rest.first() {
+            Some(Param::Typed { ty, .. }) => Some(ty),
+            _ => None,
+        };
+        // The trait's argument, the `Output` type if it has one, the receiver
+        // as the trait's method takes it, and whether the trait is
+        // implemented for a reference to the type.
+        let mut trait_path = op.trait_path;
+        let mut method = op.method;
+        let (argument, output, receiver, by_ref) = match (op.kind, own, mutable) {
+            (OperatorKind::Binary | OperatorKind::Unary, true, _) | (OperatorKind::Binary | OperatorKind::Unary, false, false) => {
+                let Some(ret) = &f.ret else {
+                    return fail(self, format!("`fn {name}` needs a return type"), "the result of the operator is its `Output`");
+                };
+                (other, Some(ret), Param::Receiver { own: true, mutable: *own && *mutable, ty: None }, !own)
+            }
+            (OperatorKind::Binary | OperatorKind::Unary, false, true) => {
+                return fail(
+                    self,
+                    format!("`fn {name}` takes `own self` or `self`, not `mut self`"),
+                    "`own self` implements the operator for the type, `self` for a reference to it",
+                );
+            }
+            (OperatorKind::Assign, false, true) => {
+                if f.ret.is_some() {
+                    return fail(self, format!("`fn {name}` returns nothing"), "an assignment operator changes `self` in place");
+                }
+                (other, None, Param::Receiver { own: false, mutable: true, ty: None }, false)
+            }
+            (OperatorKind::Assign, ..) => {
+                return fail(self, format!("`fn {name}` takes `mut self`"), "an assignment operator changes `self` in place");
+            }
+            (OperatorKind::Index, false, _) => {
+                let inner = match f.ret.as_ref().map(|t| &t.kind) {
+                    Some(TypeKind::Ref { mutable: m, inner, .. }) if m == mutable => inner,
+                    _ => {
+                        let want = if *mutable { "`&mut T` from `mut self`" } else { "`&T` from `self`" };
+                        return fail(self, "`fn []` returns a reference to the element".into(), &format!("return {want}"));
+                    }
+                };
+                if *mutable {
+                    // `IndexMut` reuses the `Output` of the type's `Index`.
+                    trait_path = "core::ops::IndexMut";
+                    method = "index_mut";
+                }
+                let output = if *mutable { None } else { Some(&**inner) };
+                (other, output, Param::Receiver { own: false, mutable: *mutable, ty: None }, false)
+            }
+            (OperatorKind::Index, true, _) => {
+                return fail(self, "`fn []` takes `self` or `mut self`".into(), "indexing borrows the collection");
+            }
+            (OperatorKind::Equal, false, false) => {
+                let Some(TypeKind::Ref { mutable: false, inner, .. }) = other.map(|t| &t.kind) else {
+                    return fail(self, "`fn ==` compares with a reference".into(), "write the parameter as `other: &Type`");
+                };
+                if f.ret.is_none() {
+                    return fail(self, "`fn ==` returns `bool`".into(), "add `-> bool`");
+                }
+                (Some(&**inner), None, Param::Receiver { own: false, mutable: false, ty: None }, false)
+            }
+            (OperatorKind::Equal, ..) => {
+                return fail(self, "`fn ==` takes `self`".into(), "a comparison only reads its operands");
+            }
+        };
+
+        // The function's own generics move to the impl, where Rust wants them.
+        let mut params: Vec<GenericParam> = outer.params.iter().chain(&f.generics.params).cloned().collect();
+        params.sort_by_key(|p| !matches!(p, GenericParam::Lifetime { .. }));
+        for p in &mut params {
+            match p {
+                GenericParam::Type { default, .. } => *default = None,
+                GenericParam::Const { default, .. } => *default = None,
+                GenericParam::Lifetime { .. } => {}
+            }
+        }
+        let preds: Vec<WherePred> = outer.where_preds.iter().chain(&f.generics.where_preds).cloned().collect();
+
+        self.scopes.push();
+        for p in &f.generics.params {
+            if let GenericParam::Const { name, .. } = p {
+                self.scopes.declare(name);
+            }
+        }
+        self.w("impl");
+        self.generic_params(&params);
+        self.w(" ");
+        self.w(trait_path);
+        if let Some(argument) = argument {
+            self.w("<");
+            self.ty(argument);
+            self.w(">");
+        }
+        self.w(" for ");
+        if by_ref {
+            self.w("&");
+        }
+        self_ty(self);
+        self.where_clause(&preds);
+        self.w(" {");
+        self.indent += 1;
+        self.nl();
+        if let Some(output) = output {
+            self.w("type Output = ");
+            self.ty(output);
+            self.w(";");
+            self.nl();
+        }
+        let mut function = f.clone();
+        function.name = method.to_string();
+        function.generics = Generics::default();
+        function.params[0] = receiver;
+        let function = Item { meta: item.meta.clone(), vis: String::new(), kind: ItemKind::Fn(function), span: item.span };
+        self.comments_before(item.span.start);
+        self.self_is_reference = by_ref;
+        self.operator_method = true;
+        self.item(&function);
+        self.self_is_reference = false;
+        self.trailing_comment(item.span.end);
+        self.indent -= 1;
+        self.nl();
+        self.w("}");
+        self.scopes.pop();
+    }
+
+    /// A name for a variable the translation needs, which the source does
+    /// not use anywhere.
+    fn fresh(&self, base: &str) -> String {
+        let mut name = base.to_string();
+        let mut n = 1;
+        while self.words.contains(&name) {
+            n += 1;
+            name = format!("{base}{n}");
+        }
+        name
+    }
+
+    /// Run `f` inside a loop the author wrote, where `break` is theirs.
+    fn own_loop(&mut self, f: impl FnOnce(&mut Self)) {
+        let hidden = std::mem::take(&mut self.in_hidden_loop);
+        f(self);
+        self.in_hidden_loop = hidden;
+    }
+
+    fn check_lazy(&mut self, what: &str, span: Span) {
+        if self.in_lazy {
+            self.errors.push(
+                Diag::new(format!("{what} cannot be used in a lazy comprehension"), span).with_help(
+                    "a lazy comprehension runs later, as an iterator; build the list now with `vec(... for ...)`, where this works",
+                ),
+            );
+        }
+    }
+
+    fn check_hidden_loop(&mut self, what: &str, labelled: bool, span: Span) {
+        if self.in_lazy || (self.in_hidden_loop && !labelled) {
+            self.errors.push(
+                Diag::new(format!("`{what}` cannot be used in a comprehension"), span)
+                    .with_help("a comprehension has no loop to leave; filter with `if`, or write a `for` loop"),
+            );
+        }
+    }
+
+    /// `(element for pat in iter if cond)`: an iterator.
+    fn lazy_comprehension(&mut self, element: &Expr, clauses: &[Clause], moves: bool, span: Span) {
+        let Some(Clause::For { pat, iter }) = clauses.first() else { return };
+        let mut conds: Vec<&Expr> = Vec::new();
+        for clause in &clauses[1..] {
+            match clause {
+                Clause::If(cond) => conds.push(cond),
+                Clause::For { .. } => {
+                    self.errors.push(
+                        Diag::new("a lazy comprehension has one `for`", span)
+                            .with_help("nest the loops in `vec(... for ... for ...)`, which builds the list directly"),
+                    );
+                    return;
+                }
+            }
+        }
+        // Spelled as `for` itself calls it. `x.into_iter()` is what a linter
+        // objects to when `x` is a reference or already an iterator, and
+        // which of those it is cannot be read off the text.
+        self.w("IntoIterator::into_iter(");
+        self.no_cond(|s| s.expr(iter, Ctx::Value));
+        self.w(")");
+        self.w(if conds.is_empty() { ".map(" } else { ".filter_map(" });
+        if moves {
+            self.w("move ");
+        }
+        self.scopes.push();
+        self.w("|");
+        self.pat(pat);
+        self.scopes.declare_pattern(pat);
+        self.w("| ");
+        let lazy = std::mem::replace(&mut self.in_lazy, true);
+        let hidden = std::mem::replace(&mut self.in_hidden_loop, true);
+        if conds.is_empty() {
+            self.no_cond(|s| s.expr(element, Ctx::Value));
+        } else {
+            self.w("if ");
+            self.conditions(&conds);
+            self.w(" { Some(");
+            self.no_cond(|s| s.expr(element, Ctx::Value));
+            self.w(") } else { None }");
+        }
+        self.in_lazy = lazy;
+        self.in_hidden_loop = hidden;
+        self.scopes.pop();
+        self.w(")");
+    }
+
+    /// Several `if` clauses in a row are one condition.
+    fn conditions(&mut self, conds: &[&Expr]) {
+        for (i, cond) in conds.iter().enumerate() {
+            if i > 0 {
+                self.w(" && ");
+            }
+            let wrap = conds.len() > 1 && !matches!(cond.kind, ExprKind::Let { .. });
+            if wrap {
+                self.w("(");
+                self.no_cond(|s| s.expr(cond, Ctx::Value));
+                self.w(")");
+            } else {
+                self.cond(cond);
+            }
+        }
+    }
+
+    /// `vec(element for pat in iter if cond ...)`: a loop that fills a `Vec`,
+    /// so `?`, `.await` and `return` in it belong to the enclosing function.
+    fn eager_comprehension(&mut self, element: &Expr, clauses: &[Clause]) {
+        let out = self.fresh("out");
+        let lazy = std::mem::take(&mut self.in_lazy);
+        let hidden = std::mem::replace(&mut self.in_hidden_loop, true);
+        self.w("{");
+        self.indent += 1;
+        self.nl();
+        // One loop and no filter: the length is known up front, as it would
+        // be to `collect`.
+        let sized = match clauses {
+            [Clause::For { iter, .. }] => {
+                let name = self.fresh("iter");
+                self.w(&format!("let {name} = IntoIterator::into_iter("));
+                self.no_cond(|s| s.expr(iter, Ctx::Value));
+                self.w(");");
+                self.nl();
+                self.w(&format!("let mut {out} = Vec::with_capacity({name}.size_hint().0);"));
+                Some(name)
+            }
+            _ => {
+                self.w(&format!("let mut {out} = Vec::new();"));
+                None
+            }
+        };
+        self.nl();
+        self.scopes.push();
+        let mut i = 0;
+        let mut depth = 0;
+        while i < clauses.len() {
+            match &clauses[i] {
+                Clause::For { pat, iter } => {
+                    self.w("for ");
+                    self.pat(pat);
+                    self.w(" in ");
+                    match &sized {
+                        Some(name) => self.w(name),
+                        None => self.cond(iter),
+                    }
+                    self.scopes.declare_pattern(pat);
+                    i += 1;
+                }
+                Clause::If(_) => {
+                    let mut conds = Vec::new();
+                    while let Some(Clause::If(cond)) = clauses.get(i) {
+                        conds.push(cond);
+                        i += 1;
+                    }
+                    self.w("if ");
+                    self.conditions(&conds);
+                }
+            }
+            self.w(" {");
+            self.indent += 1;
+            self.nl();
+            depth += 1;
+        }
+        self.w(&format!("{out}.push("));
+        self.no_cond(|s| s.expr(element, Ctx::Value));
+        self.w(");");
+        for _ in 0..depth {
+            self.indent -= 1;
+            self.nl();
+            self.w("}");
+        }
+        self.scopes.pop();
+        self.nl();
+        self.w(&out);
+        self.indent -= 1;
+        self.nl();
+        self.w("}");
+        self.in_lazy = lazy;
+        self.in_hidden_loop = hidden;
+    }
+
+    /// `Self` inside an operator on `self` would be a reference type.
+    fn check_self(&mut self, name: &str, span: Span) {
+        if self.self_is_reference && name == "Self" {
+            self.errors.push(
+                Diag::new("`Self` cannot be used in an operator function that takes `self`", span).with_help(
+                    "the operator is implemented for a reference to the type; write the type's name, or take `own self`",
+                ),
+            );
+        }
     }
 
     fn item_body(&mut self, items: &[Item]) {
@@ -690,6 +1181,10 @@ impl Emitter {
                 (true, false) => "self",
                 (true, true) => "mut self",
             }),
+            Param::RefReceiver { lifetime, mutable } => {
+                let name = if lifetime == "_" { "'_".to_string() } else { format!("'{lifetime}") };
+                self.w(&format!("&{name} {}self", if *mutable { "mut " } else { "" }));
+            }
             Param::Variadic => self.w("..."),
             Param::Typed { meta, pat, ty } => {
                 for m in meta {
@@ -712,7 +1207,7 @@ impl Emitter {
                     self.w(", ");
                 }
                 for m in &f.meta {
-                    self.meta(m);
+                    self.meta_in_line(m);
                     self.w(" ");
                 }
                 self.field(f);
@@ -754,7 +1249,7 @@ impl Emitter {
                 self.w(", ");
             }
             for m in &f.meta {
-                self.meta(m);
+                self.meta_in_line(m);
                 self.w(" ");
             }
             self.field(f);
@@ -818,13 +1313,20 @@ impl Emitter {
 
     /// Methods and nested trait impls of a type become separate `impl` blocks.
     fn members(&mut self, name: &str, generics: &Generics, members: &[Member]) {
-        let inherent: Vec<&Item> = members
+        let (operators, inherent): (Vec<&Item>, Vec<&Item>) = members
             .iter()
             .filter_map(|m| match m {
                 Member::Item(i) => Some(i),
                 Member::TraitImpl(_) => None,
             })
-            .collect();
+            .partition(|i| is_operator_fn(i));
+        for item in operators {
+            self.blank_line();
+            self.operator_impl(item, generics, &|s| {
+                s.w(name);
+                s.params_as_args(&generics.params);
+            });
+        }
         if !inherent.is_empty() {
             self.blank_line();
             self.w("impl");
@@ -956,7 +1458,7 @@ impl Emitter {
             match b {
                 Bound::Use(names) => {
                     let list: Vec<String> =
-                        names.iter().map(|(n, lifetime)| if *lifetime { format!("'{n}") } else { n.clone() }).collect();
+                        names.iter().map(|(n, lifetime)| if *lifetime || n == "_" { format!("'{n}") } else { n.clone() }).collect();
                     self.w("use<");
                     self.w(&list.join(", "));
                     self.w(">");
@@ -1073,7 +1575,27 @@ impl Emitter {
     fn ty(&mut self, t: &Type) {
         let start = self.out.len();
         match &t.kind {
-            TypeKind::Path(p) => self.path(p),
+            TypeKind::Path(p) => {
+                if let Some(first) = p.segments.first() {
+                    self.check_self(&first.name, t.span);
+                }
+                self.path(p)
+            }
+            TypeKind::Macro { path, body } => {
+                self.path(path);
+                // Rust writes these with brackets: `Token![,]`.
+                match body.strip_prefix('{').and_then(|b| b.strip_suffix('}')) {
+                    Some(inner) if !inner.contains('\n') => {
+                        self.w("![");
+                        self.w(inner.trim());
+                        self.w("]");
+                    }
+                    _ => {
+                        self.w("! ");
+                        self.raw_text(body);
+                    }
+                }
+            }
             TypeKind::Ref { lifetime, mutable, inner } => {
                 self.w("&");
                 if let Some(l) = lifetime {
@@ -1127,10 +1649,22 @@ impl Emitter {
                 self.ty(inner);
                 self.w(")");
             }
-            TypeKind::FnPtr { qualifiers, params, ret } => {
+            TypeKind::FnPtr { qualifiers, params, variadic, ret } => {
                 self.w(qualifiers);
                 self.w("fn(");
-                self.type_list(params);
+                for (i, (name, ty)) in params.iter().enumerate() {
+                    if i > 0 {
+                        self.w(", ");
+                    }
+                    if let Some(name) = name {
+                        self.w(name);
+                        self.w(": ");
+                    }
+                    self.ty(ty);
+                }
+                if *variadic {
+                    self.w(if params.is_empty() { "..." } else { ", ..." });
+                }
                 self.w(")");
                 if let Some(r) = ret {
                     self.w(" -> ");
@@ -1229,6 +1763,15 @@ impl Emitter {
                     if i > 0 {
                         self.w(", ");
                     }
+                    // `S { mut x }` binds the field under its own name.
+                    if let Some(Pat { kind: PatKind::Binding { by_ref, mutable, name: bound, sub: None }, .. }) = sub
+                        && bound == name
+                    {
+                        self.w(if *by_ref { "ref " } else { "" });
+                        self.w(if *mutable { "mut " } else { "" });
+                        self.w(name);
+                        continue;
+                    }
                     self.w(name);
                     if let Some(s) = sub {
                         self.w(": ");
@@ -1280,6 +1823,11 @@ impl Emitter {
     // ---- statements and blocks -----------------------------------------
 
     fn block(&mut self, b: &Block, ctx: Ctx) {
+        self.block_then(b, ctx, None);
+    }
+
+    /// A block, with `last` written after its statements if given.
+    fn block_then(&mut self, b: &Block, ctx: Ctx, last: Option<&str>) {
         if b.stmts.is_empty() {
             self.w("{}");
             return;
@@ -1288,19 +1836,46 @@ impl Emitter {
         self.indent += 1;
         self.scopes.push();
         let saved = std::mem::take(&mut self.cond_depth);
-        let n = b.stmts.len();
-        for (i, s) in b.stmts.iter().enumerate() {
+        // A last line `()` closes the block: what is before it are all
+        // statements, and the block has no value. Nothing is written for
+        // it, so a block that never gets there is still one that never ends.
+        let is_unit = |s: &Stmt| {
+            s.attrs.is_empty() && matches!(&s.kind, StmtKind::Expr(e) if matches!(&e.kind, ExprKind::Tuple(items) if items.is_empty()))
+        };
+        let closed = ctx == Ctx::Value && b.stmts.len() > 1 && is_unit(&b.stmts[b.stmts.len() - 1]);
+        let stmts = if closed { &b.stmts[..b.stmts.len() - 1] } else { &b.stmts[..] };
+        let n = stmts.len();
+        // Under `@cfg`, a statement before the last can turn out to be the
+        // last: `@cfg(unix)` on one block and `@cfg(windows)` on the next.
+        let has_cfg = |s: &Stmt| s.attrs.iter().any(|m| matches!(m, Meta::Attr { inner: false, text } if text.starts_with("cfg(")));
+        let mut first_last = n - 1;
+        while first_last > 0 && has_cfg(&stmts[first_last]) && has_cfg(&stmts[first_last - 1]) {
+            first_last -= 1;
+        }
+        for (i, s) in stmts.iter().enumerate() {
             // Keep the blank lines that separate groups of statements.
-            if i > 0 && self.gap_before(b.stmts[i - 1].span.end, s.span.start, false) {
+            if i > 0 && self.gap_before(stmts[i - 1].span.end, s.span.start, false) {
                 self.blank_line();
             }
             self.comments_before(s.span.start);
             self.fresh_line();
-            self.stmt(s, i == n - 1 && ctx == Ctx::Value);
+            let last = i == n - 1;
+            let is_value = ctx == Ctx::Value
+                && ((last && !closed) || (!last && i >= first_last && matches!(&s.kind, StmtKind::Expr(e) if block_like(e))));
+            self.stmt(s, is_value);
+            // What ends in a block needs its `;` here, or Rust would read
+            // it as the value: `{ unsafe { free() }; }`.
+            if closed && last && matches!(&s.kind, StmtKind::Expr(e) if block_like(e)) {
+                self.w(";");
+            }
             self.trailing_comment(s.span.end);
         }
         let block_col = self.col(b.stmts[0].span.start);
-        self.comments_at_block_end(b.stmts[n - 1].span.end, block_col);
+        self.comments_at_block_end(b.stmts[b.stmts.len() - 1].span.end, block_col);
+        if let Some(last) = last {
+            self.fresh_line();
+            self.w(last);
+        }
         self.cond_depth = saved;
         self.scopes.pop();
         self.indent -= 1;
@@ -1377,7 +1952,10 @@ impl Emitter {
                 self.w("::");
                 self.w(name);
             }
-            ExprKind::Ident(n) => self.w(n),
+            ExprKind::Ident(n) => {
+                self.check_self(n, e.span);
+                self.w(n)
+            }
             _ => self.expr(e, Ctx::Value),
         }
     }
@@ -1421,6 +1999,28 @@ impl Emitter {
                 self.w(name);
             }
             ExprKind::PathSeg { base, name } => {
+                // `(T as Trait)::name` is Rust's `<T as Trait>::name`,
+                // whatever `T` looks like.
+                if let ExprKind::Paren(inner) = &base.kind
+                    && let ExprKind::Cast { expr: subject, ty } = &inner.kind
+                {
+                    self.w("<");
+                    self.expr(subject, Ctx::Value);
+                    self.w(" as ");
+                    self.ty(ty);
+                    self.w(">::");
+                    self.w(name);
+                    return;
+                }
+                // `([u8])::len(x)` is Rust's `<[u8]>::len(x)`: a path that
+                // starts at a type which is not a name.
+                if let ExprKind::Paren(inner) = &base.kind {
+                    self.w("<");
+                    self.expr(inner, Ctx::Value);
+                    self.w(">::");
+                    self.w(name);
+                    return;
+                }
                 self.expr(base, Ctx::Value);
                 self.w("::");
                 self.w(name);
@@ -1503,9 +2103,13 @@ impl Emitter {
                 } else {
                     self.w(" { ");
                     self.no_cond(|s| {
-                        for (i, (name, value)) in fields.iter().enumerate() {
+                        for (i, FieldInit { meta, name, value }) in fields.iter().enumerate() {
                             if i > 0 {
                                 s.w(", ");
+                            }
+                            for m in meta {
+                                s.meta_in_line(m);
+                                s.w(" ");
                             }
                             s.w(name);
                             if let Some(v) = value {
@@ -1600,10 +2204,50 @@ impl Emitter {
                 self.ty(ty);
             }
             ExprKind::Try(inner) => {
+                self.check_lazy("`?`", e.span);
                 self.operand(inner);
                 self.w("?");
             }
+            ExprKind::DotClosure(body) => {
+                let name = self.fresh("it");
+                self.w(&format!("|{name}| "));
+                self.it_names.push(name);
+                // A closure is a function of its own.
+                let lazy = std::mem::take(&mut self.in_lazy);
+                let hidden = std::mem::take(&mut self.in_hidden_loop);
+                self.no_cond(|s| s.expr(body, Ctx::Value));
+                self.in_lazy = lazy;
+                self.in_hidden_loop = hidden;
+                self.it_names.pop();
+            }
+            ExprKind::It => {
+                let name = self.it_names.last().cloned().unwrap_or_else(|| "it".to_string());
+                self.w(&name);
+            }
+            ExprKind::Comprehension { element, clauses, moves } => {
+                self.lazy_comprehension(element, clauses, *moves, e.span);
+            }
+            ExprKind::Pipe(call) => {
+                // The parser has already made the call. A formatting macro
+                // cannot take the value: its first argument is the format.
+                let mut target = &**call;
+                while let ExprKind::Try(inner) | ExprKind::Await(inner) = &target.kind {
+                    target = inner;
+                }
+                if let ExprKind::Call { callee, .. } = &target.kind
+                    && let ExprKind::Ident(name) = &callee.kind
+                    && name != "dbg"
+                    && self.scopes.is_builtin_macro(name)
+                {
+                    self.errors.push(
+                        Diag::new(format!("`{name}` is a macro and cannot be the target of `|>`"), callee.span)
+                            .with_help(format!("call it directly: `{name}(...)`")),
+                    );
+                }
+                self.expr(call, ctx);
+            }
             ExprKind::Await(inner) => {
+                self.check_lazy("`.await`", e.span);
                 self.operand(inner);
                 self.w(".await");
             }
@@ -1628,6 +2272,13 @@ impl Emitter {
                     s.expr(len, Ctx::Value);
                 });
                 self.w("]");
+            }
+            ExprKind::Meta { meta, expr } => {
+                for m in meta {
+                    self.meta_in_line(m);
+                    self.w(" ");
+                }
+                self.expr(expr, ctx);
             }
             ExprKind::Paren(inner) => {
                 self.w("(");
@@ -1698,13 +2349,13 @@ impl Emitter {
                 self.w("while ");
                 self.cond(cond);
                 self.w(" ");
-                self.block(body, Ctx::Unit);
+                self.own_loop(|s| s.block(body, Ctx::Unit));
                 self.scopes.pop();
             }
             ExprKind::Loop { label, body } => {
                 self.label(label);
                 self.w("loop ");
-                self.block(body, Ctx::Unit);
+                self.own_loop(|s| s.block(body, Ctx::Unit));
             }
             ExprKind::For { label, pat, iter, body } => {
                 self.label(label);
@@ -1715,7 +2366,7 @@ impl Emitter {
                 self.w(" ");
                 self.scopes.push();
                 self.scopes.declare_pattern(pat);
-                self.block(body, Ctx::Unit);
+                self.own_loop(|s| s.block(body, Ctx::Unit));
                 self.scopes.pop();
             }
             ExprKind::Block { prefix, block } => {
@@ -1755,13 +2406,19 @@ impl Emitter {
                 if needs_block {
                     self.w("{ ");
                 }
+                // A closure is a function of its own.
+                let lazy = std::mem::take(&mut self.in_lazy);
+                let hidden = std::mem::take(&mut self.in_hidden_loop);
                 self.no_cond(|s| s.expr(body, Ctx::Value));
+                self.in_lazy = lazy;
+                self.in_hidden_loop = hidden;
                 if needs_block {
                     self.w(" }");
                 }
                 self.scopes.pop();
             }
             ExprKind::Return(value) => {
+                self.check_lazy("`return`", e.span);
                 self.w("return");
                 if let Some(v) = value {
                     self.w(" ");
@@ -1769,6 +2426,7 @@ impl Emitter {
                 }
             }
             ExprKind::Break { label, value } => {
+                self.check_hidden_loop("break", label.is_some(), e.span);
                 self.w("break");
                 if let Some(l) = label {
                     self.w(" '");
@@ -1780,6 +2438,7 @@ impl Emitter {
                 }
             }
             ExprKind::Continue { label } => {
+                self.check_hidden_loop("continue", label.is_some(), e.span);
                 self.w("continue");
                 if let Some(l) = label {
                     self.w(" '");
@@ -1792,6 +2451,12 @@ impl Emitter {
     // ---- builtin macros and format strings -----------------------------
 
     fn builtin(&mut self, name: &str, args: &[Expr], semi: bool) {
+        if name == "vec"
+            && let [Expr { kind: ExprKind::Comprehension { element, clauses, .. }, .. }] = args
+        {
+            self.eager_comprehension(element, clauses);
+            return;
+        }
         self.w(name);
         self.w("!");
         if name == "vec" {
@@ -1858,6 +2523,18 @@ impl Emitter {
                     let mut j = i + 1;
                     while j < chars.len() {
                         match chars[j] {
+                            '\\' => j += 1,
+                            // A string or character literal inside the code.
+                            '"' => {
+                                j += 1;
+                                while j < chars.len() && chars[j] != '"' {
+                                    if chars[j] == '\\' {
+                                        j += 1;
+                                    }
+                                    j += 1;
+                                }
+                            }
+                            '\'' if chars.get(j + 2) == Some(&'\'') => j += 2,
                             '(' | '[' | '{' => depth += 1,
                             ')' | ']' => depth -= 1,
                             '}' => {
@@ -1913,8 +2590,7 @@ impl Emitter {
                 }
                 Arg::Lifted(src) => {
                     self.w(", ");
-                    // Inside the literal a quote is written `\"`.
-                    let src = src.replace("\\\"", "\"");
+                    let src = unescape_fragment(&src);
                     match parse_expr_fragment(&src) {
                         Ok(e) => {
                             // Spans inside the fragment are relative to it; point

@@ -1,0 +1,33 @@
+{
+  "grammars": [
+    {
+      "name": "rustim",
+      "camelcase": "Rustim",
+      "scope": "source.rustim",
+      "path": ".",
+      "file-types": [
+        "rim"
+      ],
+      "highlights": "queries/highlights.scm",
+      "injections": "queries/injections.scm",
+      "injection-regex": "^(rustim|rim)$",
+      "folds": "queries/folds.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "Rustim grammar for tree-sitter",
+    "links": {
+      "repository": "https://github.com/sandboxws/rustim"
+    }
+  },
+  "bindings": {
+    "c": false,
+    "go": false,
+    "node": false,
+    "python": false,
+    "rust": true,
+    "swift": false
+  }
+}

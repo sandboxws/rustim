@@ -36,6 +36,51 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+fn rim_with_cache(cache: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rim"))
+        .args(args)
+        .env("NO_COLOR", "1")
+        .env("RIM_CACHE_DIR", cache)
+        .output()
+        .expect("rim runs")
+}
+
+#[test]
+fn a_single_file_runs_without_a_project() {
+    let dir = scratch("script");
+    let cache = dir.join("cache");
+    let file = dir.join("hello.rim");
+    fs::write(
+        &file,
+        "use std.env\n\nfn double(n: i32) -> i32 = n * 2\n\nlet who = env.args().nth(1).unwrap_or(\"world\".to_string())\nprintln(\"hello, {who}\")\nlet n = \"21\".parse[i32]()?\nprintln(\"{double(n)}\")\n",
+    )
+    .unwrap();
+    let out = rim_with_cache(&cache, &["run", path_str(&file), "--", "there"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "hello, there\n42\n");
+    assert_eq!(stderr(&out), "", "a clean run prints nothing of its own");
+
+    // A type error is reported against the .rim file.
+    fs::write(&file, "let n: i32 = \"x\"\nprintln(\"{n}\")\n").unwrap();
+    let out = rim_with_cache(&cache, &["run", path_str(&file)]);
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(err.contains("mismatched types"), "{err}");
+    assert!(err.contains("hello.rim:1:14"), "{err}");
+
+    // Statements and `fn main` together are a mistake.
+    fs::write(&file, "fn main()\n  println(\"a\")\n\nprintln(\"b\")\n").unwrap();
+    let out = rim_with_cache(&cache, &["run", path_str(&file)]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("cannot also define `fn main`"), "{}", stderr(&out));
+
+    // A file with only items and `fn main` runs as it is.
+    fs::write(&file, "fn main()\n  println(\"plain\")\n").unwrap();
+    let out = rim_with_cache(&cache, &["run", path_str(&file)]);
+    assert_eq!(stdout(&out), "plain\n", "{}", stderr(&out));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 fn path_str(p: &Path) -> &str {
     p.to_str().unwrap()
 }
@@ -56,7 +101,7 @@ fn examples_run_and_print_the_expected_output() {
         assert!(!stderr(&out).contains("warning"), "{} built with warnings:\n{}", dir.display(), stderr(&out));
         checked += 1;
     }
-    assert!(checked >= 9, "expected at least 9 examples with expected.txt, found {checked}");
+    assert!(checked >= 10, "expected at least 10 examples with expected.txt, found {checked}");
 }
 
 #[test]
@@ -65,6 +110,143 @@ fn test_blocks_run_as_rust_tests() {
     let out = rim(&["test", "--path", path_str(&dir)]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(stdout(&out).contains("2 passed"), "{}", stdout(&out));
+}
+
+#[test]
+fn a_panic_is_reported_at_the_rim_line() {
+    let dir = root().join("tests/fixtures/panics");
+    let run = |backtrace: &str| {
+        Command::new(env!("CARGO_BIN_EXE_rim"))
+            .args(["run", "--path", path_str(&dir)])
+            .env("NO_COLOR", "1")
+            .env("RUST_BACKTRACE", backtrace)
+            .output()
+            .expect("rim runs")
+    };
+    let out = run("0");
+    assert_eq!(out.status.code(), Some(101), "{}", stderr(&out));
+    let err = stderr(&out);
+    // What the program wrote before it panicked is passed on as it is.
+    assert!(err.contains("picking: \n"), "{err}");
+    assert!(err.contains("panicked at src/main.rim:7:3:\nindex out of bounds"), "{err}");
+    assert!(!err.contains("main.rs"), "{err}");
+
+    // A backtrace names the same lines, for the caller too.
+    let err = stderr(&run("1"));
+    assert!(err.contains("panics::pick\n"), "{err}");
+    assert!(err.contains("  at src/main.rim:7:3\n"), "{err}");
+    assert!(err.contains("  at src/main.rim:12:17\n"), "{err}");
+    assert!(!err.contains("main.rs"), "{err}");
+}
+
+#[test]
+fn a_failing_test_is_reported_at_the_rim_line() {
+    let dir = root().join("tests/fixtures/panics");
+    let out = rim(&["test", "--path", path_str(&dir)]);
+    assert_eq!(out.status.code(), Some(101), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("panicked at src/main.rim:15:3:\nassertion `left == right` failed"), "{text}");
+    assert!(text.contains("test result: FAILED. 0 passed; 1 failed"), "{text}");
+    assert!(!text.contains("main.rs"), "{text}");
+}
+
+#[test]
+fn clippy_speaks_rustim_and_leaves_generated_code_alone() {
+    let dir = root().join("tests/fixtures/lints");
+    let out = rim(&["clippy", "--path", path_str(&dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert!(err.contains("warning[clippy::redundant_static_lifetimes]"), "{err}");
+    assert!(err.contains("--> src/main.rim:4:17"), "{err}");
+    assert!(err.contains("`@warn(clippy::redundant_static_lifetimes)` on by default"), "{err}");
+    // The `into_iter` of a comprehension is written so that no lint fires.
+    assert_eq!(err.matches("warning[").count(), 1, "{err}");
+
+    // Arguments after `--` are Clippy's.
+    let out = rim(&["clippy", "--path", path_str(&dir), "--", "-D", "warnings"]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("error[clippy::redundant_static_lifetimes]"), "{}", stderr(&out));
+}
+
+#[test]
+fn doc_and_bench_run_on_the_project() {
+    let dir = scratch("doc");
+    copy_dir(&root().join("examples/inventory"), &dir);
+    let _ = fs::remove_dir_all(dir.join("target"));
+    let out = rim(&["doc", "--no-deps", "--path", path_str(&dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(dir.join("target/rim/target/doc/inventory/index.html").is_file(), "{}", stderr(&out));
+
+    // Tests are benchmarks that are not measured: cargo lists them as ignored.
+    let out = rim(&["bench", "--path", path_str(&dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("2 ignored"), "{}", stdout(&out));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn any_cargo_command_runs_on_the_project() {
+    let dir = scratch("cargo");
+    let run = |at: &Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_rim"))
+            .args(args)
+            .current_dir(at)
+            .env("NO_COLOR", "1")
+            .env("CARGO_NET_OFFLINE", "true")
+            .output()
+            .expect("rim runs")
+    };
+    assert!(run(&dir, &["new", "app"]).status.success());
+    fs::create_dir_all(dir.join("plain/src")).unwrap();
+    fs::write(dir.join("plain/Cargo.toml"), "[package]\nname = \"plain\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
+    fs::write(dir.join("plain/src/lib.rs"), "pub fn three() -> i64 {\n    3\n}\n").unwrap();
+    let app = dir.join("app");
+
+    // A command that only reads.
+    let out = run(&app, &["cargo", "tree"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).starts_with("app v0.1.0"), "{}", stdout(&out));
+
+    // `cargo add` writes to the manifest of the project, with the path as
+    // it is from there.
+    let out = run(&app, &["cargo", "add", "--path", "../plain"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "Updated Cargo.toml\n");
+    let manifest = fs::read_to_string(app.join("Cargo.toml")).unwrap();
+    assert!(manifest.contains("[dependencies]\nplain = { version = \"0.1.0\", path = \"../plain\" }\n"), "{manifest}");
+    fs::write(app.join("src/main.rim"), "fn main()\n  println(\"{}\", plain.three())\n").unwrap();
+    let out = run(&app, &["run"]);
+    assert_eq!(stdout(&out), "3\n", "{}", stderr(&out));
+
+    // A command that compiles reports errors as `rim build` does.
+    fs::write(app.join("src/main.rim"), "fn main()\n  let n: u8 = plain.three()\n").unwrap();
+    let out = run(&app, &["cargo", "check"]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("--> src/main.rim:2:15"), "{}", stderr(&out));
+
+    let out = run(&app, &["cargo", "remove", "plain"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let manifest = fs::read_to_string(app.join("Cargo.toml")).unwrap();
+    assert!(!manifest.contains("plain"), "{manifest}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_package_is_published_as_plain_rust() {
+    let dir = scratch("publish");
+    let made = Command::new(env!("CARGO_BIN_EXE_rim")).args(["new", "shared", "--lib"]).current_dir(&dir).output().unwrap();
+    assert!(made.status.success(), "{}", stderr(&made));
+    let lib = dir.join("shared");
+    // `package` is `publish` without the sending, so it needs no network.
+    let out = rim(&["cargo", "--path", path_str(&lib), "package", "--offline"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(lib.join("target/rim-publish/target/package/shared-0.1.0.crate").is_file(), "{}", stderr(&out));
+    // What was packaged, and built to check it, is Rust alone.
+    let packaged = lib.join("target/rim-publish/target/package/shared-0.1.0");
+    let rust = fs::read_to_string(packaged.join("src/lib.rs")).unwrap();
+    assert!(rust.starts_with("pub fn add(a: i64, b: i64) -> i64 {\n    a + b\n}\n"), "{rust}");
+    assert!(!packaged.join("src/lib.rim").exists());
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -136,9 +318,44 @@ fn syntax_errors_are_reported_before_rustc_runs() {
     let out = rim(&["check", "--path", path_str(&dir)]);
     assert!(!out.status.success());
     let err = stderr(&out);
-    assert!(err.contains("expected a pattern"), "{err}");
+    assert!(err.contains("error[RIM0001]: expected a pattern"), "{err}");
     assert!(err.contains("--> src/main.rim:2:7"), "{err}");
+    assert!(err.contains("`rim explain RIM0001` says more"), "{err}");
     assert!(!dir.join("target/rim/target").exists(), "cargo should not have run");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Every code of Rustim's own has a page, and rustc explains its own.
+#[test]
+fn explain_prints_the_page_of_a_code() {
+    let out = rim(&["explain", "rim0007"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let page = stdout(&out);
+    assert!(page.starts_with("# RIM0007: a line that continues across the end of a block\n"), "{page}");
+    assert!(page.contains("## Wrong") && page.contains("## Right"), "{page}");
+
+    let out = rim(&["explain", "E0382"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("moved"), "{}", stdout(&out));
+
+    let out = rim(&["explain", "nonsense"]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("`nonsense` is not an error code: Rustim's are RIM0001 to RIM0020"), "{}", stderr(&out));
+}
+
+/// A program nested past the limit is an error like any other, in a build
+/// of `rim` without optimization too, and not the end of the process.
+#[test]
+fn nesting_past_the_limit_is_an_error_and_not_a_crash() {
+    let dir = scratch("deep");
+    let file = dir.join("deep.rim");
+    fs::write(&file, format!("fn f() -> i32\n  {}1{}\n", "(".repeat(20_000), ")".repeat(20_000))).unwrap();
+    for args in [vec!["emit", path_str(&file)], vec!["fmt", "--check", path_str(&file)]] {
+        let out = rim(&args);
+        assert!(out.status.code().is_some(), "{args:?} was ended by a signal: {}", stderr(&out));
+    }
+    let out = rim(&["emit", path_str(&file)]);
+    assert!(stderr(&out).contains("error[RIM0019]: this is nested too deeply"), "{}", stderr(&out));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -296,4 +513,98 @@ fn new_creates_a_project_that_runs() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(stdout(&out).contains("1 passed"), "{}", stdout(&out));
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// A package says which edition of the language it is written in, so that
+/// a later `rim` can read it as it was meant. An edition this `rim` does
+/// not know is an error before anything is compiled, and what is ejected
+/// has no mention of Rustim left.
+#[test]
+fn a_package_names_its_edition_of_the_language() {
+    let dir = scratch("edition");
+    let made = Command::new(env!("CARGO_BIN_EXE_rim")).args(["new", "demo"]).current_dir(&dir).output().unwrap();
+    assert!(made.status.success(), "{}", stderr(&made));
+    let demo = dir.join("demo");
+    let manifest = fs::read_to_string(demo.join("Cargo.toml")).unwrap();
+    assert!(manifest.contains("[package.metadata.rustim]\nedition = \"1\"\n"), "{manifest}");
+
+    let out = rim(&["eject", "--path", path_str(&demo), path_str(&dir.join("plain"))]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let plain = fs::read_to_string(dir.join("plain/Cargo.toml")).unwrap();
+    assert!(!plain.contains("rustim") && !plain.contains("metadata"), "{plain}");
+    assert!(plain.contains("[dependencies]"), "{plain}");
+
+    fs::write(demo.join("Cargo.toml"), manifest.replace("edition = \"1\"", "edition = \"2\"")).unwrap();
+    let out = rim(&["check", "--path", path_str(&demo)]);
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(err.contains("is written in edition 2 of Rustim"), "{err}");
+    assert!(err.contains("this rim reads edition 1"), "{err}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn import_turns_a_rust_package_into_a_rustim_one_that_still_passes_its_tests() {
+    let dir = scratch("import").join("tally");
+    let out = rim(&["import", path_str(&root().join("tests/fixtures/import")), "--out", path_str(&dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let report = stdout(&out);
+    for line in [
+        "imported src/lib.rim",
+        "  line 61: kept as Rust: an inner attribute inside an item",
+        "imported src/main.rim",
+        "imported tests/counts.rim",
+        "3 file(s), 22 item(s): 21 written as Rustim, 1 kept in `rust` blocks, 0 file(s) left as Rust",
+    ] {
+        assert!(report.contains(line), "missing {line:?} in:\n{report}");
+    }
+
+    // The Rust is gone from the copy, and still there in the original.
+    for file in ["src/lib", "src/main", "tests/counts"] {
+        assert!(dir.join(file).with_extension("rim").is_file(), "{file}.rim");
+        assert!(!dir.join(file).with_extension("rs").exists(), "{file}.rs");
+        assert!(root().join("tests/fixtures/import").join(file).with_extension("rs").is_file());
+    }
+    let lib = fs::read_to_string(dir.join("src/lib.rim")).unwrap();
+    for text in [
+        "  pub fn add(mut self, word: &str) -> usize ! TallyError\n",
+        "  pub fn count(self, word: &str) -> usize? = self.counts.get(word).copied()\n",
+        "  // Words shorter than this are skipped.\n",
+        // The one method with no Rustim spelling, as it was written.
+        "  rust\n    pub fn swap(&mut self, other: &mut Tally) {\n        #![allow(clippy::swap_with_temporary)]\n        ::std::mem::swap(self, other);\n    }\n",
+    ] {
+        assert!(lib.contains(text), "missing {text:?} in:\n{lib}");
+    }
+
+    let run = rim(&["run", "--path", path_str(&dir)]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "the: 3\nand: 2\ntotal: 10\none fox\n");
+    let test = rim(&["test", "--path", path_str(&dir)]);
+    assert!(test.status.success(), "{}{}", stdout(&test), stderr(&test));
+    assert!(stdout(&test).contains("test result: ok. 2 passed"), "{}", stdout(&test));
+
+    // An import never writes over something.
+    let again = rim(&["import", path_str(&root().join("tests/fixtures/import")), "--out", path_str(&dir)]);
+    assert!(!again.status.success());
+    assert!(stderr(&again).contains("already exists"), "{}", stderr(&again));
+    let nowhere = rim(&["import", path_str(&root().join("tests/fixtures/import"))]);
+    assert!(stderr(&nowhere).contains("needs `--out <dir>`"), "{}", stderr(&nowhere));
+}
+
+#[test]
+fn import_writes_one_file_next_to_the_rust() {
+    let dir = scratch("import-file");
+    let rust = dir.join("shapes.rs");
+    fs::write(&rust, "pub fn area(w: f64, h: f64) -> f64 {\n    w * h\n}\n").unwrap();
+    let out = rim(&["import", path_str(&rust)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(fs::read_to_string(dir.join("shapes.rim")).unwrap(), "pub fn area(w: f64, h: f64) -> f64 = w * h\n");
+    assert!(rust.is_file());
+
+    // Rust that does not parse is reported and nothing is written.
+    let broken = dir.join("broken.rs");
+    fs::write(&broken, "fn broken( {\n").unwrap();
+    let out = rim(&["import", path_str(&broken)]);
+    assert!(stdout(&out).contains("left as Rust"), "{}{}", stdout(&out), stderr(&out));
+    assert!(!dir.join("broken.rim").exists());
 }

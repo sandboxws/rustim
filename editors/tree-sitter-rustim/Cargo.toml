@@ -1,0 +1,21 @@
+[package]
+name = "tree-sitter-rustim"
+description = "Rustim grammar for tree-sitter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+build = "bindings/rust/build.rs"
+include = ["bindings/rust/*", "grammar.js", "queries/*", "src/*", "tree-sitter.json"]
+
+[lib]
+path = "bindings/rust/lib.rs"
+
+[dependencies]
+tree-sitter-language = "0.1"
+
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+tree-sitter = "0.26"

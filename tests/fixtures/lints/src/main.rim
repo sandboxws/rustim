@@ -1,0 +1,13 @@
+// Code that Clippy has something to say about, and code it must leave
+// alone: what a comprehension turns into is not the author's to change.
+
+const GREETING: &static str = "hello"
+
+/// The lengths of the words, twice over.
+pub fn lengths(words: &[String]) -> Vec[usize]
+  let lazy = (w.len() for w in words).collect[Vec[_]]()
+  vec(*n for n in &lazy)
+
+fn main()
+  let words = vec(GREETING.to_string())
+  println("{:?}", lengths(&words))

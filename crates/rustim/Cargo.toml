@@ -10,3 +10,4 @@ license.workspace = true
 [dev-dependencies]
 syn = { version = "2", features = ["full"] }
 prettyplease = "0.2"
+proc-macro2 = "1"

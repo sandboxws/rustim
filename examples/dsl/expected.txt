@@ -1,0 +1,12 @@
+300 seconds, DONE!
+Vec2 { x: 2.0, y: 3.0 } Vec2 { x: -2.0, y: -3.0 } 2 3 true
+/users/3 -> cyd, 52
+/hello/rim -> RIM!
+/health -> ok
+/users/9 -> error: no user 9
+/users/x -> error: invalid digit found in string
+/nope -> error: no route for /nope
+["ann", "dee"] 132 [("ann", "admin"), ("ann", "ops"), ("cyd", "ops")] admin=1 ops=2
+[1, 2, 3]
+mean age of active users: 26.7
+["bob", "dee", "ann", "cyd"] Some(5)

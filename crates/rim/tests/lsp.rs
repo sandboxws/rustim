@@ -61,6 +61,11 @@ struct Editor {
 
 impl Editor {
     fn start(args: &[&str]) -> Editor {
+        Editor::start_with(args, json!({}))
+    }
+
+    /// Start the server for an editor with these capabilities.
+    fn start_with(args: &[&str], capabilities: Value) -> Editor {
         let mut child = Command::new(env!("CARGO_BIN_EXE_rim"))
             .arg("lsp")
             .args(args)
@@ -95,7 +100,7 @@ impl Editor {
             }
         });
         let mut editor = Editor { child, stdin, incoming, seen: Vec::new(), next_id: 0 };
-        let result = editor.request("initialize", json!({ "processId": null, "capabilities": {} }));
+        let result = editor.request("initialize", json!({ "processId": null, "capabilities": capabilities }));
         assert_eq!(result["serverInfo"]["name"], "rim");
         editor.notify("initialized", json!({}));
         editor
@@ -177,6 +182,7 @@ fn errors_formatting_and_the_outline() {
     let found = editor.diagnostics(&main_uri, |d| !d.is_empty());
     assert_eq!(found[0]["source"], "rim");
     assert_eq!(found[0]["message"], "expected an expression, found `in`");
+    assert_eq!(found[0]["code"], "RIM0001");
     assert_eq!(found[0]["range"]["start"], at(&text, "for shape in ", 0, "for shape in ".len()));
 
     // An edit to part of the text (rather than a whole new text) fixes it.
@@ -333,6 +339,129 @@ fn hover_definition_references_and_completion() {
     assert!(members.contains(&"Circle".to_string()) && members.contains(&"area".to_string()), "{members:?}");
     let items = result["items"].as_array().unwrap();
     assert!(items.iter().all(|i| i.get("textEdit").is_none()), "edits in the Rust file are not passed on");
+
+    editor.stop();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rename_hints_signatures_imports_and_a_changed_manifest() {
+    if Command::new("rust-analyzer").arg("--version").output().is_err() {
+        eprintln!("skipped: rust-analyzer is not installed");
+        return;
+    }
+    let dir = workspace("editing");
+    let watching = json!({ "workspace": { "didChangeWatchedFiles": { "dynamicRegistration": true } } });
+    let mut editor = Editor::start_with(&[], watching);
+    let main = dir.join("crates/app/src/main.rim");
+    let (main_uri, text) = editor.open(&main);
+    let document = json!({ "uri": main_uri });
+    let lib_uri = uri(&dir.join("crates/shapes/src/lib.rim"));
+    let lib_text = fs::read_to_string(dir.join("crates/shapes/src/lib.rim")).unwrap();
+
+    // rust-analyzer answers with nothing until it has loaded the project.
+    let wait_for_hover = |editor: &mut Editor, position: &Value| {
+        let deadline = Instant::now() + Duration::from_secs(240);
+        loop {
+            let hover = editor.request("textDocument/hover", json!({ "textDocument": document, "position": position }));
+            if !hover.is_null() {
+                break hover;
+            }
+            assert!(Instant::now() < deadline, "rust-analyzer never answered");
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    };
+    let on_largest = at(&text, "largest(&all)", 0, 2);
+    wait_for_hover(&mut editor, &on_largest);
+
+    // The server asked to be told when a manifest changes.
+    assert!(editor.seen.iter().any(|m| m["method"] == "client/registerCapability"
+        && m["params"]["registrations"][0]["method"] == "workspace/didChangeWatchedFiles"));
+
+    // Types that were not written, in Rustim spelling and at the name they
+    // belong to; and the name of a parameter, before its argument.
+    let whole = json!({ "start": { "line": 0, "character": 0 }, "end": at(&text, "assert(HEADING", 0, 0) });
+    let hints = editor.request("textDocument/inlayHint", json!({ "textDocument": document, "range": whole }));
+    let hints = hints.as_array().unwrap();
+    let hint_at = |position: Value| hints.iter().find(|h| h["position"] == position).map(|h| h["label"].as_str().unwrap().to_string());
+    assert_eq!(hint_at(at(&text, "let all", 0, 7)).as_deref(), Some(": Vec[Shape]"), "{hints:?}");
+    assert_eq!(hint_at(at(&text, "for shape in", 0, 9)).as_deref(), Some(": &Shape"), "{hints:?}");
+    assert_eq!(hint_at(at(&text, "largest(&all)", 0, 8)).as_deref(), Some("shapes:"), "{hints:?}");
+
+    // The signature of the function whose arguments the cursor is in.
+    let inside = at(&text, "largest(&all)", 0, 8);
+    let help = editor.request("textDocument/signatureHelp", json!({ "textDocument": document, "position": inside }));
+    let signature = &help["signatures"][0];
+    assert_eq!(signature["label"], "fn largest(shapes: &[Shape]) -> &Shape?", "{help}");
+    assert_eq!(signature["parameters"][0]["label"], "shapes: &[Shape]", "{help}");
+
+    // Renaming a function: where it is used, and where it is written, in
+    // another package.
+    let ready = editor.request("textDocument/prepareRename", json!({ "textDocument": document, "position": on_largest }));
+    assert_eq!(ready["placeholder"], "largest");
+    assert_eq!(ready["range"]["start"], at(&text, "largest(&all)", 0, 0));
+    let params = json!({ "textDocument": document, "position": on_largest, "newName": "biggest_of" });
+    let renamed = editor.request("textDocument/rename", params);
+    let starts = |uri: &str| -> Vec<String> {
+        let edits = renamed["changes"][uri].as_array().unwrap_or_else(|| panic!("no edits for {uri}: {renamed}"));
+        assert!(edits.iter().all(|e| e["newText"] == "biggest_of"), "{renamed}");
+        let mut starts: Vec<String> = edits.iter().map(|e| e["range"]["start"].to_string()).collect();
+        starts.sort();
+        starts
+    };
+    let sorted = |positions: Vec<Value>| -> Vec<String> {
+        let mut out: Vec<String> = positions.iter().map(Value::to_string).collect();
+        out.sort();
+        out
+    };
+    assert_eq!(starts(&main_uri), sorted(vec![at(&text, "largest}", 0, 0), at(&text, "largest(&all)", 0, 0)]));
+    let in_lib = vec![
+        at(&lib_text, "pub fn largest", 0, 7),
+        at(&lib_text, "assert_eq(largest", 0, 10),
+        at(&lib_text, "assert(largest", 0, 7),
+    ];
+    assert_eq!(starts(&lib_uri), sorted(in_lib));
+    // The edits end where the name ends: they replace it and nothing else.
+    let first = &renamed["changes"][&main_uri][0]["range"];
+    assert_eq!(first["end"]["character"].as_u64().unwrap() - first["start"]["character"].as_u64().unwrap(), 7);
+
+    // A place that is not a name cannot be renamed.
+    let on_text = at(&text, "\"largest:", 0, 0);
+    let ready = editor.request("textDocument/prepareRename", json!({ "textDocument": document, "position": on_text }));
+    assert!(ready.is_null(), "{ready}");
+
+    // A name that is not imported: the fix is a `use` line after the others.
+    let typing = text.replace("  print(\"{HEADING}\")\n", "  let seen: HashMap[String, u8] = HashMap.new()\n  print(\"{HEADING} {seen.len()}\")\n");
+    editor.replace(&main_uri, &typing);
+    let on_map = at(&typing, "HashMap.new", 0, 2);
+    let params = json!({ "textDocument": document, "range": { "start": on_map, "end": on_map }, "context": { "diagnostics": [] } });
+    let actions = editor.request("textDocument/codeAction", params);
+    let import = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["title"] == "Import `std.collections.HashMap`")
+        .unwrap_or_else(|| panic!("no import is offered: {actions}"));
+    let edit = &import["edit"]["changes"][&main_uri][0];
+    assert_eq!(edit["newText"], "use std.collections.HashMap\n");
+    assert_eq!(edit["range"]["start"], json!({ "line": 2, "character": 0 }));
+    assert_eq!(edit["range"]["end"], edit["range"]["start"]);
+
+    // A dependency is added to the manifest. rust-analyzer is started again
+    // and knows the new crate.
+    fs::create_dir_all(dir.join("crates/extra/src")).unwrap();
+    fs::write(dir.join("crates/extra/Cargo.toml"), "[package]\nname = \"extra\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
+    fs::write(dir.join("crates/extra/src/lib.rs"), "/// Seven.\npub fn seven() -> i64 {\n    7\n}\n").unwrap();
+    let manifest = dir.join("crates/app/Cargo.toml");
+    let mut wanted = fs::read_to_string(&manifest).unwrap();
+    wanted.push_str("extra = { path = \"../extra\" }\n");
+    fs::write(&manifest, wanted).unwrap();
+    editor.notify("workspace/didChangeWatchedFiles", json!({ "changes": [{ "uri": uri(&manifest), "type": 2 }] }));
+    let typing = text.replace("  print(\"{HEADING}\")\n", "  let n = extra.seven()\n  print(\"{HEADING} {n}\")\n");
+    editor.replace(&main_uri, &typing);
+    let hover = wait_for_hover(&mut editor, &at(&typing, "extra.seven()", 0, 8));
+    let shown = hover["contents"]["value"].as_str().unwrap();
+    assert!(shown.contains("pub fn seven() -> i64"), "{shown}");
 
     editor.stop();
     let _ = fs::remove_dir_all(&dir);

@@ -22,7 +22,9 @@ fn raw_borrows(x: u8, mut y: u8) -> (*const u8, *mut u8) = (&raw const x, &raw m
 
 fn capture_bounds[a, T](x: &a T) -> impl Sized + use[a, T] = x
 
-fn associated_type_bounds[I: Iterator[Item: Clone + Send]](items: I) -> Vec[I.Item] = items.collect()
+fn associated_type_bounds[I: Iterator[Item: Clone + Send]](
+  items: I
+) -> Vec[I.Item] = items.collect()
 
 fn statement_attributes() -> u8
   @allow(unused_variables)
@@ -101,3 +103,27 @@ mod nested
   rust
     pub const TEXT: &str = "line one
     line two";
+
+// Names the file declares are known, whatever their spelling.
+struct c_point
+  x: i32
+  y: i32
+
+  fn origin() -> c_point = c_point { x: 0, y: 0 }
+
+type handle = Vec[c_point]
+
+const limit: u32 = 3
+
+struct Ring[const N: usize]
+  slots: [u8; N]
+
+  fn capacity(self) -> usize = N.max(1)
+
+fn clamp[const N: usize](x: usize) -> usize = N.min(x)
+
+fn declared_names() -> u32
+  let p = c_point.origin()
+  let h = handle.with_capacity(2)
+  let q = make[c_point]()
+  limit.pow(2) + c_point.default.len() as u32

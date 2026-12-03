@@ -10,6 +10,8 @@ mod item;
 mod pattern;
 mod ty;
 
+use std::collections::HashSet;
+
 use crate::ast::*;
 use crate::lexer::{Comment, Tok, Token, lex, lex_with_comments};
 use crate::span::{Diag, Span};
@@ -54,6 +56,87 @@ pub struct Parser {
     /// True while parsing a match guard, where `(cond) -> body` ends the
     /// guard and is not a closure with a return type.
     in_guard: bool,
+    /// Types the file declares under a name that is not spelled like a type
+    /// (`struct c_string`, `type handle = ...`).
+    declared_types: HashSet<String>,
+    /// Constants and statics the file declares under a name that is spelled
+    /// like a type (`const C: [f32; 4]`), so `C[0]` is an element of it.
+    declared_values: HashSet<String>,
+    /// True while parsing the iterable or condition of a comprehension
+    /// clause, where a `for` or `if` after `..` starts the next clause.
+    in_clause: bool,
+    /// True while parsing a call argument that began with `.`, where a `.`
+    /// in operand position is the argument's implicit parameter.
+    in_dot: bool,
+    /// True while parsing the head of `if`, `while`, `for` or `match`, where
+    /// a trailing closure's block could not be told from the body.
+    in_header: bool,
+    /// Where each line of the source starts. Empty when the source is not
+    /// known, and then everything counts as one line.
+    line_starts: Vec<usize>,
+}
+
+/// Names that follow `struct`, `enum`, `union`, `trait` or `type` and would
+/// not be read as type names by their spelling.
+fn declared_types(toks: &[Token]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for pair in toks.windows(2) {
+        if let (Tok::Ident(keyword), Tok::Ident(name)) = (&pair[0].tok, &pair[1].tok)
+            && matches!(keyword.as_str(), "struct" | "enum" | "union" | "trait" | "type")
+            && !is_type_name(name)
+            && !KEYWORDS.contains(&name.as_str())
+        {
+            names.insert(name.clone());
+        }
+    }
+    names
+}
+
+/// Names that follow `const` or `static` and would be read as type names
+/// by their spelling. Associated constants are left out.
+fn declared_values(toks: &[Token]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    // For each open block, whether it is the body of a type, an impl or a
+    // trait. A constant there belongs to the type and is not named alone.
+    let mut of_type: Vec<bool> = Vec::new();
+    // The word that says what this line is, and the one for the line before.
+    let mut head: Option<&str> = None;
+    let mut last_head: Option<&str> = None;
+    for (i, tok) in toks.iter().enumerate() {
+        let keyword = match &tok.tok {
+            Tok::Newline => {
+                last_head = head.take();
+                continue;
+            }
+            Tok::Indent => {
+                of_type.push(matches!(last_head, Some("impl" | "trait" | "struct" | "enum" | "union")));
+                continue;
+            }
+            Tok::Dedent => {
+                of_type.pop();
+                continue;
+            }
+            Tok::Ident(word) => word,
+            _ => continue,
+        };
+        if head.is_none() && !matches!(keyword.as_str(), "pub" | "crate" | "super" | "self" | "in" | "unsafe" | "default") {
+            head = Some(keyword);
+        }
+        if !matches!(keyword.as_str(), "const" | "static") || of_type.last() == Some(&true) {
+            continue;
+        }
+        let mut next = i + 1;
+        if matches!(toks.get(next).map(|t| &t.tok), Some(Tok::Ident(word)) if word == "mut") {
+            next += 1;
+        }
+        if let (Some(Tok::Ident(name)), Some(Tok::Punct(":"))) =
+            (toks.get(next).map(|t| &t.tok), toks.get(next + 1).map(|t| &t.tok))
+            && is_type_name(name)
+        {
+            names.insert(name.clone());
+        }
+    }
+    names
 }
 
 pub fn parse(src: &str) -> Result<File, Diag> {
@@ -63,7 +146,14 @@ pub fn parse(src: &str) -> Result<File, Diag> {
 /// Parse a file and also return its comments, which are not part of the tree.
 pub fn parse_with_comments(src: &str) -> Result<(File, Vec<Comment>), Diag> {
     let (toks, comments) = lex_with_comments(src)?;
-    Ok((Parser::new(toks).file()?, comments))
+    Ok((Parser::new(toks).with_source(src).file()?, comments))
+}
+
+/// Parse a single-file program: a file whose top-level statements are the
+/// body of `main`.
+pub fn parse_script_with_comments(src: &str) -> Result<(File, Vec<Comment>), Diag> {
+    let (toks, comments) = lex_with_comments(src)?;
+    Ok((Parser::new(toks).with_source(src).script()?, comments))
 }
 
 /// Parse a single expression, as found inside a `{...}` of a format string.
@@ -80,7 +170,38 @@ pub fn parse_expr_fragment(src: &str) -> Result<Expr, Diag> {
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0, lifetimes: Vec::new(), labels: Vec::new(), body_depth: 0, in_guard: false }
+        let declared_types = declared_types(&toks);
+        let declared_values = declared_values(&toks);
+        Parser {
+            toks,
+            pos: 0,
+            lifetimes: Vec::new(),
+            labels: Vec::new(),
+            body_depth: 0,
+            in_guard: false,
+            declared_types,
+            declared_values,
+            in_clause: false,
+            in_dot: false,
+            in_header: false,
+            line_starts: Vec::new(),
+        }
+    }
+
+    /// Tell the parser where lines start, for the rules that depend on it.
+    pub fn with_source(mut self, src: &str) -> Self {
+        self.line_starts = std::iter::once(0).chain(src.match_indices('\n').map(|(i, _)| i + 1)).collect();
+        self
+    }
+
+    pub(crate) fn line_of(&self, pos: usize) -> usize {
+        self.line_starts.partition_point(|&start| start <= pos)
+    }
+
+    /// Whether `name` names a type: by its spelling, or because the file
+    /// declares a type under that name.
+    pub(crate) fn names_type(&self, name: &str) -> bool {
+        is_type_name(name) || self.declared_types.contains(name)
     }
 
     // ---- token helpers -------------------------------------------------
@@ -168,6 +289,7 @@ impl Parser {
     /// An identifier that is not a keyword.
     fn ident(&mut self) -> PResult<String> {
         match self.peek() {
+            Tok::Ident(s) if s.starts_with("::") => self.err(format!("expected a name, found the path `{s}`")),
             Tok::Ident(s) if !KEYWORDS.contains(&s.as_str()) => {
                 let s = s.clone();
                 self.bump();
@@ -209,6 +331,36 @@ impl Parser {
 
     fn err<T>(&self, msg: impl Into<String>) -> PResult<T> {
         Err(Diag::new(msg, self.span()))
+    }
+
+    /// One level of nesting deeper, for as long as the result is held. Past
+    /// the limit this is an error, where it would be a stack overflow.
+    fn deeper(&self) -> PResult<crate::depth::Held> {
+        self.deeper_by(crate::depth::LEVEL)
+    }
+
+    /// The same for what takes less of the stack than a whole expression:
+    /// a pattern in a pattern, the `if` after an `else`.
+    fn deeper_by(&self, cost: u32) -> PResult<crate::depth::Held> {
+        crate::depth::hold(cost).ok_or_else(|| self.too_deep())
+    }
+
+    /// The start of a chain (`a + b + c`, `a.b().c()`): each link is taken
+    /// from the same budget with [`Parser::link`].
+    fn chain(&self) -> crate::depth::Held {
+        crate::depth::hold(0).expect("nothing is always left")
+    }
+
+    fn link(&self, chain: &mut crate::depth::Held) -> PResult<()> {
+        if chain.more(1) { Ok(()) } else { Err(self.too_deep()) }
+    }
+
+    fn too_deep(&self) -> Diag {
+        let levels = crate::depth::LIMIT / crate::depth::LEVEL;
+        Diag::new("this is nested too deeply", self.span()).with_help(format!(
+            "the limit is {levels} levels of nesting, or {} links in one chain: give part of it a name with `let` or a function",
+            crate::depth::LIMIT
+        ))
     }
 
     // ---- layout helpers ------------------------------------------------
@@ -270,6 +422,67 @@ impl Parser {
 
     pub fn file(&mut self) -> PResult<File> {
         let mut file = File::default();
+        self.file_head(&mut file);
+        while !matches!(self.peek(), Tok::Eof) {
+            if matches!(self.peek(), Tok::Newline) {
+                self.bump();
+                continue;
+            }
+            if matches!(self.peek(), Tok::Indent) {
+                return self.err("unexpected indentation");
+            }
+            file.items.push(self.item()?);
+            self.end_stmt()?;
+        }
+        Ok(file)
+    }
+
+    /// A single-file program. Items go where they would in any file; the
+    /// statements between them, in order, are the body of `main`.
+    pub fn script(&mut self) -> PResult<File> {
+        let mut file = File::default();
+        self.file_head(&mut file);
+        while !matches!(self.peek(), Tok::Eof) {
+            if matches!(self.peek(), Tok::Newline) {
+                self.bump();
+                continue;
+            }
+            if matches!(self.peek(), Tok::Indent) {
+                return self.err("unexpected indentation");
+            }
+            let test = matches!(self.peek(), Tok::Ident(s) if s == "test")
+                && matches!(self.peek_at(1), Tok::Str { .. });
+            if test {
+                file.items.push(self.item()?);
+            } else {
+                let item = self.at_item_keyword()
+                    || matches!(self.peek(), Tok::Doc { .. } | Tok::Attr { .. } | Tok::RawRust(_));
+                self.body_depth = if item { 0 } else { 1 };
+                let stmt = self.stmt();
+                self.body_depth = 0;
+                let stmt = stmt?;
+                match stmt.kind {
+                    StmtKind::Item(item) => file.items.push(*item),
+                    _ => file.script.push(stmt),
+                }
+            }
+            self.end_stmt()?;
+        }
+        let main = file.items.iter().find(|i| matches!(&i.kind, ItemKind::Fn(f) if f.name == "main"));
+        if let Some(main) = main
+            && !file.script.is_empty()
+        {
+            return Err(Diag::new(
+                "a file with top-level statements cannot also define `fn main`",
+                main.span,
+            )
+            .with_help("the top-level statements are the program; move them into `main`, or remove it"));
+        }
+        Ok(file)
+    }
+
+    /// The `//!` lines and `@!attr` attributes at the top of a file.
+    fn file_head(&mut self, file: &mut File) {
         loop {
             match self.peek().clone() {
                 Tok::Doc { inner: true, text } => {
@@ -286,17 +499,5 @@ impl Parser {
                 _ => break,
             }
         }
-        while !matches!(self.peek(), Tok::Eof) {
-            if matches!(self.peek(), Tok::Newline) {
-                self.bump();
-                continue;
-            }
-            if matches!(self.peek(), Tok::Indent) {
-                return self.err("unexpected indentation");
-            }
-            file.items.push(self.item()?);
-            self.end_stmt()?;
-        }
-        Ok(file)
     }
 }

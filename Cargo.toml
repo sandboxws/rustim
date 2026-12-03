@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rustim", "crates/rim"]
+members = ["crates/rustim", "crates/rim", "editors/tree-sitter-rustim"]
 exclude = ["examples"]
 
 [workspace.package]

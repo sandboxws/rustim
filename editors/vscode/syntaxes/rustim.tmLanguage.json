@@ -254,6 +254,12 @@
                   "match": ":[^{}\"]*(?=\\})"
                 },
                 {
+                  "include": "#strings"
+                },
+                {
+                  "include": "#chars"
+                },
+                {
                   "include": "#numbers"
                 },
                 {
@@ -293,6 +299,17 @@
     },
     "definitions": {
       "patterns": [
+        {
+          "match": "\\b(fn)\\s+(\\[\\]|not\\b|<<=?|>>=?|==|[-+*/%&|^]=?)(?=\\s*[(\\[])",
+          "captures": {
+            "1": {
+              "name": "keyword.other.fn.rustim"
+            },
+            "2": {
+              "name": "entity.name.function.operator.rustim"
+            }
+          }
+        },
         {
           "begin": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)(\\[)",
           "end": "\\]",
@@ -649,7 +666,7 @@
       "patterns": [
         {
           "name": "keyword.operator.arrow.rustim",
-          "match": "->|=>"
+          "match": "->|=>|\\|>"
         },
         {
           "name": "keyword.operator.range.rustim",

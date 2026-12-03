@@ -77,7 +77,7 @@ enum Ctx {
 
 const PUNCTS: &[&str] = &[
     "..=", "...", "<<=", ">>=", "::", "->", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=",
-    "%=", "^=", "&=", "|=", "<<", ">>", "..", "(", ")", "[", "]", "{", "}", ",", ":", ";", ".",
+    "%=", "^=", "&=", "|=", "|>", "<<", ">>", "..", "(", ")", "[", "]", "{", "}", ",", ":", ";", ".",
     "=", "<", ">", "+", "-", "*", "/", "%", "^", "&", "|", "?", "!", "@", "#", "$", "~",
 ];
 
@@ -102,6 +102,85 @@ pub struct Lexed {
     pub raw_blocks: Vec<(usize, usize)>,
 }
 
+/// Follows Rust text line by line, and says whether the next line starts
+/// inside a string that began on a line before it.
+#[derive(Default)]
+pub struct StringLines {
+    /// How many `/* ... */` comments are open.
+    comments: usize,
+    /// The string that is open: whether it is raw, and its number of `#`s.
+    string: Option<(bool, usize)>,
+}
+
+impl StringLines {
+    pub fn inside(&self) -> bool {
+        self.string.is_some()
+    }
+
+    /// Take one line, without its line break.
+    pub fn line(&mut self, line: &str) {
+        let b = line.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if let Some((raw, hashes)) = self.string {
+                match b[i] {
+                    b'\\' if !raw => i += 1,
+                    b'"' if b[i + 1..].iter().take(hashes).filter(|&&c| c == b'#').count() == hashes => {
+                        self.string = None;
+                        i += hashes;
+                    }
+                    _ => {}
+                }
+                i += 1;
+                continue;
+            }
+            let next = b.get(i + 1).copied();
+            if self.comments > 0 {
+                if b[i] == b'/' && next == Some(b'*') {
+                    self.comments += 1;
+                    i += 1;
+                } else if b[i] == b'*' && next == Some(b'/') {
+                    self.comments -= 1;
+                    i += 1;
+                }
+                i += 1;
+                continue;
+            }
+            match b[i] {
+                b'/' if next == Some(b'/') => return,
+                b'/' if next == Some(b'*') => {
+                    self.comments = 1;
+                    i += 1;
+                }
+                b'\'' => {
+                    // A char literal ('a', '\n'); anything else is a lifetime.
+                    if next == Some(b'\\') {
+                        i += 2;
+                        while i < b.len() && b[i] != b'\'' {
+                            i += 1;
+                        }
+                    } else if let Some(c) = line[i + 1..].chars().next()
+                        && b.get(i + 1 + c.len_utf8()) == Some(&b'\'')
+                    {
+                        i += 1 + c.len_utf8();
+                    }
+                }
+                b'"' => {
+                    // Count the `#`s of a raw string: r"..", r#".."#, br##".."##.
+                    let mut hashes = 0;
+                    while i > hashes && b[i - 1 - hashes] == b'#' {
+                        hashes += 1;
+                    }
+                    let raw = i > hashes && b[i - 1 - hashes] == b'r';
+                    self.string = Some((raw, if raw { hashes } else { 0 }));
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+}
+
 pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
     lex_full(src).map(|l| l.toks)
 }
@@ -122,7 +201,13 @@ pub fn lex_full(src: &str) -> Result<Lexed, Diag> {
         comments: Vec::new(),
         raw_blocks: Vec::new(),
     };
-    lx.run()?;
+    // An error is often one byte wide (`at..at + 1`). Where a wider
+    // character starts there, or the text ends, that is not a place in the
+    // text: a caller that slices the source with it would panic.
+    lx.run().map_err(|mut diag| {
+        diag.span = diag.span.within(src);
+        diag
+    })?;
     Ok(Lexed { toks: lx.toks, comments: lx.comments, raw_blocks: lx.raw_blocks })
 }
 
@@ -300,7 +385,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn leading_continuation(rest: &str) -> bool {
-        if rest.starts_with('.') && !rest.starts_with("..") {
+        if (rest.starts_with('.') && !rest.starts_with("..")) || rest.starts_with("|>") {
             return true;
         }
         for word in ["and", "or", "where"] {
@@ -323,10 +408,14 @@ impl<'a> Lexer<'a> {
                 ),
                 "+" | "-" | "/" | "%" | "^" | "&" | "|" | "<<" | ">>" | "==" | "!=" | "<" | "<="
                 | ">" | ">=" | "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "^=" | "&=" | "|="
-                | "<<=" | ">>=" | "," | "." | "::" => true,
+                | "<<=" | ">>=" | "," | "." | "::" | "|>" => true,
                 _ => false,
             },
-            Some(Tok::Ident(s)) => matches!(s.as_str(), "and" | "or" | "not" | "as"),
+            // After a dot these are names: `self.not`, `a.cmp(b).or`.
+            Some(Tok::Ident(s)) => {
+                matches!(s.as_str(), "and" | "or" | "not" | "as")
+                    && !matches!(n.checked_sub(2).map(|i| &self.toks[i].tok), Some(Tok::Punct("." | "::")))
+            }
             _ => false,
         }
     }
@@ -354,7 +443,22 @@ impl<'a> Lexer<'a> {
                     self.ctx[0] = Ctx::Block(indent);
                     return Ok(());
                 }
-                if Self::leading_continuation(rest) || self.trailing_continuation() {
+                let leading = Self::leading_continuation(rest);
+                if leading || self.trailing_continuation() {
+                    // A continuation line joins the line above. If that line
+                    // sits in a deeper block, joining would put this line
+                    // inside the block's last statement.
+                    if indent < cur {
+                        let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
+                        let message = if leading {
+                            "this line continues the one above, which is inside a deeper block"
+                        } else {
+                            "the line above is unfinished, but this line is outside its block"
+                        };
+                        return Err(Diag::new(message, Span::new(at, at + end.max(1))).with_help(
+                            "to continue the whole expression, wrap it in parentheses or name it with `let` first",
+                        ));
+                    }
                     return Ok(());
                 }
                 if indent > cur {
@@ -389,8 +493,13 @@ impl<'a> Lexer<'a> {
 
     /// Capture the lines after `eol` that are indented deeper than `indent`.
     /// Returns the dedented text and the position of the first line not captured.
+    ///
+    /// The text is Rust, and a string in it may run over lines. Such a line
+    /// belongs to the string whatever its indentation, and loses only the
+    /// indentation that the block as a whole loses.
     fn capture_indented(&self, eol: usize, indent: usize) -> (String, usize) {
-        let mut lines: Vec<&str> = Vec::new();
+        let mut lines: Vec<(&str, bool)> = Vec::new();
+        let mut scan = StringLines::default();
         let mut pos = (eol + 1).min(self.src.len());
         let mut next = pos;
         let mut kept = 0;
@@ -398,34 +507,31 @@ impl<'a> Lexer<'a> {
             let end = self.eol(pos);
             let line = self.src[pos..end].trim_end_matches('\r');
             let after = (end + 1).min(self.src.len());
-            if line.trim().is_empty() {
-                lines.push("");
+            if scan.inside() {
+                lines.push((line, true));
+                kept = lines.len();
+                next = after;
+            } else if line.trim().is_empty() {
+                lines.push(("", false));
             } else {
                 let ind = line.len() - line.trim_start_matches(' ').len();
                 if ind <= indent {
                     break;
                 }
-                lines.push(line);
+                lines.push((line, false));
                 kept = lines.len();
                 next = after;
             }
+            scan.line(line);
             if end >= self.src.len() {
                 break;
             }
             pos = after;
         }
         lines.truncate(kept);
-        let min = lines
-            .iter()
-            .filter(|l| !l.is_empty())
-            .map(|l| l.len() - l.trim_start_matches(' ').len())
-            .min()
-            .unwrap_or(0);
-        let text = lines
-            .iter()
-            .map(|l| if l.is_empty() { "" } else { &l[min..] })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let width = |l: &str| l.len() - l.trim_start_matches(' ').len();
+        let min = lines.iter().filter(|(l, inside)| !inside && !l.is_empty()).map(|(l, _)| width(l)).min().unwrap_or(0);
+        let text = lines.iter().map(|(l, _)| &l[min.min(width(l))..]).collect::<Vec<_>>().join("\n");
         (text, next)
     }
 
@@ -449,6 +555,15 @@ impl<'a> Lexer<'a> {
                     p = self.string_end(p, false, 0)?;
                     continue;
                 }
+                // A comment may hold any text, brackets and quotes included.
+                '/' if rest.starts_with("//") => {
+                    p = self.eol(p);
+                    continue;
+                }
+                '/' if rest.starts_with("/*") => {
+                    p += rest[2..].find("*/").map_or(rest.len(), |i| i + 4);
+                    continue;
+                }
                 '\'' => {
                     // A char literal such as 'a' or '\n'; otherwise a Rust lifetime.
                     let mut it = rest.chars();
@@ -464,10 +579,6 @@ impl<'a> Lexer<'a> {
                         p += 1 + c1.map(|c| c.len_utf8()).unwrap_or(0) + 1;
                         continue;
                     }
-                }
-                '/' if rest.starts_with("//") => {
-                    p = self.eol(p);
-                    continue;
                 }
                 _ => {}
             }
@@ -493,6 +604,96 @@ impl<'a> Lexer<'a> {
             }
         }
         Err(Diag::new("unterminated string literal", Span::new(quote, quote + 1)))
+    }
+
+    /// Like `string_end`, for a format string: a `{...}` holds code, and that
+    /// code may contain string literals of its own. Returns `None` when the
+    /// text does not read that way, so the caller can fall back.
+    fn format_string_end(&self, quote: usize) -> Option<usize> {
+        let mut p = quote + 1;
+        while p < self.b.len() {
+            match self.b[p] {
+                b'\\' => p += 2,
+                b'"' => return Some(p + 1),
+                b'{' if self.b.get(p + 1) == Some(&b'{') => p += 2,
+                b'{' => p = self.interpolation_end(p)?,
+                _ => p += 1,
+            }
+        }
+        None
+    }
+
+    /// `open` is the position of a `{` inside a format string. Returns the
+    /// position after its `}`. The code in between stays on one line.
+    fn interpolation_end(&self, open: usize) -> Option<usize> {
+        let mut depth = 0usize;
+        let mut p = open + 1;
+        while p < self.b.len() {
+            match self.b[p] {
+                b'\n' => return None,
+                b'\\' => p += 2,
+                b'"' => {
+                    let end = self.string_end(p, false, 0).ok()?;
+                    if self.src[p..end].contains('\n') {
+                        return None;
+                    }
+                    p = end;
+                }
+                b'\'' => p = self.char_end(p).unwrap_or(p + 1),
+                b'(' | b'[' | b'{' => {
+                    depth += 1;
+                    p += 1;
+                }
+                b')' | b']' => {
+                    depth = depth.checked_sub(1)?;
+                    p += 1;
+                }
+                b'}' => {
+                    if depth == 0 {
+                        return Some(p + 1);
+                    }
+                    depth -= 1;
+                    p += 1;
+                }
+                _ => p += 1,
+            }
+        }
+        None
+    }
+
+    /// Whether a plain string that starts now is the format string of a
+    /// formatting builtin: the first argument of `println(...)`, the second
+    /// of `write(...)`, and so on.
+    fn in_format_position(&self) -> bool {
+        if !matches!(self.last_tok(), Some(Tok::Punct("(" | ","))) {
+            return false;
+        }
+        let mut commas = 0;
+        let mut depth = 0usize;
+        let mut i = self.toks.len();
+        while i > 0 {
+            i -= 1;
+            match &self.toks[i].tok {
+                Tok::Punct(")" | "]" | "}") => depth += 1,
+                Tok::Punct("(") if depth == 0 => {
+                    let Some(Tok::Ident(name)) = i.checked_sub(1).map(|k| &self.toks[k].tok) else {
+                        return false;
+                    };
+                    let method = match i.checked_sub(2).map(|k| &self.toks[k].tok) {
+                        Some(Tok::Punct("." | "::")) => true,
+                        Some(Tok::Ident(word)) => word == "fn",
+                        _ => false,
+                    };
+                    return !method && crate::resolve::format_arg_index(name) == Some(commas);
+                }
+                Tok::Punct("[" | "{") if depth == 0 => return false,
+                Tok::Punct("(" | "[" | "{") => depth -= 1,
+                Tok::Punct(",") if depth == 0 => commas += 1,
+                Tok::Newline | Tok::Indent | Tok::Dedent if depth == 0 => return false,
+                _ => {}
+            }
+        }
+        false
     }
 
     fn char_end(&self, quote: usize) -> Result<usize, Diag> {
@@ -532,7 +733,11 @@ impl<'a> Lexer<'a> {
             // Prefixed string and char literals.
             if next == Some(b'"') && matches!(word, "f" | "b" | "r" | "br" | "c" | "cr") {
                 let raw = word.contains('r');
-                let close = self.string_end(end, raw, 0)?;
+                let nested = if word == "f" { self.format_string_end(end) } else { None };
+                let close = match nested {
+                    Some(close) => close,
+                    None => self.string_end(end, raw, 0)?,
+                };
                 let (kind, text) = if word == "f" {
                     (StrKind::Format, self.src[end..close].to_string())
                 } else {
@@ -592,10 +797,24 @@ impl<'a> Lexer<'a> {
 
         match c {
             '"' => {
-                let close = self.string_end(start, false, 0)?;
+                let nested =
+                    if self.in_format_position() { self.format_string_end(start) } else { None };
+                let close = match nested {
+                    Some(close) => close,
+                    None => self.string_end(start, false, 0)?,
+                };
                 let raw = self.src[start..close].to_string();
                 self.push(Tok::Str { kind: StrKind::Plain, raw }, start, close);
                 self.pos = close;
+                return Ok(());
+            }
+            // `'_`, the anonymous lifetime, where `_` alone would be read as
+            // a type to infer.
+            '\'' if self.src[start..].starts_with("'_")
+                && !self.src[start + 2..].starts_with(|c: char| is_ident_char(c) || c == '\'') =>
+            {
+                self.push(Tok::Ident("'_".to_string()), start, start + 2);
+                self.pos = start + 2;
                 return Ok(());
             }
             '\'' => {
@@ -619,6 +838,26 @@ impl<'a> Lexer<'a> {
         }
 
         let rest = &self.src[start..];
+        // `::name` where a path starts names a crate, as in Rust:
+        // `::std.mem.swap(a, b)`. It is one token, the first name of its
+        // path. A `::` that touches the end of an operand is a separator.
+        if let Some(after) = rest.strip_prefix("::")
+            && after.chars().next().is_some_and(is_ident_start)
+        {
+            let separates = match self.toks.last() {
+                Some(Token { tok, span }) if span.end == start => {
+                    matches!(tok, Tok::Ident(_) | Tok::Punct(")" | "]" | "}"))
+                }
+                _ => false,
+            };
+            if !separates {
+                let len: usize = after.chars().take_while(|c| is_ident_char(*c)).map(char::len_utf8).sum();
+                let end = start + 2 + len;
+                self.push(Tok::Ident(self.src[start..end].to_string()), start, end);
+                self.pos = end;
+                return Ok(());
+            }
+        }
         for p in PUNCTS {
             if rest.starts_with(p) {
                 let end = start + p.len();
@@ -666,6 +905,19 @@ impl<'a> Lexer<'a> {
     /// Inside brackets, remember a keyword that may open an indented block.
     fn note_block_keyword(&mut self, word: &str, next: Option<u8>) {
         if matches!(self.last_tok(), Some(Tok::Punct("." | "::"))) {
+            return;
+        }
+        // After a complete expression, `for` and `if` are the clauses of a
+        // comprehension, `(x * x for x in xs if x > 0)`, and open no block.
+        let after_operand = match self.last_tok() {
+            Some(Tok::Ident(s)) => {
+                !crate::parser::KEYWORDS.contains(&s.as_str()) || matches!(s.as_str(), "true" | "false")
+            }
+            Some(Tok::Num(_) | Tok::Str { .. } | Tok::Char(_)) => true,
+            Some(Tok::Punct(p)) => matches!(*p, ")" | "]" | "}" | "?"),
+            _ => false,
+        };
+        if after_operand && matches!(word, "for" | "if") {
             return;
         }
         let line = self.line_indent;
@@ -735,7 +987,9 @@ impl<'a> Lexer<'a> {
         if inner {
             p += 1;
         }
-        match self.src[p..].chars().next() {
+        // `@::krate.name`: the path may start at a crate.
+        let first = self.src[p..].strip_prefix("::").unwrap_or(&self.src[p..]);
+        match first.chars().next() {
             Some(c) if is_ident_start(c) => {}
             _ => return Ok(None),
         }
@@ -901,6 +1155,20 @@ mod tests {
         assert_eq!(joined("use a.b.*\nc"), "use a . b . * NL c NL EOF");
     }
 
+    /// Found by the fuzz test: the error was one byte wide, in the middle
+    /// of a character.
+    #[test]
+    fn an_error_is_at_whole_characters() {
+        let src = "fn main()\n  a()\n \u{1F600}b()\n";
+        let diag = lex(src).unwrap_err();
+        assert_eq!(diag.message, "this line's indentation does not match any enclosing block");
+        assert_eq!(&src[diag.span.start..diag.span.end], "\u{1F600}");
+        // And never past the end of the text.
+        let src = "fn main()\n  f(\"é";
+        let diag = lex(src).unwrap_err();
+        assert!(diag.span.end <= src.len() && src.is_char_boundary(diag.span.start) && src.is_char_boundary(diag.span.end));
+    }
+
     #[test]
     fn newlines_inside_brackets_are_ignored() {
         assert_eq!(joined("f(a,\n  b,\n)\nc"), "f ( a , b , ) NL c NL EOF");
@@ -951,6 +1219,19 @@ mod tests {
             joined("a\nrust\n  macro_rules! m { () => {} }\n\n  fn x<'a>() {}\nb"),
             "a NL RUST<macro_rules! m { () => {} }\n\nfn x<'a>() {}> NL b NL EOF"
         );
+    }
+
+    #[test]
+    fn quotes_inside_interpolation() {
+        assert_eq!(joined(r#"println("{name("x")}!")"#), r#"println ( "{name("x")}!" ) NL EOF"#);
+        assert_eq!(joined(r#"f"{m.get("k")}""#), r#""{m.get("k")}" NL EOF"#);
+        assert_eq!(joined(r#"write(out, "{pad('"')}")"#), r#"write ( out , "{pad('"')}" ) NL EOF"#);
+        // Only the format string itself reads this way.
+        assert_eq!(joined(r#"println("{}{}", "{", "}")"#), r#"println ( "{}{}" , "{" , "}" ) NL EOF"#);
+        assert_eq!(joined(r#"wrap("{", "}")"#), r#"wrap ( "{" , "}" ) NL EOF"#);
+        assert_eq!(joined(r#"s.format("{", "}")"#), r#"s . format ( "{" , "}" ) NL EOF"#);
+        // The old spelling still works.
+        assert_eq!(joined(r#"println("{name(\"x\")}")"#), r#"println ( "{name(\"x\")}" ) NL EOF"#);
     }
 
     #[test]

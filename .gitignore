@@ -1,3 +1,6 @@
 target/
 node_modules/
 *.vsix
+# What Zed builds when the extension is installed for development.
+editors/zed/grammars/
+editors/zed/*.wasm

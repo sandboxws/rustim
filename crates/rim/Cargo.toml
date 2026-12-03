@@ -14,5 +14,7 @@ rustim = { path = "../rustim" }
 clap = { version = "4", features = ["derive", "env"] }
 serde_json = "1"
 toml_edit = "0.22"
-syn = { version = "2", features = ["full"] }
+syn = { version = "2", features = ["full", "extra-traits", "visit", "visit-mut"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
 prettyplease = "0.2"

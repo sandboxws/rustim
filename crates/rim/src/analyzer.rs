@@ -20,7 +20,16 @@ use serde_json::{Value, json};
 use crate::lsp::{Compiled, OpenFiles, offset, path_to_uri, range, read_message, uri_to_path, write_message};
 use crate::project::Layout;
 
-type Pending = Arc<Mutex<HashMap<i64, Sender<Value>>>>;
+/// Who waits for an answer, and whether they want to be told of an error.
+type Pending = Arc<Mutex<HashMap<i64, (Sender<Value>, bool)>>>;
+
+/// A file of the project, found from the file rust-analyzer named.
+enum Origin {
+    /// A hand-written Rust file, copied unchanged: positions are the same.
+    Rust(String),
+    /// A `.rim` file, with what it compiles to.
+    Rim(String, Arc<Compiled>),
+}
 
 pub struct Analyzer {
     layout: Layout,
@@ -72,6 +81,13 @@ impl Analyzer {
                 "workspaceFolders": [{ "uri": root, "name": "rim" }],
                 "capabilities": {
                     "textDocument": {
+                        // Actions with their titles, which is all that is read.
+                        "codeAction": {
+                            "codeActionLiteralSupport": { "codeActionKind": { "valueSet": ["quickfix"] } },
+                        },
+                        "signatureHelp": {
+                            "signatureInformation": { "documentationFormat": ["markdown", "plaintext"] },
+                        },
                         "hover": { "contentFormat": ["markdown", "plaintext"] },
                         "completion": {
                             "completionItem": { "snippetSupport": false, "documentationFormat": ["markdown", "plaintext"] },
@@ -81,7 +97,12 @@ impl Analyzer {
                 },
                 // `rim` runs `cargo check` itself and reports what it finds
                 // against the .rim files, so rust-analyzer need not.
-                "initializationOptions": { "checkOnSave": false, "files": { "watcher": "server" } },
+                // A hint at a closing brace has no place in a file without braces.
+                "initializationOptions": {
+                    "checkOnSave": false,
+                    "files": { "watcher": "server" },
+                    "inlayHints": { "closingBraceHints": { "enable": false } },
+                },
             }),
         );
         analyzer.notify("initialized", json!({}));
@@ -100,9 +121,19 @@ impl Analyzer {
     /// Send a request. The result arrives on the returned channel, which
     /// closes without one if rust-analyzer goes away.
     pub fn request(&self, method: &str, params: Value) -> Receiver<Value> {
+        self.ask(method, params, false)
+    }
+
+    /// Send a request whose refusal matters: the answer is then
+    /// `{ "refused": <rust-analyzer's message> }`.
+    pub fn request_or_refusal(&self, method: &str, params: Value) -> Receiver<Value> {
+        self.ask(method, params, true)
+    }
+
+    fn ask(&self, method: &str, params: Value, refusals: bool) -> Receiver<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        self.pending.lock().unwrap().insert(id, (tx, refusals));
         self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
         rx
     }
@@ -126,8 +157,11 @@ impl Analyzer {
             Some(_) => {}
             None => {
                 let waiting = id.as_i64().and_then(|id| self.pending.lock().unwrap().remove(&id));
-                if let Some(waiting) = waiting {
-                    let _ = waiting.send(message["result"].clone());
+                if let Some((waiting, refusals)) = waiting {
+                    let _ = waiting.send(match message["error"]["message"].as_str() {
+                        Some(why) if refusals => json!({ "refused": why }),
+                        _ => message["result"].clone(),
+                    });
                 }
             }
         }
@@ -151,27 +185,80 @@ impl Analyzer {
         }
     }
 
-    fn location(&self, location: &Value, open: &OpenFiles) -> Value {
-        let unchanged = || location.clone();
-        let Some(path) = location["uri"].as_str().and_then(uri_to_path) else { return unchanged() };
-        // Somewhere outside the project (the standard library, a
-        // dependency): the Rust source is the right place to show.
-        let Some(source) = self.layout.source_path(&self.shadow, &path) else { return unchanged() };
+    /// The file of the project that a file in the shadow copy stands for.
+    /// `None`: it is somewhere else (the standard library, a dependency),
+    /// or it cannot be read.
+    fn origin(&self, uri: &Value, open: &OpenFiles) -> Option<Origin> {
+        let path = uri.as_str().and_then(uri_to_path)?;
+        let source = self.layout.source_path(&self.shadow, &path)?;
         if source.extension().and_then(|e| e.to_str()) != Some("rim") {
-            // A hand-written Rust file, copied unchanged: same position.
-            return json!({ "uri": path_to_uri(&source), "range": location["range"] });
+            return Some(Origin::Rust(path_to_uri(&source)));
         }
-        let (uri, compiled) = match open.get(&path) {
-            Some((uri, compiled)) => (uri.clone(), compiled.clone()),
-            None => {
-                // Not open in the editor: what is on disk is what was translated.
-                let Ok(src) = fs::read_to_string(&source) else { return unchanged() };
-                let Ok(out) = rustim::compile(&src) else { return unchanged() };
-                (path_to_uri(&source), Arc::new(Compiled { src, rust: out.rust, map: out.map }))
+        if let Some((uri, compiled)) = open.get(&path) {
+            return Some(Origin::Rim(uri.clone(), compiled.clone()));
+        }
+        // Not open in the editor: what is on disk is what was translated.
+        let src = fs::read_to_string(&source).ok()?;
+        let out = rustim::compile(&src).ok()?;
+        Some(Origin::Rim(path_to_uri(&source), Arc::new(Compiled { src, rust: out.rust, map: out.map })))
+    }
+
+    fn location(&self, location: &Value, open: &OpenFiles) -> Value {
+        match self.origin(&location["uri"], open) {
+            // Outside the project the Rust source is the right place to show.
+            None => location.clone(),
+            Some(Origin::Rust(uri)) => json!({ "uri": uri, "range": location["range"] }),
+            Some(Origin::Rim(uri, compiled)) => {
+                let at = offset(&compiled.rust, &location["range"]["start"]);
+                let span = compiled.map.to_source(&compiled.src, &compiled.rust, at).unwrap_or_default();
+                json!({ "uri": uri, "range": range(&compiled.src, span) })
+            }
+        }
+    }
+
+    /// The edits of a rename, as edits to the project's own files.
+    ///
+    /// An edit to a `.rim` file's Rust is kept if it replaces a name that
+    /// is written in the `.rim` file. A name can be in the Rust more often
+    /// than it was written (an extension trait is declared and implemented):
+    /// such edits fall on the same place, and one is kept.
+    pub fn workspace_edit(&self, result: &Value, open: &OpenFiles) -> Value {
+        let mut changes = serde_json::Map::new();
+        let mut add = |uri: Value, edits: &Value| {
+            let edits = edits.as_array().map(Vec::as_slice).unwrap_or(&[]);
+            let (uri, translated): (String, Vec<Value>) = match self.origin(&uri, open) {
+                None => return,
+                Some(Origin::Rust(uri)) => (uri, edits.to_vec()),
+                Some(Origin::Rim(uri, compiled)) => {
+                    let (src, rust) = (&compiled.src, &compiled.rust);
+                    let mut out: Vec<Value> = Vec::new();
+                    for edit in edits {
+                        let (start, end) = (offset(rust, &edit["range"]["start"]), offset(rust, &edit["range"]["end"]));
+                        if rustim::sourcemap::word_at(rust, start) != Some((start, end)) {
+                            continue;
+                        }
+                        let Some(span) = compiled.map.to_source(src, rust, start) else { continue };
+                        if src.get(span.start..span.end) != rust.get(start..end) {
+                            continue;
+                        }
+                        let edit = json!({ "range": range(src, span), "newText": edit["newText"] });
+                        if !out.contains(&edit) {
+                            out.push(edit);
+                        }
+                    }
+                    (uri, out)
+                }
+            };
+            if let Some(list) = changes.entry(uri).or_insert_with(|| json!([])).as_array_mut() {
+                list.extend(translated);
             }
         };
-        let at = offset(&compiled.rust, &location["range"]["start"]);
-        let span = compiled.map.to_source(&compiled.src, &compiled.rust, at).unwrap_or_default();
-        json!({ "uri": uri, "range": range(&compiled.src, span) })
+        for (uri, edits) in result["changes"].as_object().into_iter().flatten() {
+            add(json!(uri), edits);
+        }
+        for change in result["documentChanges"].as_array().into_iter().flatten() {
+            add(change["textDocument"]["uri"].clone(), &change["edits"]);
+        }
+        json!({ "changes": changes })
     }
 }

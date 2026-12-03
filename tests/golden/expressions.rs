@@ -126,7 +126,7 @@ fn structs(base: Point) -> Point {
     }
     match q {
         Point { x: 0, y } => Point { x: y, y: 0 },
-        Point { x: mut x, y: ref y } => {
+        Point { mut x, ref y } => {
             x += *y;
             Point { x, y: x }
         }
@@ -208,4 +208,123 @@ fn blocks(p: *const u8) -> u8 {
         break 0;
     };
     a + b
+}
+fn pipes(raw: &str, n: i32) -> Result<Config, Error> {
+    let total = sum(0..n);
+    let boxed = Box::new(Some(double(n + 1)));
+    let seen = HashSet::<i32>::from_iter(items::iter().copied());
+    if is_big(total) {
+        dbg!(total);
+    }
+    let lens = words::iter().map(|w| double(w.len())).collect::<Vec<_>>();
+    let page = (fetch(raw).await?).len();
+    validate(Config::load(clean(raw), boxed)?, seen, lens)
+}
+fn comprehensions(
+    users: &[User],
+    words: &[&str],
+    k: i32,
+) -> Result<Vec<i32>, ParseIntError> {
+    let names = {
+        let mut out = Vec::new();
+        for u in users {
+            if u.age >= 18 {
+                out.push(u.name.clone());
+            }
+        }
+        out
+    };
+    let total = IntoIterator::into_iter(users).map(|u| u.age as u32 * 2).sum::<u32>();
+    let lens = HashSet::<
+        usize,
+    >::from_iter(IntoIterator::into_iter(words).map(|w| w.len()));
+    let pairs = {
+        let mut out = Vec::new();
+        for a in 0..3 {
+            for b in "xy".chars() {
+                if (a > 0) && (b == 'y') {
+                    out.push((a, b));
+                }
+            }
+        }
+        out
+    };
+    let evens = IntoIterator::into_iter(1..)
+        .filter_map(|x| if x % 2 == 0 { Some(x) } else { None })
+        .take(3);
+    let somes = {
+        let mut out = Vec::new();
+        for o in [Some(1), None] {
+            if let Some(n) = o && (n > 0) {
+                out.push(n + k);
+            }
+        }
+        out
+    };
+    let scaled = IntoIterator::into_iter(0..k).map(move |x| x * k);
+    let nested = {
+        let iter2 = IntoIterator::into_iter(1..3);
+        let mut out = Vec::with_capacity(iter2.size_hint().0);
+        for i in iter2 {
+            out.push({
+                let iter2 = IntoIterator::into_iter(1..3);
+                let mut out = Vec::with_capacity(iter2.size_hint().0);
+                for j in iter2 {
+                    out.push(i * j);
+                }
+                out
+            });
+        }
+        out
+    };
+    let firsts = IntoIterator::into_iter(words)
+        .map(|w| if w.len() > 2 { &w[..2] } else { w });
+    let merged = zip(IntoIterator::into_iter(names).map(|x| x), lens);
+    Ok({
+        let mut out = Vec::new();
+        for w in words {
+            if !w.is_empty() {
+                out.push(w.parse::<i32>()?);
+            }
+        }
+        out
+    })
+}
+fn closure_shorthand(users: &mut Vec<User>, pairs: &[(u8, &str)]) -> usize {
+    users.sort_by_key(|it| it.name.len());
+    let names = users.iter().map(|it| it.name.clone()).collect::<Vec<_>>();
+    let adults = users.iter().filter(|it| it.age >= 18 && it.active).count();
+    let firsts = pairs.iter().map(|it| it.0 * 2).max();
+    let found = users.iter().find(|it| it.name.starts_with("b")).map(|it| it.age);
+    let spans = fold(0, |it| it.checked_add(1)?, |it| it.get(0..it.len()));
+    users.iter().map(|it| it.tags.iter().filter(|it| it.len() > 1).count()).sum()
+}
+fn trailing_closures(app: &mut App, items: &[u8]) -> i32 {
+    app.get(
+        "/users/:id",
+        |req| {
+            let id = req.param("id")?.parse::<u64>()?;
+            db::find(id)
+        },
+    );
+    let handle = thread::spawn(move || {
+        let report = build();
+        send(report)
+    });
+    items.iter().for_each(|x| println!("{x}"));
+    let sum = fold(0, 1, |a, b| a + b);
+    let typed = fold(0, 1, |a: i32, b: i32| -> i32 { a + b });
+    let nested = twice(1, |x| twice(x, |y| y + 1));
+    retry(3, move |attempt| { connect(attempt) })
+}
+fn crate_paths(a: &mut u8, b: &mut u8) -> ::core::primitive::usize {
+    ::std::mem::swap(a, b);
+    let big = ::core::cmp::max(*a, *b) as ::core::primitive::usize;
+    match ::core::option::Option::Some(big) {
+        ::core::option::Option::Some(n) => n + ::core::mem::size_of::<u8>(),
+        ::core::option::Option::None => ::core::unreachable!(),
+    }
+}
+fn chains(first: Option<i32>, second: Option<i32>) -> i32 {
+    if let Some(a) = first && a > 0 && let Some(b) = second { a + b } else { 0 }
 }

@@ -1,0 +1,386 @@
+====================
+A struct with fields, methods and a trait
+====================
+
+@derive(Debug, Clone)
+pub struct Cache[a, V]
+  name: &a str
+  pub entries: HashMap[String, V]
+
+  fn get(self, key: &str) -> &V?
+    self.entries.get(key)
+
+  impl Display
+    fn fmt(self, f: &mut Formatter) -> fmt.Result = write(f, "{self.name}")
+
+---
+
+(source_file
+  (attribute
+    (attribute_path
+      (identifier))
+    (token_tree
+      (raw_token)
+      (raw_token)))
+  (struct_item
+    (visibility_modifier)
+    (identifier)
+    (type_parameters
+      (type_parameter
+        (identifier))
+      (type_parameter
+        (identifier)))
+    (type_body
+      (field_declaration
+        (identifier)
+        (reference_type
+          (lifetime_name
+            (identifier))
+          (identifier)))
+      (field_declaration
+        (visibility_modifier)
+        (identifier)
+        (generic_type
+          (identifier)
+          (type_arguments
+            (identifier)
+            (identifier))))
+      (function_item
+        (identifier)
+        (parameters
+          (self_parameter
+            (self))
+          (parameter
+            (identifier)
+            (reference_type
+              (identifier))))
+        (optional_type
+          (reference_type
+            (identifier)))
+        (block
+          (call_expression
+            (field_expression
+              (field_expression
+                (self)
+                (identifier))
+              (identifier))
+            (arguments
+              (identifier)))))
+      (impl_item
+        (identifier)
+        (block
+          (function_item
+            (identifier)
+            (parameters
+              (self_parameter
+                (self))
+              (parameter
+                (identifier)
+                (reference_type
+                  (identifier))))
+            (scoped_type
+              (identifier)
+              (identifier))
+            (call_expression
+              (identifier)
+              (arguments
+                (identifier)
+                (string_literal)))))))))
+
+====================
+An enum
+====================
+
+enum Shape
+  Circle(f64)
+  Rect { w: f64, h: f64 }
+  Empty = 3
+
+---
+
+(source_file
+  (enum_item
+    (identifier)
+    (type_body
+      (enum_variant
+        (identifier)
+        (tuple_fields
+          (identifier)))
+      (enum_variant
+        (identifier)
+        (variant_fields
+          (field_declaration
+            (identifier)
+            (identifier))
+          (field_declaration
+            (identifier)
+            (identifier))))
+      (enum_variant
+        (identifier)
+        (integer_literal)))))
+
+====================
+An extension trait and operator methods
+====================
+
+trait Minutes for u64
+  fn minutes(own self) -> Duration = Duration.from_secs(self * 60)
+
+struct Vec2
+  x: f64
+
+  fn +(own self, other: Vec2) -> Vec2 = Vec2 { x: self.x + other.x }
+  fn [](self, i: usize) -> &f64 = &self.x
+
+---
+
+(source_file
+  (trait_item
+    (identifier)
+    (identifier)
+    (block
+      (function_item
+        (identifier)
+        (parameters
+          (self_parameter
+            (self)))
+        (identifier)
+        (call_expression
+          (field_expression
+            (identifier)
+            (identifier))
+          (arguments
+            (binary_expression
+              (self)
+              (integer_literal)))))))
+  (struct_item
+    (identifier)
+    (type_body
+      (field_declaration
+        (identifier)
+        (identifier))
+      (function_item
+        (operator_name)
+        (parameters
+          (self_parameter
+            (self))
+          (parameter
+            (identifier)
+            (identifier)))
+        (identifier)
+        (struct_expression
+          (identifier)
+          (field_initializer_list
+            (field_initializer
+              (identifier)
+              (binary_expression
+                (field_expression
+                  (self)
+                  (identifier))
+                (field_expression
+                  (identifier)
+                  (identifier)))))))
+      (function_item
+        (operator_name)
+        (parameters
+          (self_parameter
+            (self))
+          (parameter
+            (identifier)
+            (identifier)))
+        (reference_type
+          (identifier))
+        (reference_expression
+          (field_expression
+            (self)
+            (identifier)))))))
+
+====================
+Imports, constants and modules
+====================
+
+use std.collections.{HashMap, HashSet as Set}
+pub(crate) use super.*
+const LIMIT: usize = 16
+static mut COUNT: u32 = 0
+type Pair[T] = (T, T)
+mod inner
+  pub fn f() = ()
+
+---
+
+(source_file
+  (use_declaration
+    (use_path
+      (identifier)
+      (identifier)
+      (use_list
+        (use_path
+          (identifier))
+        (use_path
+          (identifier)
+          (identifier)))))
+  (use_declaration
+    (visibility_modifier)
+    (use_path
+      (super)
+      (use_wildcard)))
+  (const_item
+    (identifier)
+    (identifier)
+    (integer_literal))
+  (static_item
+    (identifier)
+    (identifier)
+    (integer_literal))
+  (type_item
+    (identifier)
+    (type_parameters
+      (type_parameter
+        (identifier)))
+    (tuple_type
+      (identifier)
+      (identifier)))
+  (mod_item
+    (identifier)
+    (block
+      (function_item
+        (visibility_modifier)
+        (identifier)
+        (parameters)
+        (unit_expression)))))
+
+====================
+Tests, raw Rust and macros
+====================
+
+test "adds two numbers"
+  assert_eq(add(1, 2), 3)
+
+rust
+  macro_rules! twice {
+      ($e:expr) => { $e + $e };
+  }
+
+thread_local!
+  static DEPTH: Cell<u32> = Cell::new(0);
+
+---
+
+(source_file
+  (test_item
+    (string_literal)
+    (block
+      (call_expression
+        (identifier)
+        (arguments
+          (call_expression
+            (identifier)
+            (arguments
+              (integer_literal)
+              (integer_literal)))
+          (integer_literal)))))
+  (raw_block
+    (raw_text))
+  (macro_invocation
+    (identifier)
+    (raw_text)))
+
+====================
+Result and option types
+====================
+
+fn parse(s: &str) -> i32 ! ParseIntError
+  s.trim().parse[i32]()
+
+fn first(xs: &[Box[dyn Shape + Send]]) -> &dyn Shape?
+  None
+
+---
+
+(source_file
+  (function_item
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (reference_type
+          (identifier))))
+    (result_type
+      (identifier)
+      (identifier))
+    (block
+      (call_expression
+        (index_expression
+          (field_expression
+            (call_expression
+              (field_expression
+                (identifier)
+                (identifier))
+              (arguments))
+            (identifier))
+          (identifier))
+        (arguments))))
+  (function_item
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (reference_type
+          (array_type
+            (generic_type
+              (identifier)
+              (type_arguments
+                (dyn_type
+                  (bounds
+                    (identifier)
+                    (identifier)))))))))
+    (reference_type
+      (dyn_type
+        (bounds
+          (optional_type
+            (identifier)))))
+    (block
+      (identifier))))
+
+====================
+Extern and unsafe
+====================
+
+unsafe extern "C"
+  fn abs(x: i32) -> i32
+  safe fn zero() -> i32
+
+unsafe fn danger(p: *const u8) -> u8 = unsafe *p
+
+---
+
+(source_file
+  (function_item
+    (function_modifiers
+      (extern_modifier
+        (string_literal)))
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (identifier)))
+    (identifier)
+    (block
+      (function_item
+        (function_modifiers)
+        (identifier)
+        (parameters)
+        (identifier))))
+  (function_item
+    (function_modifiers)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (pointer_type
+          (identifier))))
+    (identifier)
+    (unsafe_expression
+      (unary_expression
+        (identifier)))))

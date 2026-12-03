@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use crate::lexer::{Comment, Lexed, Tok, lex_full};
+use crate::lexer::{Comment, Lexed, Tok, Token, lex_full};
 use crate::parser::KEYWORDS;
 use crate::span::{Diag, Span};
 
@@ -82,7 +82,7 @@ fn ends_operand(t: &Tok) -> bool {
 
 const BINARY: &[&str] = &[
     "+", "/", "%", "^", "|", "<<", ">>", "==", "!=", "<", "<=", ">", ">=", "=", "+=", "-=", "*=", "/=", "%=",
-    "^=", "&=", "|=", "<<=", ">>=", "=>", "->", "@",
+    "^=", "&=", "|=", "<<=", ">>=", "=>", "->", "@", "|>",
 ];
 
 /// What the surrounding tokens say about one token.
@@ -94,6 +94,61 @@ struct Flags {
     tight: bool,
     /// A name after `.`, which is never a keyword: the `or` of `x.or(y)`.
     member: bool,
+    /// A name right after a prefix `&`: a variable (`&items[0]`) or a
+    /// lifetime (`&a [u8]`).
+    borrowed: bool,
+    /// The name of an operator function: the `+` of `fn +(own self, ...)`.
+    fn_name: bool,
+    /// The `(` of a trailing closure's parameters: `fold(1, 2) (a, b) => ...`.
+    closure_head: bool,
+}
+
+/// Whether the statement that token `from` is part of ends by opening an
+/// indented block.
+fn opens_block(toks: &[Token], from: usize) -> bool {
+    let mut depth = 0usize;
+    for (i, t) in toks.iter().enumerate().skip(from) {
+        match &t.tok {
+            Tok::Punct("(" | "[" | "{") => depth += 1,
+            Tok::Punct(")" | "]" | "}") => depth = depth.saturating_sub(1),
+            Tok::Indent if depth == 0 => return true,
+            Tok::Newline if depth == 0 => return matches!(toks.get(i + 1).map(|t| &t.tok), Some(Tok::Indent)),
+            Tok::Dedent | Tok::Eof if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether the `(` at `open` closes just before `=>`, with a call's `)`
+/// right before it: the parameters of a trailing closure.
+fn opens_trailing_closure(toks: &[Token], open: usize) -> bool {
+    if !matches!(open.checked_sub(1).map(|i| &toks[i].tok), Some(Tok::Punct(")"))) {
+        return false;
+    }
+    let mut depth = 0usize;
+    for (i, t) in toks.iter().enumerate().skip(open) {
+        match &t.tok {
+            Tok::Punct("(" | "[" | "{") => depth += 1,
+            Tok::Punct(")" | "]" | "}") => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    // `=>` at once, or after a return type: `(x: u8) -> u8 =>`.
+                    let mut rest = toks[i + 1..].iter().map(|t| &t.tok);
+                    return match rest.next() {
+                        Some(Tok::Punct("=>")) => true,
+                        Some(Tok::Punct("->")) => rest
+                            .take_while(|t| !matches!(t, Tok::Newline | Tok::Eof | Tok::Punct("," | "=")))
+                            .any(|t| matches!(t, Tok::Punct("=>"))),
+                        _ => false,
+                    };
+                }
+            }
+            Tok::Newline | Tok::Eof => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Decide the space between two neighbouring tokens. `None` keeps what the
@@ -101,6 +156,18 @@ struct Flags {
 fn space(p: &Tok, pf: Flags, n: &Tok, nf: Flags) -> Option<bool> {
     let (pp, np) = (punct(p), punct(n));
     let (p_prefix, n_prefix) = (pf.prefix, nf.prefix);
+
+    // An open range before a comprehension clause: `for x in 1.. if odd(x)`.
+    if matches!(pp, Some(".." | "..=")) && matches!(n, Tok::Ident(k) if k == "if" || k == "for") {
+        return Some(true);
+    }
+    // An operator function is written like any other: `fn +(own self)`.
+    if nf.fn_name {
+        return Some(true);
+    }
+    if pf.fn_name && matches!(np, Some("(" | "[")) {
+        return Some(false);
+    }
 
     // Closing punctuation hugs what comes before it.
     if matches!(np, Some("," | ";" | ")" | "]")) {
@@ -119,6 +186,11 @@ fn space(p: &Tok, pf: Flags, n: &Tok, nf: Flags) -> Option<bool> {
         return Some(!pf.tight);
     }
 
+    // A `.` where an operand starts is the closure shorthand `.name`, and
+    // stands apart as any operand would: `f(a, .b)`, `.x > 0 and .ok`.
+    if np == Some(".") && !matches!(pp, Some("." | "::")) && !ends_operand(p) && !pf.member {
+        return Some(!p_prefix);
+    }
     // Paths and member access.
     if matches!(pp, Some("." | "::")) || matches!(np, Some("." | "::")) {
         return Some(false);
@@ -161,6 +233,9 @@ fn space(p: &Tok, pf: Flags, n: &Tok, nf: Flags) -> Option<bool> {
         return Some(true);
     }
 
+    if np == Some("(") && nf.closure_head {
+        return Some(true);
+    }
     if np == Some("(") {
         return match p {
             Tok::Ident(s) if matches!(s.as_str(), "fn" | "pub") => Some(false),
@@ -173,6 +248,8 @@ fn space(p: &Tok, pf: Flags, n: &Tok, nf: Flags) -> Option<bool> {
     }
     if np == Some("[") {
         return match p {
+            // `&items[0]` or `&a [u8]`: only the author knows which.
+            Tok::Ident(_) if pf.borrowed => None,
             Tok::Ident(_) if is_keyword(p) && !pf.member => None,
             Tok::Ident(_) | Tok::Punct(")" | "]") => Some(false),
             Tok::Punct(_) => Some(true),
@@ -206,6 +283,9 @@ struct Formatter<'a> {
     lines: HashMap<usize, LineInfo>,
     /// Line ranges (inclusive) of raw bodies, with the line of their header.
     raw: Vec<(usize, usize, usize)>,
+    /// For each raw block: the indentation its lines share, and which of
+    /// its lines start inside a string. Those are text, not layout.
+    raw_shape: Vec<(usize, Vec<bool>)>,
 }
 
 /// An output line. Verbatim lines come from inside strings and raw blocks
@@ -231,7 +311,19 @@ impl<'a> Formatter<'a> {
         self.src[self.line_starts[line]..self.line_end(line)].trim_end_matches('\r')
     }
 
+    /// The indentation of a line as the lexer counts it: the spaces before
+    /// its text, after a stray carriage return if there is one, which starts
+    /// the count again.
     fn orig_indent(&self, line: usize) -> usize {
+        let text = self.line_text(line);
+        let blank = &text[..text.len() - text.trim_start_matches([' ', '\r']).len()];
+        blank.len() - blank.rfind('\r').map_or(0, |at| at + 1)
+    }
+
+    /// The spaces at the start of a line of raw text. The lexer does not
+    /// read such a line, and takes its indentation as it is written: a
+    /// carriage return there is the start of the text.
+    fn raw_indent(&self, line: usize) -> usize {
         let text = self.line_text(line);
         text.len() - text.trim_start_matches(' ').len()
     }
@@ -239,12 +331,25 @@ impl<'a> Formatter<'a> {
     fn new(src: &'a str, lexed: &Lexed) -> Self {
         let mut line_starts = vec![0];
         line_starts.extend(src.match_indices('\n').map(|(i, _)| i + 1));
-        let mut f = Formatter { src, line_starts, pieces: Vec::new(), flags: Vec::new(), lines: HashMap::new(), raw: Vec::new() };
+        let mut f = Formatter { src, line_starts, pieces: Vec::new(), flags: Vec::new(), lines: HashMap::new(), raw: Vec::new(), raw_shape: Vec::new() };
 
         for &(start, end) in &lexed.raw_blocks {
             if end > start {
                 let first = f.line_of(start);
-                f.raw.push((first, f.line_of(end - 1), first - 1));
+                let last = f.line_of(end - 1);
+                f.raw.push((first, last, first - 1));
+                let mut scan = crate::lexer::StringLines::default();
+                let mut inside = Vec::new();
+                let mut min = usize::MAX;
+                for line in first..=last {
+                    let text = f.line_text(line);
+                    inside.push(scan.inside());
+                    if !scan.inside() && !text.trim().is_empty() {
+                        min = min.min(f.raw_indent(line));
+                    }
+                    scan.line(text);
+                }
+                f.raw_shape.push((if min == usize::MAX { 0 } else { min }, inside));
             }
         }
 
@@ -264,7 +369,8 @@ impl<'a> Formatter<'a> {
         // For each open bracket: is it a `use` group, and does it hold the
         // parameters of `impl[..]` or `for[..]`?
         let mut braces: Vec<(bool, bool)> = Vec::new();
-        for t in &lexed.toks {
+        let mut after_ref = false;
+        for (index, t) in lexed.toks.iter().enumerate() {
             match &t.tok {
                 Tok::Newline => {
                     stmt_start = true;
@@ -302,6 +408,15 @@ impl<'a> Formatter<'a> {
                         let closing = matches!(tok, Tok::Punct(")" | "]" | "}"));
                         let (level, starts_stmt) = match ctx.last().copied() {
                             Some(Ctx::Block(l)) if stmt_start => (l, true),
+                            // A line that continues the head of a block
+                            // stands clear of the block's body.
+                            Some(Ctx::Block(l))
+                                if !matches!(tok, Tok::Ident(k) if k == "where")
+                                    && !matches!(prev_real, Some(Tok::Punct(",")))
+                                    && opens_block(&lexed.toks, index) =>
+                            {
+                                (l + 2, false)
+                            }
                             Some(Ctx::Block(l)) => (l + 1, false),
                             // What follows a block that ended inside brackets
                             // (an `else`, the next argument) must sit to the
@@ -352,20 +467,32 @@ impl<'a> Formatter<'a> {
                         Tok::Punct(")" | "]" | "}") => braces.pop().unwrap_or((false, false)),
                         _ => (false, false),
                     };
-                    let flags = Flags { prefix, tight, member };
+                    let borrowed = matches!(tok, Tok::Ident(_)) && after_ref;
+                    after_ref = prefix && matches!(tok, Tok::Punct("&"));
+                    let fn_name = matches!(prev_real, Some(Tok::Ident(k)) if k == "fn")
+                        && match tok {
+                            Tok::Punct(p) => *p != "(",
+                            Tok::Ident(k) => k == "not",
+                            _ => false,
+                        };
+                    let closure_head =
+                        matches!(tok, Tok::Punct("(")) && opens_trailing_closure(&lexed.toks, index);
+                    let flags = Flags { prefix, tight, member, borrowed, fn_name, closure_head };
                     let operand = member || (!decl_close && ends_operand(tok));
                     // The indented body of a macro is printed as raw lines.
                     let raw_body = matches!(tok, Tok::RawGroup(_)) && lexed.raw_blocks.iter().any(|&(_, e)| e == t.span.end);
-                    let (end, kind) = if raw_body {
-                        // Keep whatever else is on the header line (a comment).
+                    let (start, end, kind) = if raw_body {
+                        // Keep whatever else is on the header line (a comment),
+                        // without the spaces before it: the printer puts its own.
                         let eol = f.line_end(line);
                         let rest = src[t.span.start..eol].trim_end();
-                        (t.span.start + rest.len(), Kind::RawBody)
+                        let spaces = rest.len() - rest.trim_start_matches(' ').len();
+                        (t.span.start + spaces, t.span.start + rest.len(), Kind::RawBody)
                     } else {
-                        (t.span.end, Kind::Tok(tok.clone()))
+                        (t.span.start, t.span.end, Kind::Tok(tok.clone()))
                     };
                     last_line = Some(f.line_of(end.max(t.span.start + 1) - 1).max(line));
-                    entries.push((Piece { start: t.span.start, end, kind }, flags));
+                    entries.push((Piece { start, end, kind }, flags));
                     // Docs and attributes are followed by a new line of code
                     // without a Newline token in between.
                     stmt_start = matches!(tok, Tok::Doc { .. } | Tok::Attr { .. });
@@ -405,8 +532,11 @@ impl<'a> Formatter<'a> {
             .rev()
             .filter_map(|l| self.lines.get(&l))
             .find(|info| info.starts_stmt && info.orig_indent <= col);
+        // Never less deep than the code that follows: there the comment
+        // would be read as that code's on the next run, and move again.
         match (above, next) {
-            (Some(a), _) => a.level,
+            (Some(a), Some(n)) => a.level.max(n.level),
+            (Some(a), None) => a.level,
             (None, Some(n)) => n.level,
             (None, None) => 0,
         }
@@ -429,19 +559,23 @@ impl<'a> Formatter<'a> {
             for line in from..to {
                 let text = self.line_text(line);
                 match self.raw_block_of(line) {
-                    Some(header) if !text.trim().is_empty() => {
+                    Some(header) => {
                         // One level under the header, keeping the body's own shape.
-                        let (first, last, _) = *self.raw.iter().find(|r| r.2 == header && line >= r.0 && line <= r.1).unwrap();
-                        let min = (first..=last)
-                            .filter(|&l| !self.line_text(l).trim().is_empty())
-                            .map(|l| self.orig_indent(l))
-                            .min()
-                            .unwrap_or(0);
+                        let at = self.raw.iter().position(|r| r.2 == header && line >= r.0 && line <= r.1).unwrap();
+                        let (min, inside) = &self.raw_shape[at];
                         let base = new_indent.get(&header).copied().unwrap_or_else(|| self.orig_indent(header));
-                        let indent = base + INDENT + self.orig_indent(line) - min;
-                        out.push(OutLine { text: format!("{}{}", " ".repeat(indent), text.trim_start_matches(' ')), verbatim: true });
+                        if inside[line - self.raw[at].0] {
+                            // A line of a string keeps its text to the letter,
+                            // behind the indentation that the block is given.
+                            let kept = &text[(*min).min(self.raw_indent(line))..];
+                            out.push(OutLine { text: format!("{}{}", " ".repeat(base + INDENT), kept), verbatim: true });
+                        } else if text.trim().is_empty() {
+                            out.push(OutLine { text: String::new(), verbatim: true });
+                        } else {
+                            let indent = base + INDENT + self.raw_indent(line) - min;
+                            out.push(OutLine { text: format!("{}{}", " ".repeat(indent), text.trim_start_matches(' ')), verbatim: true });
+                        }
                     }
-                    Some(_) => out.push(OutLine { text: String::new(), verbatim: true }),
                     None => out.push(OutLine { text: String::new(), verbatim: false }),
                 }
             }
@@ -461,7 +595,7 @@ impl<'a> Formatter<'a> {
                 let level = match &piece.kind {
                     Kind::Comment { .. } => match self.lines.get(&line) {
                         Some(info) => info.level,
-                        None => self.comment_level(i, piece.start - self.line_starts[line]),
+                        None => self.comment_level(i, self.orig_indent(line)),
                     },
                     _ => self.lines.get(&line).map(|l| l.level).unwrap_or(0),
                 };
@@ -485,7 +619,13 @@ impl<'a> Formatter<'a> {
                     }
                     (Kind::Comment { .. }, _) | (_, Kind::Comment { .. }) => Some(true),
                     (Kind::Tok(p), Kind::Tok(n)) => space(p, self.flags[i - 1], n, self.flags[i]),
-                    (_, Kind::RawBody) => Some(true),
+                    (_, Kind::RawBody) => {
+                        // Two spaces before a comment, as on any other line.
+                        if text.starts_with("//") {
+                            cur.push(' ');
+                        }
+                        Some(true)
+                    }
                     _ => None,
                 };
                 // Text that began on an earlier line (the tail of a string)
@@ -573,5 +713,47 @@ pub fn format(src: &str) -> Result<String, Diag> {
         return Err(Diag::new("formatter bug: formatting would change the code here", span)
             .with_help("the file was left untouched; please report this"));
     }
-    Ok(formatted)
+    Ok(wrap_long_lines(src, &lexed, formatted, again))
+}
+
+/// Break the lines that are wider than the limit. A break is kept only if
+/// the file still has exactly the tokens it had, so the worst this can do is
+/// leave a long line as it is.
+fn wrap_long_lines(src: &str, original: &Lexed, mut text: String, mut lexed: Lexed) -> String {
+    // Re-indent a candidate, and accept it if nothing but layout changed.
+    let accept = |candidate: &str| -> Option<(String, Lexed)> {
+        let tokens = lex_full(candidate).ok()?;
+        if mismatch(src, original, &tokens).is_some() {
+            return None;
+        }
+        let tidy = Formatter::new(candidate, &tokens).run();
+        let tokens = lex_full(&tidy).ok()?;
+        mismatch(src, original, &tokens).is_none().then_some((tidy, tokens))
+    };
+    let mut refused: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Each round breaks a line once; a line that is still too wide is
+    // broken further in the next.
+    for _ in 0..12 {
+        let edits = crate::wrap::edits(&text, &lexed, &refused);
+        if edits.is_empty() {
+            break;
+        }
+        let all: Vec<&crate::wrap::Edit> = edits.iter().collect();
+        if let Some((tidy, tokens)) = accept(&crate::wrap::apply(&text, &all)) {
+            (text, lexed) = (tidy, tokens);
+            continue;
+        }
+        // One of them changes the meaning. Take them one at a time, from
+        // the bottom, so the line numbers above stay good.
+        for edit in edits.iter().rev() {
+            let line = text.split('\n').nth(edit.line).unwrap_or("").trim_start().to_string();
+            match accept(&crate::wrap::apply(&text, &[edit])) {
+                Some((tidy, tokens)) => (text, lexed) = (tidy, tokens),
+                None => {
+                    refused.insert(line);
+                }
+            }
+        }
+    }
+    text
 }

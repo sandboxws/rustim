@@ -23,7 +23,7 @@ impl Style {
 
     fn level(&self, level: &str) -> String {
         let code = match level {
-            "error" => "1;31",
+            _ if level.starts_with("error") => "1;31",
             "warning" => "1;33",
             _ => "1;36",
         };
@@ -100,11 +100,13 @@ fn excerpts(style: &Style, marks: &[Mark]) {
 /// Report an error found by Rustim itself.
 pub fn syntax_error(path: &str, src: &str, diag: &rustim::Diag) {
     let style = Style::new();
-    eprintln!("{}: {}", style.level("error"), style.bold(&diag.message));
+    let code = diag.code().id;
+    eprintln!("{}: {}", style.level(&format!("error[{code}]")), style.bold(&diag.message));
     excerpts(&style, &[Mark { path, src, span: diag.span, primary: true, label: String::new() }]);
     if let Some(help) = &diag.help {
         eprintln!("   {} help: {help}", style.gutter("="));
     }
+    eprintln!("   {} note: `rim explain {code}` says more about this kind of error", style.gutter("="));
     eprintln!();
 }
 
@@ -112,6 +114,20 @@ pub fn syntax_error(path: &str, src: &str, diag: &rustim::Diag) {
 /// it: code in Rustim spelling, and positions in the `.rim` file.
 pub fn respell(project: &Project, text: &str) -> String {
     rustim::respell::message(&project.relocate(text))
+}
+
+/// Where a span is in the project's own code. A span inside a macro from
+/// another crate (`vec!`, `println!`) is followed back to the call that
+/// expanded it.
+pub fn call_site<'a>(project: &Project, mut span: &'a Value) -> &'a Value {
+    while project.generated(span["file_name"].as_str().unwrap_or("")).is_none() {
+        let outer = &span["expansion"]["span"];
+        if !outer.is_object() {
+            break;
+        }
+        span = outer;
+    }
+    span
 }
 
 /// Report one rustc diagnostic. Returns true if it was an error.
@@ -132,11 +148,12 @@ pub fn rustc_message(project: &Project, msg: &Value) -> bool {
     let mut marks: Vec<Mark> = Vec::new();
     let mut primary_unmapped = false;
     for span in spans {
+        let primary = span["is_primary"].as_bool().unwrap_or(false);
+        let label = respell(project, span["label"].as_str().unwrap_or(""));
+        let span = call_site(project, span);
         let file = span["file_name"].as_str().unwrap_or("");
         let start = span["byte_start"].as_u64().unwrap_or(0) as usize;
         let end = span["byte_end"].as_u64().unwrap_or(0) as usize;
-        let primary = span["is_primary"].as_bool().unwrap_or(false);
-        let label = respell(project, span["label"].as_str().unwrap_or(""));
         match project.generated(file).and_then(|g| g.map.locate(&g.source, &g.rust, start, end).map(|s| (g, s))) {
             Some((g, s)) => marks.push(Mark { path: &g.display_path, src: &g.source, span: s, primary, label }),
             None => primary_unmapped |= primary,

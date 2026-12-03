@@ -86,6 +86,19 @@ impl SourceMap {
         found
     }
 
+    /// The place in the `.rim` source for a place in the generated Rust
+    /// where an emitted node starts, or with `end` where one ends: the start
+    /// or the end of what the node was emitted from. This is how a position
+    /// that is not on a name is translated, such as the start of an argument.
+    pub fn edge_to_source(&self, at: usize, end: bool) -> Option<usize> {
+        self.segments
+            .iter()
+            .filter(|s| s.end > s.start && s.span.end > s.span.start)
+            .filter(|s| if end { s.end == at } else { s.start == at })
+            .min_by_key(|s| s.end - s.start)
+            .map(|s| if end { s.span.end } else { s.span.start })
+    }
+
     /// Find the `.rim` span for a byte range of generated Rust, as `lookup`
     /// does, but exactly when the range is a single name: a message about an
     /// unused function then points at its name, not at the whole function.

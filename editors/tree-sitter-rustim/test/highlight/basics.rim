@@ -1,0 +1,63 @@
+use std.collections.HashMap
+// <- keyword.import
+//  ^^^ module
+//                  ^^^^^^^ type
+
+/// A cache.
+// <- comment.documentation
+@derive(Debug)
+// <- attribute
+// ^^^^ attribute
+pub struct Cache[a, V]
+// <- keyword
+//  ^^^^^^ keyword.type
+//         ^^^^^ type
+//               ^ label
+//                  ^ type
+  name: &a str
+//^^^^ variable.member
+//       ^ label
+//         ^^^ type.builtin
+  entries: HashMap[String, V]
+
+  fn get(self, key: &str) -> &V?
+//^^ keyword.function
+//   ^^^ function
+//       ^^^^ variable.builtin
+//             ^^^ variable.parameter
+    self.entries.get(key)
+//       ^^^^^^^ variable.member
+//               ^^^ function.method.call
+
+const LIMIT: usize = 16
+// <- keyword
+//    ^^^^^ constant
+//           ^^^^^ type.builtin
+//                   ^^ number
+
+fn main()
+  let names = vec(u.name.clone() for u in &users if u.age >= 18)
+//^^^ keyword
+//            ^^^ function.call
+//                               ^^^ keyword.repeat
+//                                               ^^ keyword.conditional
+  let total = raw |> clean |> Config.load(env)?
+//                   ^^^^^ function.call
+//                            ^^^^^^ type
+  println("{total}: {names.len()}")
+//^^^^^^^ function.call
+//        ^^^^^^^^^^^^^^^^^^^^^^^^ string
+  match shape
+//^^^^^ keyword.conditional
+    Shape.Circle(r) if r > 0.5 and not done -> Some(r)
+//  ^^^^^ type
+//                             ^^^ keyword.operator
+//                                 ^^^ keyword.operator
+//                                             ^^^^ constructor
+//                         ^^^ number.float
+    _ -> None
+
+test "adds"
+// <- keyword.type
+//   ^^^^^^ string.special
+  assert_eq(add(1, 2), 3)

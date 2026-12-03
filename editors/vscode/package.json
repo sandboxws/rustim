@@ -1,10 +1,22 @@
 {
   "name": "rustim",
   "displayName": "Rustim",
-  "description": "Rustim (.rim), an indentation-based syntax for Rust: highlighting, errors, formatting, hover, go to definition and completion",
+  "description": "Rustim (.rim), an indentation-based syntax for Rust: highlighting, errors, formatting, hover, go to definition, completion and rename",
   "version": "0.1.0",
   "publisher": "rustim",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sandboxws/rustim.git",
+    "directory": "editors/vscode"
+  },
+  "keywords": [
+    "rustim",
+    "rim",
+    "rust",
+    "language server",
+    "syntax"
+  ],
   "engines": {
     "vscode": "^1.82.0"
   },
@@ -13,6 +25,10 @@
     "Formatters"
   ],
   "main": "./extension.js",
+  "scripts": {
+    "test": "node test/run.js",
+    "package": "vsce package"
+  },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
   },
@@ -57,7 +73,7 @@
         "rustim.rustAnalyzer.enable": {
           "type": "boolean",
           "default": true,
-          "description": "Use rust-analyzer for hover, go to definition, references and completion. Errors, formatting and the outline work without it."
+          "description": "Use rust-analyzer for hover, go to definition, references, completion, rename, signature help and hints. Errors, formatting and the outline work without it."
         },
         "rustim.rustAnalyzer.path": {
           "type": "string",

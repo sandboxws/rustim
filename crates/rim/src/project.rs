@@ -63,6 +63,9 @@ pub struct Project {
     /// The name of the package the command was started in, if it was in one.
     pub package: Option<String>,
     pub files: Vec<Generated>,
+    /// Whether a manifest sets `harness` for a target: its tests may then
+    /// be run by something other than Rust's own test runner.
+    pub own_harness: bool,
 }
 
 impl Project {
@@ -84,16 +87,29 @@ impl Project {
         let mut files: Vec<(String, &Generated)> = self.files.iter().map(|g| (path_text(&g.rs_rel), g)).collect();
         files.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
         let mut out = text.to_string();
+        let in_path = |c: char| c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | '.' | '\\' | ':');
+        // A backtrace names a file in full, or from the directory the
+        // program runs in (`./target/rim/src/main.rs`).
+        let shadow = fs::canonicalize(&self.shadow).ok();
+        let leads_to_shadow = |prefix: &str| {
+            let dir = Path::new(prefix);
+            let dir = if dir.is_absolute() { dir.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(dir) };
+            shadow.is_some() && fs::canonicalize(dir).ok() == shadow
+        };
         for (name, g) in files {
             let mut from = 0;
             while let Some(found) = out[from..].find(&name) {
-                let at = from + found;
+                let mut at = from + found;
                 let end = at + name.len();
                 from = end;
-                // Part of a longer path, which is another file.
-                let before = out[..at].chars().next_back();
-                if before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | '.')) {
-                    continue;
+                let before = &out[..at];
+                let prefix = &before[before.trim_end_matches(in_path).len()..];
+                if !prefix.is_empty() {
+                    // Part of a longer path, which may be another file.
+                    if !prefix.ends_with(['/', '\\']) || !leads_to_shadow(prefix) {
+                        continue;
+                    }
+                    at -= prefix.len();
                 }
                 let Some((start, len)) = position_after(&out[end..]) else { continue };
                 let mut replacement = format!("{}:{}", g.display_path, g.source_position(start, false));
@@ -231,6 +247,39 @@ fn load(dir: &Path) -> Result<DocumentMut, Failure> {
     let path = dir.join("Cargo.toml");
     let text = fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     text.parse().map_err(|e| format!("invalid {}: {e}", path.display()))
+}
+
+/// The edition of the language that this `rim` reads. A package says which
+/// one it is written in with
+///
+/// ```toml
+/// [package.metadata.rustim]
+/// edition = "1"
+/// ```
+///
+/// so that a later edition can change the syntax without changing what
+/// this package means. A package that does not say is of the first edition.
+pub const EDITION: &str = "1";
+
+/// The edition a manifest asks for, if it is not one that is known.
+fn unknown_edition(doc: &DocumentMut) -> Option<String> {
+    let edition = doc.get("package")?.get("metadata")?.get("rustim")?.get("edition")?;
+    let asked = match edition.as_value()? {
+        toml_edit::Value::String(text) => text.value().trim().to_string(),
+        toml_edit::Value::Integer(number) => number.value().to_string(),
+        other => other.to_string().trim().to_string(),
+    };
+    (asked != EDITION).then_some(asked)
+}
+
+fn check_edition(dir: &Path, doc: &DocumentMut) -> Result<(), Failure> {
+    match unknown_edition(doc) {
+        Some(asked) => Err(format!(
+            "{} is written in edition {asked} of Rustim (`[package.metadata.rustim] edition`), and this rim reads edition {EDITION}: a newer rim is needed",
+            dir.join("Cargo.toml").display()
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Call `f` on every `path = "..."` of a dependency in a manifest.
@@ -476,6 +525,20 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The directories under `dir` that are packages of their own.
+fn nested_packages(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    entries.sort();
+    for path in entries {
+        if path.join("Cargo.toml").is_file() {
+            out.push(path);
+        } else {
+            nested_packages(&path, out);
+        }
+    }
+}
+
 /// Every `.rim` file of the package in `dir`.
 fn rim_files_in(dir: &Path) -> Vec<PathBuf> {
     let mut all = Vec::new();
@@ -484,6 +547,22 @@ fn rim_files_in(dir: &Path) -> Vec<PathBuf> {
     }
     all.push(dir.join("build.rim"));
     all.retain(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("rim"));
+    all
+}
+
+/// The hand-written Rust sources of every package in the workspace: what
+/// `rim import` converts. Data that only looks like source (a `tests`
+/// directory at a workspace root that is no package, a fixture package
+/// inside `tests`) is left alone.
+pub fn rust_files(layout: &Layout) -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    for unit in layout.units.iter().filter(|u| u.name.is_some() && !u.shadow_rel.starts_with(EXTERNAL_DIR)) {
+        for sources in SOURCE_DIRS {
+            walk(&unit.dir.join(sources), &mut all);
+        }
+        all.push(unit.dir.join("build.rs"));
+    }
+    all.retain(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("rs"));
     all
 }
 
@@ -555,6 +634,7 @@ pub fn generate(
 ) -> Result<Project, Vec<Failure>> {
     let mut failures = Vec::new();
     let mut files = Vec::new();
+    let mut own_harness = false;
     for index in 0..layout.units.len() {
         let unit = &layout.units[index];
         let unit_shadow = shadow.join(&unit.shadow_rel);
@@ -564,6 +644,7 @@ pub fn generate(
         other_files(layout, unit, shadow, eject, &mut failures);
         match manifest(layout, index, shadow, eject) {
             Ok(text) => {
+                own_harness |= text.contains("harness");
                 if let Err(e) = write_if_changed(&unit_shadow.join("Cargo.toml"), text.as_bytes()) {
                     failures.push(e);
                 }
@@ -587,6 +668,7 @@ pub fn generate(
             cwd: shadow.join(&start.shadow_rel),
             package: start.name.clone(),
             files,
+            own_harness,
         })
     } else {
         Err(failures)
@@ -613,6 +695,27 @@ fn sources(
         let p = unit.dir.join(extra);
         if p.is_file() {
             found.push(p);
+        }
+    }
+
+    // A package inside the sources (a fixture that the tests build) is not
+    // part of this one. It is made reachable as it is.
+    let mut nested = Vec::new();
+    for dir in SOURCE_DIRS {
+        nested_packages(&unit.dir.join(dir), &mut nested);
+    }
+    for path in nested {
+        if layout.units.iter().any(|u| u.dir.starts_with(&path)) {
+            continue;
+        }
+        let dest = unit_shadow.join(path.strip_prefix(&unit.dir).unwrap());
+        let result = match dest.parent() {
+            Some(parent) => fs::create_dir_all(parent),
+            None => Ok(()),
+        }
+        .and_then(|()| if eject { copy_all(&path, &dest) } else { link(&path, &dest) });
+        if let Err(e) = result {
+            failures.push(format!("cannot carry over {}: {e}", path.display()));
         }
     }
 
@@ -683,9 +786,11 @@ fn sources(
 
 /// Whether a top-level entry of a package is handled elsewhere, or is not
 /// part of the project.
-fn is_special(name: &str) -> bool {
+fn is_special(name: &str, package: bool) -> bool {
     matches!(name, "Cargo.toml" | "Cargo.lock" | "target" | ".git" | "build.rim" | "build.rs" | EXTERNAL_DIR)
-        || SOURCE_DIRS.contains(&name)
+        // A workspace root that is no package has no sources of its own:
+        // its `tests` or `examples` directory is data like any other.
+        || (package && SOURCE_DIRS.contains(&name))
 }
 
 /// Make everything else in a package's directory (data files, a README, a
@@ -698,7 +803,7 @@ fn other_files(layout: &Layout, unit: &Unit, shadow: &Path, eject: bool, failure
     let entries: Vec<PathBuf> = fs::read_dir(&unit.dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
     for path in entries {
         let Some(name) = path.file_name() else { continue };
-        if is_special(&name.to_string_lossy()) {
+        if is_special(&name.to_string_lossy(), unit.name.is_some()) {
             continue;
         }
         // Directories that hold other packages, or the output itself, are
@@ -770,6 +875,129 @@ pub fn sync_lock(project: &Project) {
     }
 }
 
+/// Mark the package written to `dir` as a workspace of its own, so that
+/// cargo does not look for one in the directories above it.
+pub fn stand_alone(dir: &Path) -> Result<(), Failure> {
+    let mut doc = load(dir)?;
+    if doc.get("workspace").is_none() {
+        doc["workspace"] = toml_edit::table();
+        let file = dir.join("Cargo.toml");
+        fs::write(&file, doc.to_string()).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+    }
+    Ok(())
+}
+
+/// The text of the manifest of every unit, as it is in the shadow copy.
+pub fn manifests(layout: &Layout, shadow: &Path) -> Vec<String> {
+    let read = |u: &Unit| fs::read_to_string(shadow.join(&u.shadow_rel).join("Cargo.toml")).unwrap_or_default();
+    layout.units.iter().map(read).collect()
+}
+
+/// The tables of a manifest that `cargo add` and `cargo remove` write to.
+fn dependency_tables(docs: &[&DocumentMut]) -> Vec<Vec<String>> {
+    const KINDS: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+    let mut tables: Vec<Vec<String>> = KINDS.iter().map(|k| vec![k.to_string()]).collect();
+    tables.push(vec!["features".into()]);
+    tables.push(vec!["workspace".into(), "dependencies".into()]);
+    for doc in docs {
+        for (target, _) in doc.get("target").and_then(|t| t.as_table_like()).into_iter().flat_map(|t| t.iter()) {
+            for kind in KINDS {
+                let path = vec!["target".to_string(), target.to_string(), kind.to_string()];
+                if !tables.contains(&path) {
+                    tables.push(path);
+                }
+            }
+        }
+    }
+    tables
+}
+
+fn table_at<'a>(doc: &'a DocumentMut, path: &[String]) -> Option<&'a dyn TableLike> {
+    let mut item = doc.as_item();
+    for key in path {
+        item = item.get(key)?;
+    }
+    item.as_table_like()
+}
+
+/// A command changed manifests in the shadow copy, which were `before`.
+/// Make the same changes to the manifests of the project: the dependencies
+/// and features that were added, changed or removed. Returns the files
+/// that were changed.
+pub fn carry_back(layout: &Layout, shadow: &Path, before: &[String]) -> Result<Vec<PathBuf>, Failure> {
+    let mut changed = Vec::new();
+    let after = manifests(layout, shadow);
+    for (index, unit) in layout.units.iter().enumerate() {
+        if before[index] == after[index] {
+            continue;
+        }
+        let parse = |text: &str| text.parse::<DocumentMut>().map_err(|e| format!("cannot read the manifest cargo wrote: {e}"));
+        let (old, new) = (parse(&before[index])?, parse(&after[index])?);
+        let unit_shadow = shadow.join(&unit.shadow_rel);
+        let mut real = load(&unit.dir)?;
+        let mut touched = false;
+        for path in dependency_tables(&[&old, &new]) {
+            let (was, now) = (table_at(&old, &path), table_at(&new, &path));
+            let same = |key: &str, item: &Item| was.and_then(|t| t.get(key)).is_some_and(|b| b.to_string() == item.to_string());
+            let set: Vec<(String, Item)> = now
+                .into_iter()
+                .flat_map(|t| t.iter())
+                .filter(|(key, item)| !same(key, item))
+                .map(|(key, item)| (key.to_string(), item.clone()))
+                .collect();
+            let gone: Vec<String> = was
+                .into_iter()
+                .flat_map(|t| t.iter())
+                .filter(|(key, _)| !now.is_some_and(|t| t.contains_key(key)))
+                .map(|(key, _)| key.to_string())
+                .collect();
+            if set.is_empty() && gone.is_empty() {
+                continue;
+            }
+            touched = true;
+            // The table in the project's manifest, made if it is not there.
+            let mut item = real.as_item_mut();
+            for (depth, key) in path.iter().enumerate() {
+                if item.get(key).is_none() {
+                    let mut table = toml_edit::Table::new();
+                    table.set_implicit(depth + 1 < path.len());
+                    item[key.as_str()] = Item::Table(table);
+                }
+                item = &mut item[key.as_str()];
+            }
+            let Some(table) = item.as_table_like_mut() else { continue };
+            for (key, mut value) in set {
+                // A path is written from the shadow copy: write it from here.
+                if let Some(dep) = value.as_table_like_mut()
+                    && let Some(written) = dep.get("path").and_then(|p| p.as_str())
+                {
+                    let full = normalize(&unit_shadow.join(written));
+                    let target = layout.units.iter().find(|u| shadow.join(&u.shadow_rel) == full).map_or(full, |u| u.dir.clone());
+                    dep.insert("path", toml_edit::value(path_text(&relative(&unit.dir, &target))));
+                }
+                table.insert(&key, value);
+            }
+            for key in gone {
+                table.remove(&key);
+            }
+            // cargo keeps a sorted table sorted.
+            let sorted = now.is_some_and(|t| t.iter().map(|(k, _)| k).is_sorted());
+            if sorted && let Some(table) = item.as_table_mut() {
+                table.sort_values();
+            }
+            if now.is_none_or(|t| t.is_empty()) && item.as_table_like().is_some_and(|t| t.is_empty()) && path.len() == 1 {
+                real.remove(&path[0]);
+            }
+        }
+        if touched {
+            let file = unit.dir.join("Cargo.toml");
+            fs::write(&file, real.to_string()).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+            changed.push(file);
+        }
+    }
+    Ok(changed)
+}
+
 fn rim_to_rs(item: &mut Item) {
     if let Some(p) = item.as_str()
         && let Some(stem) = p.strip_suffix(".rim")
@@ -791,6 +1019,16 @@ fn manifest(layout: &Layout, index: usize, shadow: &Path, eject: bool) -> Result
     let unit = &layout.units[index];
     let unit_shadow = shadow.join(&unit.shadow_rel);
     let mut doc = load(&unit.dir)?;
+    check_edition(&unit.dir, &doc)?;
+    if eject {
+        // What is ejected is plain Rust, with nothing of Rustim in it.
+        if let Some(metadata) = doc.get_mut("package").and_then(|p| p.get_mut("metadata")).and_then(|m| m.as_table_like_mut()) {
+            metadata.remove("rustim");
+            if metadata.is_empty() {
+                doc["package"].as_table_like_mut().unwrap().remove("metadata");
+            }
+        }
+    }
 
     // A dependency on a package of the project points at its shadow copy.
     // Anything else is used where it is.

@@ -1,0 +1,15 @@
+// A program that panics, and a test that fails: both are reported at
+// lines of this file.
+
+fn pick(items: &[i64], at: usize) -> i64
+  // The comment and the blank line move the lines apart.
+
+  items[at]
+
+fn main()
+  let items = vec(1, 2, 3)
+  eprint("picking: ")
+  println("{}", pick(&items, 7))
+
+test "picks the first"
+  assert_eq(pick(&[1, 2], 0), 2)

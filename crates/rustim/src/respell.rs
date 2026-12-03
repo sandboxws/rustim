@@ -599,6 +599,25 @@ fn indent_layout(text: &str) -> String {
     lines.join("\n")
 }
 
+/// How deeply code may be bracketed and still be respelled. Past it the code
+/// is left as it is, as is everything else that is not recognized: the
+/// respeller works on a tree, and a deep one would take more stack than a
+/// thread of the language server has.
+const DEEPEST: usize = 64;
+
+fn too_deep(text: &str) -> bool {
+    let (mut depth, mut deepest) = (0usize, 0usize);
+    for c in text.chars() {
+        match c {
+            '(' | '[' | '{' | '<' => depth += 1,
+            ')' | ']' | '}' | '>' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        deepest = deepest.max(depth);
+    }
+    deepest > DEEPEST
+}
+
 /// Respell one piece of Rust code: a type, a path, a signature, an expression.
 pub fn code(rust: &str) -> String {
     match rust.trim() {
@@ -606,6 +625,9 @@ pub fn code(rust: &str) -> String {
         "&self" => return rust.replace("&self", "self"),
         "&mut self" => return rust.replace("&mut self", "mut self"),
         _ => {}
+    }
+    if too_deep(rust) {
+        return rust.to_string();
     }
     let tokens = angles(nest(lex(rust)));
     let mut writer = Writer { out: String::new() };
@@ -616,6 +638,9 @@ pub fn code(rust: &str) -> String {
 /// Whether a text without backticks is a piece of code rather than a
 /// sentence. rustc labels some things with a bare type: `Option<i32>`.
 fn is_bare_code(text: &str) -> bool {
+    if too_deep(text) {
+        return false;
+    }
     let tokens = angles(nest(lex(text)));
     let marked = tokens.iter().any(|t| matches!(t, Group('<', _)) || is_punct(Some(t), "::"));
     // Two words in a row make a sentence, unless the first is a keyword
@@ -634,12 +659,33 @@ pub fn suggestion(rust: &str) -> String {
     code(one_line.trim_start_matches(',').trim_end_matches(',').trim())
 }
 
+/// Advice from rustc about punctuation that Rustim does not have, and what
+/// it means for Rustim code.
+const ADVICE: &[(&str, &str)] = &[
+    (
+        "remove this semicolon to return this value",
+        "make this the last line of its block to return its value",
+    ),
+    (
+        "consider removing this semicolon",
+        "this value is thrown away; make it the last line of its block to use it",
+    ),
+    ("consider using a semicolon here", "the value of this expression is not used"),
+    ("add `;` here", "end the statement here"),
+    ("try placing this code inside a block", "put this code in an indented block"),
+];
+
 /// Respell the code quoted in a message from rustc. Code is what stands
 /// between backticks; the words around it are left alone.
 pub fn message(text: &str) -> String {
     if !text.contains('`') && is_bare_code(text) {
         return code(text);
     }
+    let mut reworded = text.to_string();
+    for (rust, rustim) in ADVICE {
+        reworded = reworded.replace(rust, rustim);
+    }
+    let text = reworded.as_str();
     let mut out = String::new();
     let mut rest = text;
     while let Some(open) = rest.find('`') {
@@ -651,7 +697,8 @@ pub fn message(text: &str) -> String {
         rest = &after[len + 1..];
     }
     out.push_str(rest);
-    out
+    // A quoted `;` has no Rustim spelling and leaves an empty quote behind.
+    out.replace(": ``", "").replace(" ``", "")
 }
 
 /// Respell the Rust in rust-analyzer's hover text: the fenced `rust` blocks
@@ -823,6 +870,18 @@ mod tests {
         for (rust, rustim) in cases {
             assert_eq!(code(rust), rustim, "for `{rust}`");
         }
+    }
+
+    #[test]
+    fn advice_about_semicolons_is_reworded() {
+        assert_eq!(
+            message("remove this semicolon to return this value"),
+            "make this the last line of its block to return its value"
+        );
+        assert_eq!(
+            message("consider using a semicolon here: `;`"),
+            "the value of this expression is not used"
+        );
     }
 
     #[test]

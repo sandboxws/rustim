@@ -100,6 +100,7 @@ impl Parser {
     }
 
     pub(super) fn pattern_no_alt(&mut self) -> PResult<Pat> {
+        let _held = self.deeper_by(2)?;
         let start = self.span();
         if self.at_pattern_literal() {
             let lit = self.pattern_literal()?;

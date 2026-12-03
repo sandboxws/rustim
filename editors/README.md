@@ -1,7 +1,14 @@
 # Editor support
 
-`rim lsp` is a language server. Any editor that speaks the Language Server
-Protocol can use it; it talks on stdin and stdout.
+Two parts, which an editor can use together or alone:
+
+- `rim lsp`, a language server. Any editor that speaks the Language Server
+  Protocol can use it; it talks on stdin and stdout.
+- Syntax highlighting: a TextMate grammar in the VS Code extension, and a
+  tree-sitter grammar in [tree-sitter-rustim](tree-sitter-rustim) for
+  Neovim, Helix and Zed.
+
+## The language server
 
 | Feature | Needs |
 |---|---|
@@ -11,8 +18,15 @@ Protocol can use it; it talks on stdin and stdout.
 | outline of the file | nothing |
 | hover, go to definition, type definition, implementations, references | rust-analyzer |
 | completion | rust-analyzer |
+| rename, across the `.rim` and `.rs` files of the project | rust-analyzer |
+| signature help | rust-analyzer |
+| hints: types that were not written, parameter names | rust-analyzer |
+| quick fix: import a name that is not in scope | rust-analyzer |
 
-Rustim does no type checking of its own, so for the last two rows the server
+A change to a `Cargo.toml` starts rust-analyzer again, if the editor reports
+file changes (`workspace/didChangeWatchedFiles`, as VS Code does).
+
+Rustim does no type checking of its own, so for the rust-analyzer rows the server
 runs rust-analyzer on the Rust it generates and translates positions in both
 directions. `rustup component add rust-analyzer` installs it. Signatures in a
 hover and in the completion list are respelled as Rustim (`-> &Shape?`, not
@@ -40,6 +54,29 @@ vim.lsp.config("rim", {
 vim.lsp.enable("rim")
 ```
 
+For highlighting, build the parser and put it and the queries where Neovim
+looks for them (any directory of `runtimepath` will do):
+
+```
+cd editors/tree-sitter-rustim
+mkdir -p ~/.local/share/nvim/site/parser ~/.local/share/nvim/site/queries/rustim
+cc -O2 -shared -fPIC -I src src/parser.c src/scanner.c -o ~/.local/share/nvim/site/parser/rustim.so
+cp queries/*.scm ~/.local/share/nvim/site/queries/rustim/
+```
+
+```lua
+vim.api.nvim_create_autocmd("FileType", {
+  pattern = "rustim",
+  callback = function()
+    vim.treesitter.start()
+    vim.wo.foldmethod = "expr"
+    vim.wo.foldexpr = "v:lua.vim.treesitter.foldexpr()"
+  end,
+})
+```
+
+A `rust` block is highlighted as Rust if a Rust parser is installed.
+
 ## Helix
 
 In `~/.config/helix/languages.toml`:
@@ -54,16 +91,45 @@ name = "rustim"
 scope = "source.rustim"
 file-types = ["rim"]
 roots = ["Cargo.toml"]
-comment-token = "//"
+comment-tokens = ["//", "///", "//!"]
+block-comment-tokens = { start = "/*", end = "*/" }
 indent = { tab-width = 2, unit = "  " }
 language-servers = ["rim"]
+
+[[grammar]]
+name = "rustim"
+source = { path = "/path/to/rustim/editors/tree-sitter-rustim" }
 ```
+
+Then build the grammar and give Helix its queries:
+
+```
+hx --grammar build
+mkdir -p ~/.config/helix/runtime/queries/rustim
+cp editors/tree-sitter-rustim/queries/helix/*.scm ~/.config/helix/runtime/queries/rustim/
+```
+
+## Zed
+
+[zed](zed) is an extension with the grammar, highlighting, the outline and
+bracket matching. Set `rev` in `zed/extension.toml` to the commit to build
+(for a checkout on your machine, `repository = "file:///path/to/rustim"`),
+then run `zed: install dev extension` and choose the `editors/zed`
+directory. It does not start the language server yet: that takes extension
+code, which is not written.
+
+The Helix and Zed setups were written from those editors' documentation and
+checked against the grammar (every query compiles), but have not been run in
+the editors themselves. The Neovim one was run in Neovim 0.12.
 
 ## Limits
 
-- Rename and code actions are not offered: rust-analyzer's edits are edits to
-  the generated Rust.
+- Rename changes a name where it is written in a `.rim` or `.rs` file. A use
+  that exists only in the generated Rust has nothing to change.
+- The only code action is the import fix. rust-analyzer's other assists are
+  edits to the generated Rust.
 - Completion inserts names only. It does not add `use` lines.
 - rustc's errors are as fresh as the last save, as with rust-analyzer's own
   `cargo check`.
-- After adding or removing a workspace member, restart the server.
+- A string is one token to the highlighters: the code inside the braces of a
+  format string has the string's color.

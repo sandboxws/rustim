@@ -180,3 +180,178 @@ fn syntax_errors_have_positions() {
     let (msg, _, _) = error("fn f()\n  println(\"{1 +}\")\n");
     assert!(msg.contains("format string"), "{msg}");
 }
+
+#[test]
+fn trailing_closures_end_their_statement() {
+    let wrap = |body: &str| format!("fn f(xs: Vec[u8], app: App)\n{body}\n");
+    let rust = rustim::compile(&wrap("  app.get(\"/a\") req =>\n    let n = req.len()\n    n + 1\n  spawn move () => work()\n  let s = fold(1, 2) (a, b) => a + b\n  xs.iter().for_each x => use_it(x)")).unwrap().rust;
+    assert!(rust.contains("app.get(\"/a\", |req| {"), "{rust}");
+    assert!(rust.contains("spawn(move || work())"), "{rust}");
+    assert!(rust.contains("fold(1, 2, |a, b| a + b)"), "{rust}");
+    assert!(rust.contains("xs.iter().for_each(|x| use_it(x))"), "{rust}");
+
+    for (body, want, line) in [
+        ("  if xs.iter().any u =>\n    u > 1\n    g()", "cannot be used in the head", 2),
+        ("  while poll() x => x\n    g()", "cannot be used in the head", 2),
+        ("  let v = xs.iter().map x => x * 2\n    .collect[Vec[_]]()", "ends on that line", 3),
+        ("  let v = xs.iter().map x =>\n    x * 2\n  .collect[Vec[_]]()", "continues the one above", 4),
+        ("  users\n    |> filter u => u.active\n    |> map u => u.name", "ends on that line", 4),
+        ("  let r = run () => 5", "expected the closure's parameters", 2),
+        // A missing comma across lines is still a missing comma.
+        ("  reg(\n    first\n    x => x + 1\n  )", "expected `,`", 4),
+    ] {
+        let (msg, line_no, _) = error(&wrap(body));
+        assert!(msg.contains(want), "{body}: {msg}");
+        assert_eq!(line_no, line, "{body}");
+    }
+    // Inside parentheses a head is an ordinary place.
+    rustim::compile(&wrap("  if xs.iter().any(u => check(u) v => v)\n    g()")).unwrap();
+}
+
+#[test]
+fn the_closure_shorthand_starts_an_argument() {
+    let wrap = |line: &str| format!("fn f(xs: Vec[User], it: u8)\n  {line}\n");
+    let rust = rustim::compile(&wrap("xs.iter().filter(.age >= it and .active).map(.tags.iter().any(.is_empty()))")).unwrap().rust;
+    assert!(rust.contains("filter(|it2| it2.age >= it && it2.active)"), "{rust}");
+    assert!(rust.contains("map(|it2| it2.tags.iter().any(|it2| it2.is_empty()))"), "{rust}");
+
+    for (line, want) in [
+        ("xs.iter().filter(not .done)", "expected an expression, found `.`"),
+        ("let v = (.x)", "expected an expression, found `.`"),
+        ("xs.iter().map(18 <= .age)", "expected an expression, found `.`"),
+        ("g(.len() for w in xs)", "cannot be a `.name` shorthand"),
+    ] {
+        let (msg, line_no, _) = error(&wrap(line));
+        assert!(msg.contains(want), "{line}: {msg}");
+        assert_eq!(line_no, 2, "{line}");
+    }
+}
+
+#[test]
+fn comprehensions_say_what_is_not_allowed() {
+    let wrap = |line: &str| format!("fn f(xs: Vec[u8], ys: Vec[u8])\n  {line}\n");
+    for (line, want) in [
+        ("let v = (x? for x in xs)", "`?` cannot be used in a lazy comprehension"),
+        ("let v = (x.await for x in xs)", "`.await` cannot be used in a lazy comprehension"),
+        ("let v = (if x > 1 then return else x for x in xs)", "`return` cannot be used in a lazy comprehension"),
+        ("let v = (x for x in xs for y in ys)", "a lazy comprehension has one `for`"),
+        ("let v = vec(if x > 2 then break else x for x in xs)", "`break` cannot be used in a comprehension"),
+        ("let v = vec(if x > 2 then continue else x for x in xs)", "`continue` cannot be used in a comprehension"),
+        ("let v = g(x for x in xs, 2)", "the only argument of its call"),
+        ("let v = (move x)", "expected `for` after the element"),
+    ] {
+        let (msg, line_no, _) = error(&wrap(line));
+        assert!(msg.contains(want), "{line}: {msg}");
+        assert_eq!(line_no, 2, "{line}");
+    }
+    // What a loop allows, the eager form allows.
+    for line in [
+        "let v = vec(x.checked_add(1)? for x in xs)",
+        "let v = vec(if x > 2 then return else x for x in xs)",
+        "let v = vec(x for x in xs if ys.iter().any(y => y == x))",
+        "let v = (xs.iter().map(y => y.checked_add(x)?) for x in ys)",
+    ] {
+        rustim::compile(&wrap(line)).unwrap_or_else(|d| panic!("{line}: {}", d.message));
+    }
+    // A name the translation needs is one the file does not use.
+    let rust = rustim::compile(&wrap("let out = vec(x + iter for x in xs)")).unwrap().rust;
+    assert!(rust.contains("let mut out2 = Vec::with_capacity(iter2.size_hint().0)"), "{rust}");
+}
+
+#[test]
+fn pipes_take_a_function_or_a_call() {
+    let rust = rustim::compile("fn f(raw: &str) -> u8 ! E\n  raw |> clean |> Config.load(3)?.await\n").unwrap().rust;
+    assert!(rust.contains("Config::load(clean(raw), 3)?.await"), "{rust}");
+
+    let (msg, line, col) = error("fn f(x: u8) -> usize\n  x |> g(2).len()\n");
+    assert!(msg.contains("the right side of `|>`"), "{msg}");
+    assert_eq!((line, col), (2, 8));
+
+    let (msg, _, _) = error("fn f(x: u8)\n  x |> make().run(2)\n");
+    assert!(msg.contains("the right side of `|>`"), "{msg}");
+
+    let (msg, _, _) = error("fn f(x: u8)\n  x |> println\n");
+    assert!(msg.contains("`println` is a macro"), "{msg}");
+
+    // A user's own `format` is a function like any other.
+    let rust = rustim::compile("fn format(x: u8) -> u8 = x\nfn f(x: u8) -> u8 = x |> format\n").unwrap().rust;
+    assert!(rust.contains("format(x)"), "{rust}");
+
+    // A `|>` line cannot continue a deeper block.
+    let (msg, line, _) = error("fn f(x: u8) -> u8\n  match x\n    1 -> 2\n    _ -> 3\n  |> double\n");
+    assert!(msg.contains("continues the one above"), "{msg}");
+    assert_eq!(line, 5);
+}
+
+#[test]
+fn operator_functions_are_checked() {
+    let (msg, line, _) = error("fn +(a: u8, b: u8) -> u8 = a\n");
+    assert!(msg.contains("belongs to a type"), "{msg}");
+    assert_eq!(line, 1);
+
+    let (msg, line, _) = error("struct A\n  pub fn +(own self, o: A) -> A = o\n");
+    assert!(msg.contains("cannot be `pub`"), "{msg}");
+    assert_eq!(line, 2);
+
+    let (msg, _, _) = error("struct A\n  fn +(own self, o: A) = ()\n");
+    assert!(msg.contains("needs a return type"), "{msg}");
+
+    let (msg, _, _) = error("struct A\n  fn +(self, o: &A) -> Self = todo()\n");
+    assert!(msg.contains("`Self` cannot be used"), "{msg}");
+
+    let (msg, _, _) = error("struct A\n  fn +=(own self, o: A)\n    todo()\n");
+    assert!(msg.contains("takes `mut self`"), "{msg}");
+
+    let (msg, _, _) = error("struct A\n  fn [](self, i: usize) -> u8 = 0\n");
+    assert!(msg.contains("returns a reference"), "{msg}");
+
+    let (msg, _, _) = error("struct A\n  fn ==(self, o: A) -> bool = true\n");
+    assert!(msg.contains("compares with a reference"), "{msg}");
+
+    let (msg, _, _) = error("struct A\n  fn <(self, o: &A) -> bool = true\n");
+    assert!(msg.contains("comparison cannot be defined"), "{msg}");
+
+    let (msg, _, _) = error("struct A\n  fn *(own self) -> A = self\n");
+    assert!(msg.contains("cannot take 0 parameter"), "{msg}");
+
+    let (msg, _, _) = error("trait T\n  fn +(own self, o: Self) -> Self\n");
+    assert!(msg.contains("belongs to a type"), "{msg}");
+}
+
+#[test]
+fn extension_traits_need_bodies() {
+    let (msg, line, _) = error("trait Shout for str\n  fn shout(self) -> String\n");
+    assert!(msg.contains("`shout` needs a body"), "{msg}");
+    assert_eq!(line, 2);
+
+    let (msg, line, _) = error("trait Sized2 for u8\n  type Item\n  fn f(self) = ()\n");
+    assert!(msg.contains("holds only functions"), "{msg}");
+    assert_eq!(line, 2);
+}
+
+/// A `.` line after an indented block used to be joined to the block's last
+/// line, silently. It has to be an error.
+#[test]
+fn a_continuation_line_cannot_follow_a_deeper_block() {
+    let (msg, line, col) = error("fn f(x: u8) -> String\n  match x\n    1 -> \"a\"\n    _ -> \"b\"\n  .to_string()\n");
+    assert!(msg.contains("continues the one above"), "{msg}");
+    assert_eq!((line, col), (5, 3));
+
+    let (msg, line, _) = error("fn f()\n  let g = x =>\n      x * 2\n    .abs()\n");
+    assert!(msg.contains("continues the one above"), "{msg}");
+    assert_eq!(line, 4);
+
+    let (msg, line, _) = error("fn f(a: bool, b: bool) -> bool\n  if a\n    b or\n  a\n");
+    assert!(msg.contains("unfinished"), "{msg}");
+    assert_eq!(line, 4);
+
+    // Parentheses make the whole expression the receiver.
+    let rust = rustim::compile("fn f(x: u8) -> String\n  (match x\n    1 -> \"a\"\n    _ -> \"b\"\n  ).to_string()\n").unwrap().rust;
+    assert!(rust.contains("}).to_string()") || rust.contains("})\n.to_string()"), "{rust}");
+}
+
+#[test]
+fn a_type_macro_takes_braces() {
+    let err = rustim::compile("fn f(v: Vec[Token![,]])\n  g(v)\n").err().expect("an error");
+    assert_eq!(err.message, "a macro that stands for a type takes its tokens in braces, as in `Token! { , }`");
+}

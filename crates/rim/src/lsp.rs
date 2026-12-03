@@ -6,10 +6,11 @@
 //!   `cargo check` on the shadow copy and translating the locations;
 //! - formatting and the document outline.
 //!
-//! Hover, go to definition, references and completion need to understand
-//! types, which Rustim leaves to Rust. For those the server runs
-//! rust-analyzer on the shadow copy and translates positions both ways (see
-//! `analyzer.rs`). Without rust-analyzer everything else still works.
+//! Hover, go to definition, references, completion, rename, signature help,
+//! type hints and the "import this" fix need to understand types, which
+//! Rustim leaves to Rust. For those the server runs rust-analyzer on the
+//! shadow copy and translates positions both ways (see `analyzer.rs`).
+//! Without rust-analyzer everything else still works.
 
 use std::collections::HashMap;
 use std::fs;
@@ -75,6 +76,11 @@ impl Client {
 
     fn notify(&self, method: &str, params: Value) {
         self.send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
+    }
+
+    /// Ask the editor for something whose answer is not needed.
+    fn request(&self, method: &str, params: Value) {
+        self.send(json!({ "jsonrpc": "2.0", "id": format!("rim:{method}"), "method": method, "params": params }));
     }
 
     pub fn reply(&self, id: &Value, result: Value) {
@@ -233,9 +239,9 @@ fn syntax_diagnostic(source: &str, diag: &Diag) -> Value {
         Some(help) => format!("{}\nhelp: {help}", diag.message),
         None => diag.message.clone(),
     };
-    // Underline at least one character.
-    let span = Span::new(diag.span.start, diag.span.end.max(diag.span.start + 1).min(source.len().max(diag.span.start)));
-    json!({ "range": range(source, span), "severity": 1, "source": "rim", "message": message })
+    // Underline at least one character, and a whole one.
+    let span = Span::new(diag.span.start, diag.span.end.max(diag.span.start + 1)).within(source);
+    json!({ "range": range(source, span), "severity": 1, "source": "rim", "code": diag.code().id, "message": message })
 }
 
 /// One place a rustc message points at, in a file of the project.
@@ -263,9 +269,10 @@ fn rustc_diagnostics(
     };
     let mut places = Vec::new();
     for span in msg["spans"].as_array().into_iter().flatten() {
-        let file = span["file_name"].as_str().unwrap_or("");
         let primary = span["is_primary"].as_bool().unwrap_or(false);
         let mut label = span["label"].as_str().unwrap_or("").to_string();
+        let span = report::call_site(project, span);
+        let file = span["file_name"].as_str().unwrap_or("");
         if let Some(g) = project.generated(file) {
             label = report::respell(project, &label);
             let (start, end) = (span["byte_start"].as_u64().unwrap_or(0), span["byte_end"].as_u64().unwrap_or(0));
@@ -518,6 +525,9 @@ struct Doc {
     shadow_file: Option<PathBuf>,
     /// The version of that file last sent to rust-analyzer. Zero: not opened there.
     sent: i64,
+    /// rust-analyzer was last given something other than what the text
+    /// compiles to: the text as it was made to compile for a completion.
+    stale: bool,
 }
 
 impl Doc {
@@ -536,6 +546,29 @@ impl Doc {
             );
         }
     }
+
+    /// Before a question about the text as it is: give rust-analyzer what
+    /// that text compiles to, if it was last given something else.
+    fn refresh(&mut self) {
+        if std::mem::take(&mut self.stale)
+            && let Some(compiled) = self.compiled.clone()
+        {
+            self.sync(&compiled.rust);
+        }
+    }
+
+    /// Put a marker at `at` so that the text compiles there, and give
+    /// rust-analyzer the result without the marker. Returns that Rust and
+    /// where in it the marker was.
+    fn sync_at_cursor(&mut self, at: usize) -> Option<(String, usize)> {
+        let marked = format!("{}{CURSOR}{}", &self.text[..at], &self.text[at..]);
+        let out = rustim::compile(&marked).ok()?;
+        let target = out.rust.find(CURSOR)?;
+        let rust = out.rust.replace(CURSOR, "");
+        self.sync(&rust);
+        self.stale = true;
+        Some((rust, target))
+    }
 }
 
 /// The open documents as rust-analyzer's answers refer to them: by the path
@@ -550,8 +583,14 @@ struct Server {
     analyzers: HashMap<PathBuf, Option<Arc<Analyzer>>>,
     /// The rust-analyzer command, or `None` to do without it.
     analyzer_command: Option<String>,
+    /// The editor can be asked to say when a manifest changes.
+    watches_files: bool,
     shutdown: bool,
 }
+
+/// What a question about a place in a document needs: the document's URI,
+/// what it compiles to, and the rust-analyzer that knows its Rust file.
+type Asked = (String, Arc<Compiled>, Arc<Analyzer>, PathBuf);
 
 impl Server {
     fn compile(&mut self, uri: &str) {
@@ -559,6 +598,7 @@ impl Server {
         match rustim::compile(&doc.text) {
             Ok(out) => {
                 doc.sync(&out.rust);
+                doc.stale = false;
                 doc.compiled = Some(Arc::new(Compiled { src: doc.text.clone(), rust: out.rust, map: out.map }));
                 self.shared.set_syntax(&doc.path, None);
             }
@@ -603,7 +643,7 @@ impl Server {
         let path = fs::canonicalize(&path).unwrap_or(path);
         self.shared.diagnostics.lock().unwrap().uris.insert(path.clone(), uri.to_string());
         let (analyzer, shadow_file) = self.analyzer(&path).unzip();
-        let doc = Doc { uri: uri.to_string(), path: path.clone(), text: text.to_string(), compiled: None, analyzer, shadow_file, sent: 0 };
+        let doc = Doc { uri: uri.to_string(), path: path.clone(), text: text.to_string(), compiled: None, analyzer, shadow_file, sent: 0, stale: false };
         self.docs.insert(uri.to_string(), doc);
         self.compile(uri);
         let _ = self.checks.send(path);
@@ -643,26 +683,194 @@ impl Server {
             .collect()
     }
 
+    /// The document a question is about, if it compiles and rust-analyzer
+    /// knows it.
+    fn asked(&mut self, params: &Value) -> Option<Asked> {
+        let doc = self.docs.get_mut(params["textDocument"]["uri"].as_str()?)?;
+        doc.refresh();
+        Some((doc.uri.clone(), doc.compiled.clone()?, doc.analyzer.clone()?, doc.shadow_file.clone()?))
+    }
+
+    /// The name at a position, if it is one that can be renamed: one that
+    /// is in the generated Rust too.
+    fn prepare_rename(&mut self, params: &Value) -> Value {
+        let Some((_, compiled, _, _)) = self.asked(params) else { return Value::Null };
+        let at = offset(&compiled.src, &params["position"]);
+        match rustim::sourcemap::word_at(&compiled.src, at) {
+            Some((start, end)) if compiled.map.to_generated(&compiled.src, &compiled.rust, at).is_some() => {
+                json!({ "range": range(&compiled.src, Span::new(start, end)), "placeholder": &compiled.src[start..end] })
+            }
+            _ => Value::Null,
+        }
+    }
+
+    /// Rename: rust-analyzer renames in the generated Rust, and each place
+    /// it would change is changed in the file it was generated from.
+    fn rename(&mut self, id: &Value, params: &Value) {
+        let client = self.shared.client.clone();
+        let nothing = "there is no name here that can be renamed";
+        let Some((_, compiled, analyzer, file)) = self.asked(params) else { return client.error(id, -32803, nothing) };
+        let at = offset(&compiled.src, &params["position"]);
+        let Some(target) = compiled.map.to_generated(&compiled.src, &compiled.rust, at) else {
+            return client.error(id, -32803, nothing);
+        };
+        let forwarded = json!({
+            "textDocument": { "uri": path_to_uri(&file) },
+            "position": position(&compiled.rust, target),
+            "newName": params["newName"],
+        });
+        let answer = analyzer.request_or_refusal("textDocument/rename", forwarded);
+        let (open, id) = (self.open_files(), id.clone());
+        thread::spawn(move || {
+            let result = answer.recv_timeout(Duration::from_secs(60)).unwrap_or(Value::Null);
+            match result["refused"].as_str() {
+                Some(why) => client.error(&id, -32803, &rustim::respell::message(why)),
+                None if result.is_null() => client.reply(&id, Value::Null),
+                None => client.reply(&id, analyzer.workspace_edit(&result, &open)),
+            }
+        });
+    }
+
+    /// The signature of the function being called at the cursor. The
+    /// cursor is between arguments, not on a name, so it is found in the
+    /// Rust the way completion finds it.
+    fn signature_help(&mut self, id: &Value, params: &Value) {
+        let client = self.shared.client.clone();
+        let Some(doc) = params["textDocument"]["uri"].as_str().and_then(|uri| self.docs.get_mut(uri)) else {
+            return client.reply(id, Value::Null);
+        };
+        let (Some(analyzer), Some(file)) = (doc.analyzer.clone(), doc.shadow_file.clone()) else {
+            return client.reply(id, Value::Null);
+        };
+        let at = offset(&doc.text, &params["position"]);
+        let Some((rust, target)) = doc.sync_at_cursor(at) else { return client.reply(id, Value::Null) };
+        let forwarded = json!({ "textDocument": { "uri": path_to_uri(&file) }, "position": position(&rust, target) });
+        let answer = analyzer.request("textDocument/signatureHelp", forwarded);
+        let id = id.clone();
+        thread::spawn(move || {
+            let mut result = answer.recv_timeout(Duration::from_secs(20)).unwrap_or(Value::Null);
+            for signature in result["signatures"].as_array_mut().into_iter().flatten() {
+                respell_signature(signature);
+            }
+            client.reply(&id, result);
+        });
+    }
+
+    /// Types that were not written, and the names of parameters at a call.
+    /// rust-analyzer says where they belong in the Rust; each is shown at
+    /// the same place in the `.rim` file, if that place was written there.
+    fn inlay_hints(&mut self, id: &Value, params: &Value) {
+        let client = self.shared.client.clone();
+        let Some((_, compiled, analyzer, file)) = self.asked(params) else { return client.reply(id, Value::Null) };
+        let whole = range(&compiled.rust, Span::new(0, compiled.rust.len()));
+        let answer = analyzer.request("textDocument/inlayHint", json!({ "textDocument": { "uri": path_to_uri(&file) }, "range": whole }));
+        let wanted = (offset(&compiled.src, &params["range"]["start"]), offset(&compiled.src, &params["range"]["end"]));
+        let id = id.clone();
+        thread::spawn(move || {
+            let result = answer.recv_timeout(Duration::from_secs(20)).unwrap_or(Value::Null);
+            let Some(hints) = result.as_array() else { return client.reply(&id, Value::Null) };
+            let mut out: Vec<Value> = Vec::new();
+            for hint in hints {
+                let Some(hint) = inlay_hint(&compiled, hint) else { continue };
+                let at = offset(&compiled.src, &hint["position"]);
+                if at >= wanted.0 && at <= wanted.1 && !out.contains(&hint) {
+                    out.push(hint);
+                }
+            }
+            client.reply(&id, json!(out));
+        });
+    }
+
+    /// Quick fixes. The one that is offered is rust-analyzer's "import
+    /// this name": its edit is to the Rust file, so only what it would
+    /// import is taken from it, and the `use` line is written here.
+    fn code_actions(&mut self, id: &Value, params: &Value) {
+        let client = self.shared.client.clone();
+        let Some((uri, compiled, analyzer, file)) = self.asked(params) else { return client.reply(id, Value::Null) };
+        let at = offset(&compiled.src, &params["range"]["start"]);
+        let Some(target) = compiled.map.to_generated(&compiled.src, &compiled.rust, at) else {
+            return client.reply(id, json!([]));
+        };
+        let Some((line, indent)) = import_place(&compiled.src, at) else { return client.reply(id, json!([])) };
+        let here = position(&compiled.rust, target);
+        let forwarded = json!({
+            "textDocument": { "uri": path_to_uri(&file) },
+            "range": { "start": here, "end": here },
+            "context": { "diagnostics": [], "only": ["quickfix"] },
+        });
+        let answer = analyzer.request("textDocument/codeAction", forwarded);
+        let id = id.clone();
+        thread::spawn(move || {
+            let result = answer.recv_timeout(Duration::from_secs(20)).unwrap_or(Value::Null);
+            let mut actions: Vec<Value> = Vec::new();
+            for action in result.as_array().into_iter().flatten() {
+                let title = action["title"].as_str().unwrap_or("");
+                let Some(path) = title.strip_prefix("Import `").and_then(|t| t.strip_suffix('`')) else { continue };
+                let path = path.replace("::", ".");
+                let start = json!({ "line": line, "character": 0 });
+                let edit = json!({ "range": { "start": start, "end": start }, "newText": format!("{indent}use {path}\n") });
+                let mut changes = serde_json::Map::new();
+                changes.insert(uri.clone(), json!([edit]));
+                actions.push(json!({ "title": format!("Import `{path}`"), "kind": "quickfix", "edit": { "changes": changes } }));
+            }
+            client.reply(&id, json!(actions));
+        });
+    }
+
+    /// A manifest changed: dependencies may have, and with them what every
+    /// name means. rust-analyzer is started again on a fresh shadow copy for
+    /// each project that has the manifest in it.
+    fn manifests_changed(&mut self, params: &Value) {
+        let changed: Vec<PathBuf> = params["changes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c["uri"].as_str().and_then(uri_to_path))
+            .map(|p| fs::canonicalize(&p).unwrap_or(p))
+            .collect();
+        let roots: Vec<PathBuf> =
+            self.analyzers.keys().filter(|root| changed.iter().any(|c| c.starts_with(root))).cloned().collect();
+        for root in roots {
+            let old = self.analyzers.remove(&root).flatten();
+            if let Some(old) = &old {
+                old.stop();
+            }
+            let uris: Vec<String> = self
+                .docs
+                .values()
+                .filter(|d| match (&d.analyzer, &old) {
+                    (Some(mine), Some(old)) => Arc::ptr_eq(mine, old),
+                    _ => d.path.starts_with(&root),
+                })
+                .map(|d| d.uri.clone())
+                .collect();
+            for uri in uris {
+                let path = self.docs[&uri].path.clone();
+                let (analyzer, shadow_file) = self.analyzer(&path).unzip();
+                if let Some(doc) = self.docs.get_mut(&uri) {
+                    (doc.analyzer, doc.shadow_file, doc.sent) = (analyzer, shadow_file, 0);
+                }
+                self.compile(&uri);
+                let _ = self.checks.send(path);
+            }
+        }
+    }
+
     /// Hover, definition and the like: ask rust-analyzer about the same
     /// name in the generated Rust, and translate the answer back.
     fn ask_analyzer(&mut self, id: &Value, method: &str, params: &Value) {
         let client = self.shared.client.clone();
-        let Some(doc) = params["textDocument"]["uri"].as_str().and_then(|uri| self.docs.get(uri)) else {
-            return client.reply(id, Value::Null);
-        };
-        let (Some(compiled), Some(analyzer), Some(file)) = (&doc.compiled, &doc.analyzer, &doc.shadow_file) else {
-            return client.reply(id, Value::Null);
-        };
-        let at = offset(&doc.text, &params["position"]);
+        let Some((_, compiled, analyzer, file)) = self.asked(params) else { return client.reply(id, Value::Null) };
+        let at = offset(&compiled.src, &params["position"]);
         let Some(target) = compiled.map.to_generated(&compiled.src, &compiled.rust, at) else {
             return client.reply(id, Value::Null);
         };
         let mut forwarded = params.clone();
-        forwarded["textDocument"]["uri"] = json!(path_to_uri(file));
+        forwarded["textDocument"]["uri"] = json!(path_to_uri(&file));
         forwarded["position"] = position(&compiled.rust, target);
         let answer = analyzer.request(method, forwarded);
 
-        let (analyzer, open, id, method) = (analyzer.clone(), self.open_files(), id.clone(), method.to_string());
+        let (open, id, method) = (self.open_files(), id.clone(), method.to_string());
         thread::spawn(move || {
             let result = answer.recv_timeout(Duration::from_secs(20)).unwrap_or(Value::Null);
             let result = match method.as_str() {
@@ -687,11 +895,7 @@ impl Server {
             return client.reply(id, Value::Null);
         };
         let at = offset(&doc.text, &params["position"]);
-        let marked = format!("{}{CURSOR}{}", &doc.text[..at], &doc.text[at..]);
-        let Ok(out) = rustim::compile(&marked) else { return client.reply(id, Value::Null) };
-        let Some(target) = out.rust.find(CURSOR) else { return client.reply(id, Value::Null) };
-        let rust = out.rust.replace(CURSOR, "");
-        doc.sync(&rust);
+        let Some((rust, target)) = doc.sync_at_cursor(at) else { return client.reply(id, Value::Null) };
 
         let mut forwarded = json!({ "textDocument": { "uri": path_to_uri(&file) }, "position": position(&rust, target) });
         if params["context"].is_object() {
@@ -757,6 +961,16 @@ impl Server {
                         let _ = self.checks.send(path);
                     }
                 }
+                "initialized" if self.watches_files => {
+                    let watchers = json!([{ "globPattern": "**/Cargo.toml" }]);
+                    let registration = json!({
+                        "id": "rim-manifests",
+                        "method": "workspace/didChangeWatchedFiles",
+                        "registerOptions": { "watchers": watchers },
+                    });
+                    self.shared.client.request("client/registerCapability", json!({ "registrations": [registration] }));
+                }
+                "workspace/didChangeWatchedFiles" => self.manifests_changed(params),
                 "exit" => return false,
                 _ => {}
             }
@@ -776,6 +990,8 @@ impl Server {
                     self.analyzer_command = Some(command.to_string());
                 }
                 let semantic = self.analyzer_command.is_some();
+                self.watches_files =
+                    semantic && params["capabilities"]["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"] == json!(true);
                 let mut capabilities = json!({
                     "positionEncoding": "utf-16",
                     "textDocumentSync": { "openClose": true, "change": 2, "save": true },
@@ -789,6 +1005,10 @@ impl Server {
                     capabilities["implementationProvider"] = json!(true);
                     capabilities["referencesProvider"] = json!(true);
                     capabilities["completionProvider"] = json!({ "triggerCharacters": ["."] });
+                    capabilities["renameProvider"] = json!({ "prepareProvider": true });
+                    capabilities["signatureHelpProvider"] = json!({ "triggerCharacters": ["(", ","] });
+                    capabilities["inlayHintProvider"] = json!(true);
+                    capabilities["codeActionProvider"] = json!({ "codeActionKinds": ["quickfix"] });
                 }
                 client.reply(
                     id,
@@ -810,6 +1030,11 @@ impl Server {
             | "textDocument/implementation"
             | "textDocument/references" => self.ask_analyzer(id, method, params),
             "textDocument/completion" => self.complete(id, params),
+            "textDocument/prepareRename" => client.reply(id, self.prepare_rename(params)),
+            "textDocument/rename" => self.rename(id, params),
+            "textDocument/signatureHelp" => self.signature_help(id, params),
+            "textDocument/inlayHint" => self.inlay_hints(id, params),
+            "textDocument/codeAction" => self.code_actions(id, params),
             _ => client.error(id, -32601, &format!("rim does not handle {method}")),
         }
         true
@@ -831,6 +1056,113 @@ fn hover_contents(contents: &Value) -> Value {
         }
         other => other.clone(),
     }
+}
+
+/// A signature from rust-analyzer, in Rustim spelling. A parameter is
+/// marked in the signature by its text, so it is respelled the same way.
+fn respell_signature(signature: &mut Value) {
+    let label = signature["label"].as_str().unwrap_or("").to_string();
+    let units: Vec<u16> = label.encode_utf16().collect();
+    signature["label"] = json!(rustim::respell::code(&label));
+    for parameter in signature["parameters"].as_array_mut().into_iter().flatten() {
+        // Either the text, or where it is in the signature.
+        let text = match &parameter["label"] {
+            Value::String(text) => text.clone(),
+            Value::Array(ends) => {
+                let end = |i: usize| (ends[i].as_u64().unwrap_or(0) as usize).min(units.len());
+                String::from_utf16_lossy(&units[end(0).min(end(1))..end(1)])
+            }
+            _ => continue,
+        };
+        parameter["label"] = json!(rustim::respell::code(&text));
+    }
+    if !signature["documentation"].is_null() {
+        signature["documentation"] = hover_contents(&signature["documentation"]);
+    }
+}
+
+/// A hint from rust-analyzer, placed in the `.rim` file. `None` if its
+/// place is not one that was written there.
+fn inlay_hint(compiled: &Compiled, hint: &Value) -> Option<Value> {
+    let (src, rust, map) = (&compiled.src, &compiled.rust, &compiled.map);
+    let at = offset(rust, &hint["position"]);
+    let kind = hint["kind"].as_u64()?;
+    // A name that ends (a type hint) or starts (a parameter hint) here must
+    // be the same name in the source: not one the translation made up.
+    let named = |start: usize| {
+        let span = map.to_source(src, rust, start)?;
+        let (from, to) = rustim::sourcemap::word_at(rust, start)?;
+        (src.get(span.start..span.end) == rust.get(from..to)).then_some(span)
+    };
+    let before = at > 0 && rustim::sourcemap::word_at(rust, at - 1).is_some_and(|(_, end)| end == at);
+    let after = rustim::sourcemap::word_at(rust, at).is_some_and(|(start, _)| start == at);
+    let place = match kind {
+        1 if before => named(at - 1)?.end,
+        1 => map.edge_to_source(at, true)?,
+        2 if after => map.edge_to_source(at, false).or_else(|| named(at).map(|s| s.start))?,
+        2 => map.edge_to_source(at, false)?,
+        _ => return None,
+    };
+    let text = match &hint["label"] {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts.iter().filter_map(|p| p["value"].as_str()).collect(),
+        _ => return None,
+    };
+    // `: Vec<u8>` and `-> bool` are a mark and a type; `name:` is a name.
+    let label = match [": ", "-> "].iter().find_map(|mark| text.strip_prefix(mark).map(|rest| (mark, rest))) {
+        Some((mark, rest)) => format!("{mark}{}", rustim::respell::code(rest)),
+        None => text,
+    };
+    let mut out = json!({ "position": position(src, place), "label": label, "kind": kind });
+    for key in ["paddingLeft", "paddingRight"] {
+        if !hint[key].is_null() {
+            out[key] = hint[key].clone();
+        }
+    }
+    Some(out)
+}
+
+/// Where a new `use` line goes for code at `at`: the line (counted from
+/// zero) and its indentation. It follows the last `use` of the module that
+/// `at` is in, or comes before that module's first item.
+fn import_place(src: &str, at: usize) -> Option<(usize, String)> {
+    let file = rustim::parser::parse(src).ok()?;
+    let mut items: &[ast::Item] = &file.items;
+    // Into the inline modules around the position.
+    while let Some(inner) = items.iter().find_map(|item| match &item.kind {
+        ItemKind::Mod { items: Some(inner), .. } if item.span.start <= at && at <= item.span.end && !inner.is_empty() => Some(inner),
+        _ => None,
+    }) {
+        items = inner;
+    }
+    let line_of = |offset: usize| src[..offset.min(src.len())].matches('\n').count();
+    let lines: Vec<&str> = src.lines().collect();
+    let first = items.first()?;
+    let indent = |line: usize| {
+        let text = lines.get(line).copied().unwrap_or("");
+        text[..text.len() - text.trim_start().len()].to_string()
+    };
+    if let Some(last_use) = items.iter().rfind(|item| matches!(item.kind, ItemKind::Use(_))) {
+        let line = line_of(last_use.span.end.saturating_sub(1).max(last_use.span.start));
+        return Some((line + 1, indent(line_of(last_use.span.start))));
+    }
+    // Above the first item, and above the comments and attributes that are
+    // its own. What starts the file itself (`//!`, `@!`) stays on top.
+    let mut line = line_of(first.span.start);
+    let own = indent(line);
+    while line > 0 {
+        let above = lines[line - 1];
+        let text = above.trim_start();
+        let mine = above.len() - text.len() == own.len()
+            && (text.starts_with("//") || text.starts_with('@'))
+            && !text.starts_with("//!")
+            && !text.starts_with("@!");
+        if !mine {
+            break;
+        }
+        line -= 1;
+    }
+    Some((line, own))
 }
 
 /// A completion from rust-analyzer, as the editor should apply it to the
@@ -866,10 +1198,16 @@ pub fn run(analyzer_command: Option<String>) -> Result<u8, String> {
     let shared = Arc::new(Shared { client, diagnostics: Mutex::default() });
     let (checks, requests) = mpsc::channel();
     let checker = shared.clone();
-    thread::spawn(move || check_loop(checker, requests));
+    // It compiles the files, which takes the stack that `main` gives the
+    // rest of the work.
+    thread::Builder::new()
+        .name("check".into())
+        .stack_size(rustim::depth::STACK)
+        .spawn(move || check_loop(checker, requests))
+        .map_err(|e| format!("cannot start a thread: {e}"))?;
 
     let mut server =
-        Server { shared, docs: HashMap::new(), checks, analyzers: HashMap::new(), analyzer_command, shutdown: false };
+        Server { shared, docs: HashMap::new(), checks, analyzers: HashMap::new(), analyzer_command, watches_files: false, shutdown: false };
     let mut input = BufReader::new(io::stdin().lock());
     loop {
         match read_message(&mut input) {

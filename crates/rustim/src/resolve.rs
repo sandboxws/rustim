@@ -36,19 +36,87 @@ pub fn format_arg_index(name: &str) -> Option<usize> {
     }
 }
 
+/// The shape of an operator function, which decides how it is checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperatorKind {
+    /// `fn +(own self, other: T) -> R`
+    Binary,
+    /// `fn -(own self) -> R`
+    Unary,
+    /// `fn +=(mut self, other: T)`
+    Assign,
+    /// `fn [](self, i: I) -> &R`
+    Index,
+    /// `fn ==(self, other: &T) -> bool`
+    Equal,
+}
+
+/// The trait and method that an operator function stands for.
+#[derive(Clone, Copy, Debug)]
+pub struct Operator {
+    pub kind: OperatorKind,
+    pub trait_path: &'static str,
+    pub method: &'static str,
+}
+
+/// The names an operator function can have.
+pub const OPERATOR_NAMES: &[&str] = &[
+    "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=",
+    "^=", "<<=", ">>=", "==", "[]", "not",
+];
+
+/// Look up an operator function by its name and the number of parameters
+/// after the receiver.
+pub fn operator(name: &str, params: usize) -> Option<Operator> {
+    use OperatorKind::*;
+    let (kind, trait_path, method) = match (name, params) {
+        ("+", 1) => (Binary, "core::ops::Add", "add"),
+        ("-", 1) => (Binary, "core::ops::Sub", "sub"),
+        ("*", 1) => (Binary, "core::ops::Mul", "mul"),
+        ("/", 1) => (Binary, "core::ops::Div", "div"),
+        ("%", 1) => (Binary, "core::ops::Rem", "rem"),
+        ("&", 1) => (Binary, "core::ops::BitAnd", "bitand"),
+        ("|", 1) => (Binary, "core::ops::BitOr", "bitor"),
+        ("^", 1) => (Binary, "core::ops::BitXor", "bitxor"),
+        ("<<", 1) => (Binary, "core::ops::Shl", "shl"),
+        (">>", 1) => (Binary, "core::ops::Shr", "shr"),
+        ("-", 0) => (Unary, "core::ops::Neg", "neg"),
+        ("not", 0) => (Unary, "core::ops::Not", "not"),
+        ("+=", 1) => (Assign, "core::ops::AddAssign", "add_assign"),
+        ("-=", 1) => (Assign, "core::ops::SubAssign", "sub_assign"),
+        ("*=", 1) => (Assign, "core::ops::MulAssign", "mul_assign"),
+        ("/=", 1) => (Assign, "core::ops::DivAssign", "div_assign"),
+        ("%=", 1) => (Assign, "core::ops::RemAssign", "rem_assign"),
+        ("&=", 1) => (Assign, "core::ops::BitAndAssign", "bitand_assign"),
+        ("|=", 1) => (Assign, "core::ops::BitOrAssign", "bitor_assign"),
+        ("^=", 1) => (Assign, "core::ops::BitXorAssign", "bitxor_assign"),
+        ("<<=", 1) => (Assign, "core::ops::ShlAssign", "shl_assign"),
+        (">>=", 1) => (Assign, "core::ops::ShrAssign", "shr_assign"),
+        ("[]", 1) => (Index, "core::ops::Index", "index"),
+        ("==", 1) => (Equal, "core::cmp::PartialEq", "eq"),
+        _ => return None,
+    };
+    Some(Operator { kind, trait_path, method })
+}
+
 #[derive(Default)]
 pub struct Scopes {
     locals: Vec<HashSet<String>>,
     /// Functions defined in the file and names it imports explicitly. These
     /// shadow the builtin macros of the same name.
     file_names: HashSet<String>,
+    /// Types the file declares. Only the ones whose spelling does not
+    /// already say "type" matter.
+    file_types: HashSet<String>,
+    /// Constants and statics the file declares.
+    file_values: HashSet<String>,
 }
 
 impl Scopes {
     pub fn for_file(file: &File) -> Self {
-        let mut names = HashSet::new();
-        collect_names(&file.items, &mut names);
-        Scopes { locals: Vec::new(), file_names: names }
+        let mut scopes = Scopes::default();
+        collect_names(&file.items, &mut scopes);
+        scopes
     }
 
     pub fn push(&mut self) {
@@ -104,9 +172,9 @@ impl Scopes {
     pub fn kind(&self, e: &Expr) -> Kind {
         match &e.kind {
             ExprKind::Ident(n) => {
-                if n == "self" || n == "None" || self.is_local(n) {
+                if n == "self" || n == "None" || self.is_local(n) || self.file_values.contains(n) {
                     Kind::Value
-                } else if n == "Self" || is_type_name(n) {
+                } else if n == "Self" || is_type_name(n) || self.file_types.contains(n) {
                     Kind::Type
                 } else if is_all_caps(n) {
                     Kind::Value
@@ -146,14 +214,29 @@ impl Scopes {
     }
 }
 
-fn collect_names(items: &[Item], names: &mut HashSet<String>) {
+fn collect_names(items: &[Item], scopes: &mut Scopes) {
     for item in items {
         match &item.kind {
             ItemKind::Fn(f) => {
-                names.insert(f.name.clone());
+                scopes.file_names.insert(f.name.clone());
             }
-            ItemKind::Use(tree) => collect_use(tree, None, names),
-            ItemKind::Mod { items: Some(items), .. } => collect_names(items, names),
+            ItemKind::Use(tree) => collect_use(tree, None, &mut scopes.file_names),
+            ItemKind::Mod { items: Some(items), .. } => collect_names(items, scopes),
+            ItemKind::Struct(s) => {
+                scopes.file_types.insert(s.name.clone());
+            }
+            ItemKind::Enum(e) => {
+                scopes.file_types.insert(e.name.clone());
+            }
+            ItemKind::Trait(t) => {
+                scopes.file_types.insert(t.name.clone());
+            }
+            ItemKind::TypeAlias { name, .. } => {
+                scopes.file_types.insert(name.clone());
+            }
+            ItemKind::Const { name, .. } | ItemKind::Static { name, .. } => {
+                scopes.file_values.insert(name.clone());
+            }
             _ => {}
         }
     }

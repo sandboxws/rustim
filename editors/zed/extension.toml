@@ -1,0 +1,14 @@
+id = "rustim"
+name = "Rustim"
+description = "Rustim: syntax highlighting, outline and brackets."
+version = "0.1.0"
+schema_version = 1
+authors = ["The Rustim authors"]
+repository = "https://github.com/sandboxws/rustim"
+
+# `rev` is the commit of the grammar to build. For a checkout on this
+# machine, use `repository = "file:///path/to/rustim"` and its HEAD commit.
+[grammars.rustim]
+repository = "https://github.com/sandboxws/rustim"
+rev = "main"
+path = "editors/tree-sitter-rustim"

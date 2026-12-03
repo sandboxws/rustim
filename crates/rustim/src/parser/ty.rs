@@ -29,6 +29,7 @@ impl Parser {
 
     /// A type without the trailing `?` / `!` sugar. Used after `as`.
     pub(super) fn ty_prefix(&mut self) -> PResult<Type> {
+        let _held = self.deeper()?;
         let start = self.span();
         let kind = match self.peek().clone() {
             Tok::Punct("&") => {
@@ -38,6 +39,10 @@ impl Parser {
                         let n = n.clone();
                         self.bump();
                         Some(n)
+                    }
+                    Tok::Ident(n) if n == "'_" => {
+                        self.bump();
+                        Some("_".to_string())
                     }
                     _ => None,
                 };
@@ -115,8 +120,15 @@ impl Parser {
                     self.bump();
                     TypeKind::ImplTrait(self.bounds()?)
                 }
-                "fn" | "unsafe" | "extern" => {
+                "fn" | "unsafe" | "extern" | "for" => {
+                    // `for[a] fn(&a T) -> &a U`
+                    let bound = self.at_kw("for");
+                    let hrtb = if bound { self.hrtb()? } else { Vec::new() };
                     let mut qualifiers = String::new();
+                    if bound {
+                        let names: Vec<String> = hrtb.iter().map(|n| format!("'{n}")).collect();
+                        qualifiers = format!("for<{}> ", names.join(", "));
+                    }
                     loop {
                         if self.eat_kw("unsafe") {
                             qualifiers.push_str("unsafe ");
@@ -131,20 +143,60 @@ impl Parser {
                             break;
                         }
                     }
-                    self.expect_kw("fn")?;
-                    self.expect("(")?;
-                    let mut params = Vec::new();
-                    while !self.at(")") {
-                        params.push(self.ty()?);
-                        if !self.eat(",") {
-                            break;
+                    let rest = (|| {
+                        self.expect_kw("fn")?;
+                        self.expect("(")?;
+                        let mut params = Vec::new();
+                        let mut variadic = false;
+                        while !self.at(")") {
+                            if self.eat("...") {
+                                variadic = true;
+                                break;
+                            }
+                            // `fn(width: u32, height: u32)`: a name says what
+                            // the parameter is for.
+                            let name = match self.peek().clone() {
+                                Tok::Ident(n) if self.at_n(1, ":") => {
+                                    self.bump();
+                                    self.bump();
+                                    Some(n)
+                                }
+                                _ => None,
+                            };
+                            params.push((name, self.ty()?));
+                            if !self.eat(",") {
+                                break;
+                            }
                         }
+                        self.expect(")")?;
+                        let ret = if self.eat("->") { Some(Box::new(self.ty_opt()?)) } else { None };
+                        Ok((params, variadic, ret))
+                    })();
+                    if bound {
+                        self.lifetimes.pop();
                     }
-                    self.expect(")")?;
-                    let ret = if self.eat("->") { Some(Box::new(self.ty_opt()?)) } else { None };
-                    TypeKind::FnPtr { qualifiers, params, ret }
+                    let (params, variadic, ret) = rest?;
+                    TypeKind::FnPtr { qualifiers, params, variadic, ret }
                 }
-                _ => TypeKind::Path(self.path()?),
+                _ => {
+                    let path = self.path()?;
+                    if matches!(self.peek(), Tok::MacroBang) {
+                        self.bump();
+                        match self.peek().clone() {
+                            Tok::RawGroup(body) => {
+                                self.bump();
+                                TypeKind::Macro { path, body }
+                            }
+                            _ => {
+                                return self.err(
+                                    "a macro that stands for a type takes its tokens in braces, as in `Token! { , }`",
+                                );
+                            }
+                        }
+                    } else {
+                        TypeKind::Path(path)
+                    }
+                }
             },
             _ => return self.err(format!("expected a type, found {}", self.describe())),
         };
@@ -207,6 +259,11 @@ impl Parser {
                 Tok::Ident(n) if n == "_" && self.body_depth == 0 && ends_arg(self) => {
                     self.bump();
                     GenericArg::Lifetime(n)
+                }
+                // `'_` says so anywhere.
+                Tok::Ident(n) if n == "'_" => {
+                    self.bump();
+                    GenericArg::Lifetime("_".to_string())
                 }
                 Tok::Ident(n) if self.at_n(1, "=") => {
                     self.bump();
@@ -348,6 +405,11 @@ impl Parser {
             if self.is_lifetime(&n) && !is_path {
                 self.bump();
                 return Ok(Bound::Lifetime(n));
+            }
+            // A bound is never a type to infer: `_` is the anonymous lifetime.
+            if n == "_" || n == "'_" {
+                self.bump();
+                return Ok(Bound::Lifetime("_".to_string()));
             }
         }
         Ok(Bound::Trait { maybe: false, hrtb: Vec::new(), path: self.path_type()? })

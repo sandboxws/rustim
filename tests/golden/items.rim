@@ -90,3 +90,75 @@ test "limit is ten"
 
 test "limit is ten"
   assert(LIMIT > 9, "limit was {LIMIT}")
+
+/// Loud strings.
+pub trait Shout for str
+  /// The text in capitals.
+  @inline
+  fn shout(self) -> String = f"{self.to_uppercase()}!"
+
+trait Minutes for u64
+  fn minutes(own self) -> Duration = Duration.from_secs(self * 60)
+
+trait Tally[T: Hash + Eq] for Vec[T]
+  fn tally(self) -> HashMap[&T, usize]
+    let mut counts = HashMap.new()
+    for item in self
+      *counts.entry(item).or_insert(0) += 1
+    counts
+
+unsafe trait Longest[a, const N: usize = 4]: Sized for &a [&a str; N] where Self: Copy
+  fn longest(own self) -> &a str? = self.iter().copied().max_by_key(s => s.len())
+
+struct Vec2
+  x: f64
+  y: f64
+
+  fn new(x: f64, y: f64) -> Vec2 = Vec2 { x, y }
+
+  /// Adds two vectors.
+  fn +(own self, other: Vec2) -> Vec2 = Vec2.new(self.x + other.x, self.y + other.y)
+  fn +(self, other: &Vec2) -> Vec2 = Vec2.new(self.x + other.x, self.y + other.y)
+  fn -(own self) -> Self = Self.new(-self.x, -self.y)
+  fn *[S: Into[f64]](own self, k: S) -> Vec2 where S: Copy
+    let k = k.into()
+    Vec2.new(self.x * k, self.y * k)
+  fn +=(mut self, other: Vec2)
+    self.x += other.x
+  fn [](self, i: usize) -> &f64 = if i == 0 then &self.x else &self.y
+  fn [](mut self, i: usize) -> &mut f64 = if i == 0 then &mut self.x else &mut self.y
+  fn ==(self, other: &Vec2) -> bool = self.x == other.x and self.y == other.y
+
+struct Flags(u8)
+
+impl Flags
+  fn |(own self, other: Flags) -> Flags = Flags(self.0 | other.0)
+  fn not(own self) -> Flags = Flags(not self.0)
+  fn <<=(mut self, n: u32)
+    self.0 <<= n
+
+impl[T, const W: usize] Grid[T, W]
+  fn [](self, (r, c): (usize, usize)) -> &T = &self.cells[r * W + c]
+  fn width(self) -> usize = W
+
+/// Variants whose fields have docs or attributes take a line for each.
+pub enum Command
+  Run {
+    /// The file to run.
+    @arg(long)
+    file: PathBuf,
+    release: bool
+  }
+  Stop(
+    /// The exit code.
+    i32
+  )
+
+pub struct Cursor[a]
+  text: &a str
+
+  // A receiver whose lifetime has a name.
+  fn rest(&a self) -> &a str = self.text
+  fn advance(&a mut self) -> &a str
+    self.text = &self.text[1..]
+    self.text

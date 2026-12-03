@@ -6,8 +6,9 @@ For Rustim (`.rim`) files:
   rules. Raw `rust` blocks and raw macro bodies are highlighted as Rust;
 - through the language server (`rim lsp`): syntax errors as you type, rustc's
   errors and warnings on save, formatting, the outline, and with
-  rust-analyzer installed, hover, go to definition, find references and
-  completion.
+  rust-analyzer installed, hover, go to definition, find references,
+  completion, rename, signature help, type and parameter hints, and a quick
+  fix that imports a name.
 
 ## Install from this repository
 
@@ -45,3 +46,18 @@ warning that the server could not be started.
 The grammar in `syntaxes/rustim.tmLanguage.json` is a standard TextMate
 grammar, so it also works in other editors that read that format. For other
 editors see [../README.md](../README.md).
+
+## Tests
+
+```
+cargo build -p rim
+cd editors/vscode && npm install && npm test
+```
+
+`npm test` starts the VS Code that is installed (the `code` command, or the
+program named by `VSCODE`) with this extension and a profile of its own in a
+temporary directory, opens a small project, and checks what the editor then
+shows: the language of a `.rim` file, a syntax error, formatting, the
+outline, and a hover from rust-analyzer. `RIM` chooses the `rim` to test; the
+default is `target/debug/rim`. On Linux without a display, run it under
+`xvfb-run`.

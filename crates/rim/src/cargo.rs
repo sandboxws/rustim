@@ -12,12 +12,16 @@ pub struct BuildResult {
     pub executables: Vec<(String, PathBuf)>,
 }
 
-/// Run `cargo <args> --message-format=json` in the directory `shadow`, handing each rustc
-/// diagnostic to `on_message` as it arrives.
+/// Run `cargo <args>` in the directory `shadow`, asking for its messages as
+/// JSON and handing each rustc diagnostic to `on_message` as it arrives.
 pub fn run(shadow: &Path, args: &[String], on_message: &mut dyn FnMut(&Value)) -> Result<BuildResult, String> {
+    // Right after the command's name: what follows may end in `-- ...`,
+    // which is not for cargo.
+    let (name, rest) = args.split_first().ok_or("no cargo command was given")?;
     let mut child = Command::new("cargo")
-        .args(args)
+        .arg(name)
         .arg("--message-format=json")
+        .args(rest)
         .current_dir(shadow)
         .stdout(Stdio::piped())
         .spawn()

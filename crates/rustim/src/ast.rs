@@ -8,6 +8,9 @@ pub struct File {
     /// `//!` lines and `@!attr` attributes at the top of the file.
     pub inner: Vec<Meta>,
     pub items: Vec<Item>,
+    /// The top-level statements of a single-file program. They become the
+    /// body of `main`.
+    pub script: Vec<Stmt>,
 }
 
 /// A doc comment or attribute attached to an item, field or variant.
@@ -108,7 +111,15 @@ pub enum TypeKind {
     Tuple(Vec<Type>),
     Paren(Box<Type>),
     /// `fn(A, B) -> C`, with qualifiers such as `unsafe extern "C"` kept as text.
-    FnPtr { qualifiers: String, params: Vec<Type>, ret: Option<Box<Type>> },
+    /// A parameter may carry a name, which only documents it. The
+    /// qualifiers start with `for<'a> ` when the type was `for[a] fn(&a T)`.
+    FnPtr {
+        qualifiers: String,
+        params: Vec<(Option<String>, Type)>,
+        /// `fn(fmt: *const c_char, ...)`
+        variadic: bool,
+        ret: Option<Box<Type>>,
+    },
     Dyn(Vec<Bound>),
     ImplTrait(Vec<Bound>),
     /// `T?`
@@ -117,6 +128,9 @@ pub enum TypeKind {
     Result(Box<Type>, Box<Type>),
     Never,
     Infer,
+    /// `name! { tokens }`: a macro that stands for a type. The body is Rust
+    /// tokens, braces included.
+    Macro { path: Path, body: String },
     /// `(T as Trait).Name`
     Qualified { ty: Box<Type>, trait_: Path, rest: Vec<PathSeg> },
 }
@@ -160,6 +174,8 @@ pub struct FnDecl {
 pub enum Param {
     /// `self`, `mut self`, `own self`, `own mut self`, or `self: Type`.
     Receiver { own: bool, mutable: bool, ty: Option<Type> },
+    /// `&a self`, `&a mut self`: a borrowed receiver with a named lifetime.
+    RefReceiver { lifetime: String, mutable: bool },
     Typed { meta: Vec<Meta>, pat: Pat, ty: Type },
     /// `...` at the end of a foreign function's parameters.
     Variadic,
@@ -224,6 +240,9 @@ pub struct TraitDecl {
     pub name: String,
     pub generics: Generics,
     pub supertraits: Vec<Bound>,
+    /// `trait Name for Type`: an extension trait, declared and implemented
+    /// for this type in one item.
+    pub target: Option<Type>,
     pub items: Vec<Item>,
 }
 
@@ -251,6 +270,13 @@ pub struct Stmt {
     pub attrs: Vec<Meta>,
     pub kind: StmtKind,
     pub span: Span,
+}
+
+/// One `for` or `if` of a comprehension.
+#[derive(Clone, Debug)]
+pub enum Clause {
+    For { pat: Pat, iter: Expr },
+    If(Expr),
 }
 
 #[derive(Clone, Debug)]
@@ -284,7 +310,7 @@ pub enum ExprKind {
     MacroCall { path: Box<Expr>, body: MacroBody },
     /// `matches(expr, pattern if guard)`
     Matches { expr: Box<Expr>, pat: Pat, guard: Option<Box<Expr>> },
-    StructLit { path: Box<Expr>, fields: Vec<(String, Option<Expr>)>, base: Option<Box<Expr>>, rest: bool },
+    StructLit { path: Box<Expr>, fields: Vec<FieldInit>, base: Option<Box<Expr>>, rest: bool },
     Unary { op: &'static str, expr: Box<Expr> },
     Not(Box<Expr>),
     Ref { mutable: bool, expr: Box<Expr> },
@@ -294,10 +320,25 @@ pub enum ExprKind {
     Cast { expr: Box<Expr>, ty: Type },
     Try(Box<Expr>),
     Await(Box<Expr>),
+    /// `.name.len()` as a call argument: a closure of one parameter, which
+    /// `It` stands for inside the body.
+    DotClosure(Box<Expr>),
+    /// The parameter of the enclosing `DotClosure`.
+    It,
+    /// `expr for pat in iter if cond`, inside parentheses or as the only
+    /// argument of a call. An iterator, or a loop when it is the argument of
+    /// the builtin `vec`.
+    Comprehension { element: Box<Expr>, clauses: Vec<Clause>, moves: bool },
+    /// `value |> f(args)`, already rewritten to the call `f(value, args)`
+    /// it stands for (with any `?` or `.await` around it).
+    Pipe(Box<Expr>),
     Tuple(Vec<Expr>),
     Array(Vec<Expr>),
     ArrayRepeat(Box<Expr>, Box<Expr>),
     Paren(Box<Expr>),
+    /// `@cfg(unix) value`: an attribute on one element of a list or one
+    /// argument of a call.
+    Meta { meta: Vec<Meta>, expr: Box<Expr> },
     /// `let PAT = expr` inside an `if` or `while` condition.
     Let { pat: Pat, expr: Box<Expr> },
     If { cond: Box<Expr>, then: Block, else_: Option<Box<Expr>> },
@@ -313,6 +354,15 @@ pub enum ExprKind {
     Return(Option<Box<Expr>>),
     Break { label: Option<String>, value: Option<Box<Expr>> },
     Continue { label: Option<String> },
+}
+
+/// `name: value` in a struct literal, or `name` alone. Attributes may come
+/// first: `@cfg(unix) fd: 0`.
+#[derive(Clone, Debug)]
+pub struct FieldInit {
+    pub meta: Vec<Meta>,
+    pub name: String,
+    pub value: Option<Expr>,
 }
 
 #[derive(Clone, Debug)]

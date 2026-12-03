@@ -1,0 +1,250 @@
+====================
+Blocks by indentation
+====================
+
+fn main()
+  let x = 1
+  if x > 0
+    println("positive")
+  else
+    println("not")
+
+---
+
+(source_file
+  (function_item
+    (identifier)
+    (parameters)
+    (block
+      (let_declaration
+        (identifier)
+        (integer_literal))
+      (if_expression
+        (binary_expression
+          (identifier)
+          (integer_literal))
+        (block
+          (call_expression
+            (identifier)
+            (arguments
+              (string_literal))))
+        (block
+          (call_expression
+            (identifier)
+            (arguments
+              (string_literal))))))))
+
+====================
+A line that starts with a dot or an operator word goes on
+====================
+
+let names = users
+  .iter()
+  .filter(u => u.active and
+    u.age >= 18)
+  .collect[Vec[_]]()
+let ok = a
+  or b
+  |> check
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (index_expression
+        (field_expression
+          (call_expression
+            (field_expression
+              (call_expression
+                (field_expression
+                  (identifier)
+                  (identifier))
+                (arguments))
+              (identifier))
+            (arguments
+              (closure_expression
+                (identifier)
+                (binary_expression
+                  (field_expression
+                    (identifier)
+                    (identifier))
+                  (binary_expression
+                    (field_expression
+                      (identifier)
+                      (identifier))
+                    (integer_literal))))))
+          (identifier))
+        (index_expression
+          (identifier)
+          (inferred)))
+      (arguments)))
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (identifier))
+      (identifier))))
+
+====================
+Brackets hide line ends, a block inside them does not
+====================
+
+let total = add(1,
+  2)
+spawn(move () =>
+  let a = 1
+  work(a)
+)
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (integer_literal)
+        (integer_literal))))
+  (call_expression
+    (identifier)
+    (arguments
+      (closure_expression
+        (unit_expression)
+        (block
+          (let_declaration
+            (identifier)
+            (integer_literal))
+          (call_expression
+            (identifier)
+            (arguments
+              (identifier))))))))
+
+====================
+The end of a block stands for a comma
+====================
+
+let k = Point {
+  x: match n
+    0 -> 1
+    _ -> 2
+  y: 3,
+}
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (struct_expression
+      (identifier)
+      (field_initializer_list
+        (field_initializer
+          (identifier)
+          (match_expression
+            (identifier)
+            (match_block
+              (match_arm
+                (integer_literal)
+                (integer_literal))
+              (match_arm
+                (integer_literal)))))
+        (field_initializer
+          (identifier)
+          (integer_literal))))))
+
+====================
+if then else on lines of its own
+====================
+
+let h = pick(if c then
+  1
+  else 2, 3)
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (if_expression
+          (identifier)
+          (integer_literal)
+          (integer_literal))
+        (integer_literal)))))
+
+====================
+Comments and blank lines do not end a block
+====================
+
+fn f()
+  a()
+
+  // still inside
+  b()
+// outside
+fn g() = 1
+
+---
+
+(source_file
+  (function_item
+    (identifier)
+    (parameters)
+    (block
+      (call_expression
+        (identifier)
+        (arguments))
+      (line_comment)
+      (call_expression
+        (identifier)
+        (arguments))))
+  (line_comment)
+  (function_item
+    (identifier)
+    (parameters)
+    (integer_literal)))
+
+====================
+A where clause on its own lines
+====================
+
+fn show[T, U](t: T, u: U) -> String
+  where T: Display,
+        U: Debug
+  f"{t} {u:?}"
+
+---
+
+(source_file
+  (function_item
+    (identifier)
+    (type_parameters
+      (type_parameter
+        (identifier))
+      (type_parameter
+        (identifier)))
+    (parameters
+      (parameter
+        (identifier)
+        (identifier))
+      (parameter
+        (identifier)
+        (identifier)))
+    (identifier)
+    (where_clause
+      (where_predicate
+        (identifier)
+        (bounds
+          (identifier)))
+      (where_predicate
+        (identifier)
+        (bounds
+          (identifier))))
+    (block
+      (string_literal))))
