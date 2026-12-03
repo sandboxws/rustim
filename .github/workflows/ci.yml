@@ -11,6 +11,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # The Rust that tests and lints. Each release of Rust brings new clippy
+  # lints, so this moves on purpose, not when a new release comes out.
+  RUST: "1.100"
 
 jobs:
   # The compiler, the tool and the tree-sitter grammar, on the three
@@ -26,10 +29,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Rust
+        shell: bash
         run: |
-          rustup update stable
-          rustup default stable
-          rustup component add clippy rust-analyzer
+          rustup toolchain install "$RUST" --profile minimal --component clippy,rust-analyzer
+          rustup default "$RUST"
       - uses: actions/cache@v4
         with:
           path: |
@@ -38,7 +41,7 @@ jobs:
             target
           key: ${{ matrix.os }}-cargo-${{ hashFiles('Cargo.lock') }}
       - name: Tests
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
@@ -73,8 +76,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust
         run: |
-          rustup update stable
-          rustup default stable
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
       - name: Speed
         run: cargo test --release -p rustim --test speed -- --nocapture
       - name: Fuzz

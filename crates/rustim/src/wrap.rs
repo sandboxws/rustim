@@ -86,8 +86,8 @@ impl<'a> Line<'a> {
 
     fn close_of(&self, open: usize, to: usize) -> Option<usize> {
         let mut depth = 0usize;
-        for i in open..=to {
-            match &self.toks[i].tok {
+        for (i, tok) in self.toks.iter().enumerate().take(to + 1).skip(open) {
+            match &tok.tok {
                 Tok::Punct("(" | "[" | "{") => depth += 1,
                 Tok::Punct(")" | "]" | "}") => {
                     depth -= 1;

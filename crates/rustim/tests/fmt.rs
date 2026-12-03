@@ -325,3 +325,19 @@ fn a_carriage_return_in_raw_text_is_text() {
     let once = stable(src);
     assert_eq!(once, "rust\n  \r macro_rules! twice {\n       ($e:expr) => { $e };\n   }\n");
 }
+
+/// A file written on Windows keeps its line endings, also inside a string
+/// that spans lines, and an error points into the file as it is.
+#[test]
+fn a_file_with_windows_line_endings_keeps_them() {
+    let src = "fn main()\r\n    let s = \"a\r\nb\"\r\n    go( 1 )\r\n";
+    let once = format(src).unwrap();
+    assert_eq!(once, "fn main()\r\n  let s = \"a\r\nb\"\r\n  go(1)\r\n");
+    assert_eq!(format(&once).unwrap(), once);
+
+    let bad = "fn main()\r\n  go(1\r\n  stop(\r\n";
+    let diag = format(bad).unwrap_err();
+    let (line, _) = rustim::line_col(bad, diag.span.start);
+    assert!(diag.span.end <= bad.len() && bad.is_char_boundary(diag.span.start), "{diag:?}");
+    assert_eq!(rustim::line_col(&bad.replace("\r\n", "\n"), format(&bad.replace("\r\n", "\n")).unwrap_err().span.start).0, line);
+}

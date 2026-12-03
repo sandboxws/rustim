@@ -186,6 +186,9 @@ fn span_is_in(src: &str, diag: &rustim::Diag, what: &'static str) -> Result<(), 
 /// has no tokens (the compiler does not check everything rustc does) is
 /// compared as text, without its white space and its comments.
 fn squeezed(before: &str, after: &str) -> (String, String) {
+    // rustc reads each `\r\n` of a file as `\n`, inside strings too, and
+    // the formatter relies on that for files with Windows line endings.
+    let (before, after) = (&before.replace("\r\n", "\n"), &after.replace("\r\n", "\n"));
     let tokens = |rust: &str| {
         rust.parse::<proc_macro2::TokenStream>().ok().map(|tokens| {
             let mut out = String::new();

@@ -829,10 +829,8 @@ impl<'a> Lexer<'a> {
                     return Ok(());
                 }
             }
-            '!' if !self.src[start..].starts_with("!=") => {
-                if self.macro_bang(start)? {
-                    return Ok(());
-                }
+            '!' if !self.src[start..].starts_with("!=") && self.macro_bang(start)? => {
+                return Ok(());
             }
             _ => {}
         }

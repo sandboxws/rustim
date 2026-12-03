@@ -705,6 +705,36 @@ fn mismatch(src: &str, a: &Lexed, b: &Lexed) -> Option<Span> {
 /// Format Rustim source. The result has the same tokens and comments as the
 /// input, or an error is returned.
 pub fn format(src: &str) -> Result<String, Diag> {
+    // A file with Windows line endings is formatted as if it had `\n`, and
+    // keeps the line endings it had. rustc reads `\r\n` as `\n`, in strings
+    // too, so this changes no program.
+    if src.contains("\r\n") {
+        let crlf = src.find('\n').is_some_and(|at| src[..at].ends_with('\r'));
+        return match format_lf(&src.replace("\r\n", "\n")) {
+            Ok(text) if crlf => Ok(text.replace('\n', "\r\n")),
+            Ok(text) => Ok(text),
+            Err(mut diag) => {
+                diag.span = Span::new(with_carriage_returns(src, diag.span.start), with_carriage_returns(src, diag.span.end));
+                Err(diag)
+            }
+        };
+    }
+    format_lf(src)
+}
+
+/// Where `offset`, in `src` with each `\r\n` made `\n`, is in `src`.
+fn with_carriage_returns(src: &str, offset: usize) -> usize {
+    let mut removed = 0;
+    for (at, _) in src.match_indices("\r\n") {
+        if at - removed > offset {
+            break;
+        }
+        removed += 1;
+    }
+    offset + removed
+}
+
+fn format_lf(src: &str) -> Result<String, Diag> {
     let lexed = lex_full(src)?;
     let formatted = Formatter::new(src, &lexed).run();
     let again = lex_full(&formatted)
