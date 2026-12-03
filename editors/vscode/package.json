@@ -2,7 +2,7 @@
   "name": "rustim",
   "displayName": "Rustim",
   "description": "Rustim (.rim), an indentation-based syntax for Rust: highlighting, errors, formatting, hover, go to definition, completion and rename",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "publisher": "rustim",
   "license": "MIT",
   "repository": {

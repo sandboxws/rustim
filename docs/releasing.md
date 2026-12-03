@@ -1,7 +1,11 @@
 # Releasing Rustim
 
 What a release consists of, and the order to do it in. Nothing here runs by
-itself except step 3: a tag starts `.github/workflows/release.yml`.
+itself except step 3: a tag starts the release workflow.
+
+The workflows are switched off for now: they are in `.github/workflows-tmp`,
+where GitHub does not look. Move the directory back to `.github/workflows`
+to switch them on; steps 2 and 3 need them.
 
 ## Names
 
@@ -18,8 +22,11 @@ itself except step 3: a tag starts `.github/workflows/release.yml`.
 
 1. **Version.** Set `version` in the root `Cargo.toml` (`[workspace.package]`)
    and the `version` of the `rustim` dependency in `crates/rim/Cargo.toml`;
-   `version` in `editors/vscode/package.json` and `editors/zed/extension.toml`;
-   a section in `editors/vscode/CHANGELOG.md`. Commit.
+   `version` in `editors/vscode/package.json` (and `npm install` for its
+   lock file), `editors/zed/extension.toml` and
+   `editors/tree-sitter-rustim/tree-sitter.json`; the tag in the `url` of
+   `packaging/homebrew/rustim.rb`; a section in `editors/vscode/CHANGELOG.md`.
+   Commit.
 2. **Check.** CI is green on `main`. Locally:
    `cargo package -p rustim -p rustim-cli` builds both crates from their
    packages alone, as crates.io will.

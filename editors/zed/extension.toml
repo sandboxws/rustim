@@ -1,7 +1,7 @@
 id = "rustim"
 name = "Rustim"
 description = "Rustim: syntax highlighting, outline and brackets."
-version = "0.1.0"
+version = "1.0.0"
 schema_version = 1
 authors = ["The Rustim authors"]
 repository = "https://github.com/sandboxws/rustim"

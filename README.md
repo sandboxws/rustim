@@ -177,7 +177,7 @@ client for the server:
 
 ```
 cd editors/vscode && npm install
-ln -s "$(pwd)" ~/.vscode/extensions/rustim-0.1.0
+ln -s "$(pwd)" ~/.vscode/extensions/rustim-1.0.0
 ```
 
 `editors/tree-sitter-rustim` is a tree-sitter grammar for Neovim, Helix and

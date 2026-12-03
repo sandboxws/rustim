@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 builds `rim` for five platforms and makes a
+# Pushing a tag such as v1.0.0 builds `rim` for five platforms and makes a
 # GitHub release with the archives, their checksums, and the Homebrew
 # formula for that version. Publishing to crates.io, the VS Code
 # marketplace and Zed is done by hand: docs/releasing.md.

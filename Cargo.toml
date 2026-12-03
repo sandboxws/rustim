@@ -4,7 +4,7 @@ members = ["crates/rustim", "crates/rim", "crates/rustim-wasm", "editors/tree-si
 exclude = ["examples"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 # Let chains, which the compiler uses, are stable from 1.88.
 rust-version = "1.88"

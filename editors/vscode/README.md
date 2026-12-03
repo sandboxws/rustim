@@ -18,7 +18,7 @@ The language server is part of `rim`, so install that first
 ```
 cd editors/vscode
 npm install
-ln -s "$(pwd)" ~/.vscode/extensions/rustim-0.1.0
+ln -s "$(pwd)" ~/.vscode/extensions/rustim-1.0.0
 ```
 
 and reload VS Code. `npm install` fetches the one dependency, the library VS
@@ -26,7 +26,7 @@ Code extensions use to talk to a language server. To build an installable
 package instead:
 
 ```
-cd editors/vscode && npm install && npx @vscode/vsce package && code --install-extension rustim-0.1.0.vsix
+cd editors/vscode && npm install && npx @vscode/vsce package && code --install-extension rustim-1.0.0.vsix
 ```
 
 ## Settings

@@ -4,7 +4,7 @@
 class Rustim < Formula
   desc "Indentation-based syntax for Rust, and the rim tool that builds it"
   homepage "https://github.com/sandboxws/rustim"
-  url "https://github.com/sandboxws/rustim/archive/refs/tags/v0.1.0.tar.gz"
+  url "https://github.com/sandboxws/rustim/archive/refs/tags/v1.0.0.tar.gz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   license "MIT"
   head "https://github.com/sandboxws/rustim.git", branch: "main"
