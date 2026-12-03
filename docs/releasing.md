@@ -3,12 +3,6 @@
 What a release consists of, and the order to do it in. Nothing here runs by
 itself except step 3: a tag starts the release workflow.
 
-The workflows are switched off for now: they are in `.github/workflows-tmp`,
-where GitHub does not look. Step 3 needs `release.yml` back in
-`.github/workflows`. `ci.yml` can stay off: step 2 runs its checks, but
-only on this machine's platform, where CI also runs them on Linux, macOS
-and Windows.
-
 The repository must be public from step 3 on: Homebrew downloads the
 release's source archive, Zed fetches the grammar, and crates.io and the
 marketplace link to it.
@@ -37,6 +31,7 @@ marketplace link to it.
    `cargo test -p rustim-cli --test release` checks that all of these
    agree, and that each package has the `LICENSE`. Commit.
 2. **Check.**
+   - CI is green on `main`: it runs the tests on Linux, macOS and Windows.
    - `cargo test --workspace` and
      `cargo clippy --workspace --all-targets -- -D warnings`, and the
      optimized speed and fuzz tests of the README.

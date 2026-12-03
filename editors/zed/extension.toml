@@ -3,7 +3,7 @@ name = "Rustim"
 description = "Rustim: syntax highlighting, outline and brackets."
 version = "1.0.0"
 schema_version = 1
-authors = ["The Rustim authors"]
+authors = ["Ahmed Elhossaini"]
 repository = "https://github.com/sandboxws/rustim"
 
 # `rev` is the commit of the grammar to build: a full hash, because the
