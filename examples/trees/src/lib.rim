@@ -46,8 +46,8 @@
 //!
 //! 1. Pick a function and read its documentation.
 //! 2. Delete its body and rebuild it. Reopen the Steps only when stuck.
-//! 3. Run its tests: `rim test -- max_depth` runs the tests whose name
-//!    contains `max_depth`, and `rim test` runs them all.
+//! 3. Run its tests: `rim test max_depth` runs the tests whose name contains
+//!    `max_depth`, and `rim test` runs them all.
 //! 4. Restore the original with `git checkout -- <file>`.
 //!
 //! `rim run` prints the demo of every module. The tree modules use `TreeNode`

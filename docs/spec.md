@@ -542,6 +542,14 @@ test "taking too much fails"
 All `test` blocks of a module are collected into a `#[cfg(test)]` child
 module that imports everything from its parent. `rim test` runs them.
 
+Each test is a function named after its string: `test "taking too much
+fails"` is `fn taking_too_much_fails`, which is the name `rim test` prints
+and filters on. When that name is also the name of something the module
+defines or imports, `_test` is added, because a function of the test
+module with that name would hide it from the test: `test "take"` in a
+module with a function `take` is `fn take_test`, and the test can call
+`take`. A name that two tests share gets a `_` on the second.
+
 ## 7. Statements and expressions
 
 Unchanged from Rust: `let`, `let mut`, `let ... else`, `if let`, `while let`,
@@ -969,7 +977,7 @@ declared in `Cargo.toml` exactly as in Rust, and every crate works.
 | `rim run <file.rim> [-- args]` | run a single-file program |
 | `rim build [--release]` | build |
 | `rim check` | report errors without producing a binary |
-| `rim test [-- args]` | run `test` blocks and any other Rust tests |
+| `rim test [testname] [-- args]` | run `test` blocks and any other Rust tests, as `cargo test` does: a test name runs only the tests whose name contains it, cargo's options such as `--release` or `--lib` go before `--`, and the test runner's after it |
 | `rim bench [-- args]` | run the benchmarks |
 | `rim clippy [-- args]` | lint with Clippy: `rim clippy -- -D warnings` |
 | `rim doc [--open] [--no-deps]` | build the documentation |
@@ -1732,14 +1740,14 @@ rule of one grammar that the other does not have, fails them.
 | `function_modifiers` | [interop.rim:15](../tests/golden/interop.rim#L15) |
 | `extern_modifier` | [interop.rim:15](../tests/golden/interop.rim#L15) |
 | `function_item` | [expressions.rim:3](../tests/golden/expressions.rim#L3) |
-| `operator_name` | [items.rim:120](../tests/golden/items.rim#L120) |
+| `operator_name` | [items.rim:131](../tests/golden/items.rim#L131) |
 | `parameters` | [expressions.rim:3](../tests/golden/expressions.rim#L3) |
 | `self_parameter` | [interop.rim:24](../tests/golden/interop.rim#L24) |
 | `parameter` | [expressions.rim:24](../tests/golden/expressions.rim#L24) |
 | `variadic_parameter` | [interop.rim:15](../tests/golden/interop.rim#L15) |
 | `type_parameters` | [interop.rim:15](../tests/golden/interop.rim#L15) |
 | `type_parameter` | [interop.rim:15](../tests/golden/interop.rim#L15) |
-| `const_parameter` | [items.rim:110](../tests/golden/items.rim#L110) |
+| `const_parameter` | [items.rim:121](../tests/golden/items.rim#L121) |
 | `where_clause` | [items.rim:42](../tests/golden/items.rim#L42) |
 | `where_predicate` | [items.rim:42](../tests/golden/items.rim#L42) |
 | `bounds` | [interop.rim:29](../tests/golden/interop.rim#L29) |
@@ -1807,7 +1815,7 @@ rule of one grammar that the other does not have, fails them.
 | `return_expression` | [expressions.rim:85](../tests/golden/expressions.rim#L85) |
 | `break_expression` | [expressions.rim:70](../tests/golden/expressions.rim#L70) |
 | `continue_expression` | [expressions.rim:76](../tests/golden/expressions.rim#L76) |
-| `assignment_expression` | [items.rim:163](../tests/golden/items.rim#L163) |
+| `assignment_expression` | [items.rim:174](../tests/golden/items.rim#L174) |
 | `compound_assignment_expression` | [expressions.rim:29](../tests/golden/expressions.rim#L29) |
 | `range_expression` | [expressions.rim:39](../tests/golden/expressions.rim#L39) |
 | `binary_expression` | [expressions.rim:25](../tests/golden/expressions.rim#L25) |

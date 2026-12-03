@@ -120,7 +120,7 @@ In a workspace, `-p <name>` and `--workspace` choose packages as in cargo.
 | `rim new <name> [--lib]` | create a project |
 | `rim run`, `rim build`, `rim check` | as in cargo |
 | `rim run <file.rim>` | run a single-file program |
-| `rim test`, `rim bench` | run `test` blocks, and benchmarks |
+| `rim test [name]`, `rim bench` | run `test` blocks (those whose name contains `name`), and benchmarks |
 | `rim clippy`, `rim doc` | lint, and build the documentation |
 | `rim cargo <command>` | any other cargo command: `rim cargo add serde` |
 | `rim publish` | publish the package as plain Rust |

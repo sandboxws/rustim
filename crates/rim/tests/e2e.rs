@@ -123,6 +123,27 @@ fn the_tests_of_a_library_example_pass() {
     assert!(!stderr(&out).contains("warning"), "{}", stderr(&out));
 }
 
+/// `rim test` takes what `cargo test` takes: a test name, cargo's options
+/// before `--`, and the test runner's after it.
+#[test]
+fn rim_test_takes_the_arguments_of_cargo_test() {
+    let dir = root().join("examples/trees");
+    let ran = |args: &[&str]| {
+        let mut all = vec!["test", "--path", path_str(&dir)];
+        all.extend(args);
+        let out = rim(&all);
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        stdout(&out)
+    };
+    for args in [&["max_depth"][..], &["--", "max_depth"], &["--lib", "max_depth", "--", "--exact", "practice_dfs::rim_tests::max_depth_counts_the_nodes_of_the_longest_path"]] {
+        assert!(ran(args).contains("1 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out"), "{args:?}");
+    }
+    assert!(!ran(&["--no-run"]).contains("passed"));
+    let out = rim(&["test", "--path", path_str(&dir), "--no-such-option"]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("--no-such-option"), "{}", stderr(&out));
+}
+
 #[test]
 fn a_panic_is_reported_at_the_rim_line() {
     let dir = root().join("tests/fixtures/panics");

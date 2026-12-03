@@ -89,11 +89,16 @@ enum Cmd {
         #[command(flatten)]
         scope: Scope,
     },
-    /// Run the project's tests
+    /// Run the project's tests, as `cargo test` does: `rim test [TESTNAME] [-- ARGS]`
     Test {
         #[command(flatten)]
         scope: Scope,
-        /// Arguments for the test runner, after `--`
+        /// Run only the tests whose name contains TESTNAME. Options of
+        /// `cargo test`, such as `--release`, `--lib` or `--no-fail-fast`,
+        /// can go here too
+        #[arg(value_name = "TESTNAME", allow_hyphen_values = true)]
+        cargo: Vec<String>,
+        /// Arguments for the test runner, after `--`: `rim test -- --nocapture`
         #[arg(last = true)]
         args: Vec<String>,
     },
@@ -231,17 +236,25 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             let exe = pick_executable(&result, wanted, bin.is_some())?;
             Ok(relay::run(Command::new(&exe).args(&args), &project, false)? as u8)
         }
-        Cmd::Test { scope, args } => {
+        Cmd::Test { scope, cargo, args } => {
             let Some(project) = generate(&scope.path)? else { return Ok(1) };
+            // The build is a run of its own, so that rustc's messages are
+            // shown in Rustim spelling. It takes cargo's options as given,
+            // so that the tests that run next are the ones it built.
             let mut build_args = vec!["test".to_string(), "--no-run".to_string()];
             build_args.extend(scope.cargo_args());
+            build_args.extend(cargo.iter().filter(|a| *a != "--no-run").cloned());
             let ok = run_cargo(&project, &build_args)?.is_some();
             project::sync_lock(&project);
-            if !ok {
-                return Ok(1);
+            if !ok || cargo.iter().any(|a| a == "--no-run") {
+                return Ok(if ok { 0 } else { 1 });
             }
-            let mut cargo_args = vec!["test".to_string(), "--quiet".to_string()];
+            let mut cargo_args = vec!["test".to_string()];
+            if !cargo.iter().any(|a| a == "-v" || a == "--verbose" || a.starts_with("-vv")) {
+                cargo_args.push("--quiet".into());
+            }
             cargo_args.extend(scope.cargo_args());
+            cargo_args.extend(cargo);
             cargo_args.push("--".into());
             // The test runner writes to a pipe here, and would drop its colors.
             if std::io::IsTerminal::is_terminal(&std::io::stdout())

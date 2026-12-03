@@ -241,6 +241,48 @@ fn is_operator_fn(item: &Item) -> bool {
     matches!(&item.kind, ItemKind::Fn(f) if OPERATOR_NAMES.contains(&f.name.as_str()))
 }
 
+/// The names that a list of items defines or imports in its module.
+fn module_names(items: &[Item]) -> Vec<String> {
+    fn imported(tree: &UseTree, parent: Option<&String>, out: &mut Vec<String>) {
+        match tree {
+            UseTree::Path { segments, alias } => {
+                let last = match segments.as_slice() {
+                    [.., parent, last] if last == "self" => Some(parent),
+                    [only] if only == "self" => parent,
+                    [.., last] => Some(last),
+                    [] => None,
+                };
+                out.extend(alias.as_ref().or(last).cloned());
+            }
+            UseTree::Group { segments, children } => {
+                let parent = segments.last().or(parent);
+                for child in children {
+                    imported(child, parent, out);
+                }
+            }
+            UseTree::Glob { .. } => {}
+        }
+    }
+    let mut out = Vec::new();
+    for item in items {
+        match &item.kind {
+            ItemKind::Use(tree) => imported(tree, None, &mut out),
+            ItemKind::Mod { name, .. }
+            | ItemKind::TypeAlias { name, .. }
+            | ItemKind::Const { name, .. }
+            | ItemKind::Static { name, .. } => out.push(name.clone()),
+            ItemKind::ExternCrate { name, alias } => out.push(alias.as_ref().unwrap_or(name).clone()),
+            ItemKind::Extern { items, .. } => out.extend(module_names(items)),
+            ItemKind::Fn(decl) => out.push(decl.name.clone()),
+            ItemKind::Struct(decl) => out.push(decl.name.clone()),
+            ItemKind::Enum(decl) => out.push(decl.name.clone()),
+            ItemKind::Trait(decl) => out.push(decl.name.clone()),
+            ItemKind::Impl(_) | ItemKind::Test { .. } | ItemKind::RawRust(_) | ItemKind::Macro(_) => {}
+        }
+    }
+    out
+}
+
 fn slug(name: &str) -> String {
     let mut s = String::new();
     for c in name.chars() {
@@ -515,9 +557,15 @@ impl Emitter {
         self.w("#[allow(unused_imports)]");
         self.nl();
         self.w("use super::*;");
+        // A test named like something of its module would hide it from
+        // the tests, which see the module through `use super::*`.
+        let taken = module_names(items);
         let mut used: Vec<String> = Vec::new();
         for (name, body, span, (lo, hi)) in tests {
             let mut fn_name = slug(name);
+            if taken.contains(&fn_name) {
+                fn_name.push_str("_test");
+            }
             while used.contains(&fn_name) {
                 fn_name.push('_');
             }

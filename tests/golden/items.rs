@@ -96,6 +96,10 @@ pub mod inner {
         fn helper_returns_one() {
             assert_eq!(helper(), 1);
         }
+        #[test]
+        fn helper_test() {
+            assert_eq!(helper(), 1);
+        }
     }
 }
 /// Loud strings.
@@ -267,5 +271,13 @@ mod rim_tests {
     #[test]
     fn limit_is_ten_() {
         assert!(LIMIT > 9, "limit was {LIMIT}");
+    }
+    #[test]
+    fn aid_test() {
+        assert_eq!(aid(), 1);
+    }
+    #[test]
+    fn io_test() {
+        assert!(io::stdout().flush().is_ok());
     }
 }
