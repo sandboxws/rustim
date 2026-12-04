@@ -311,12 +311,32 @@ fn is_operand(tok: Option<&Tok>) -> bool {
     }
 }
 
+/// A lifetime in Rustim: without its apostrophe, except `'_`, which keeps it.
+fn lifetime_text(name: &str) -> String {
+    if name == "_" { "'_".to_string() } else { name.to_string() }
+}
+
+/// The index of the token before `at` that is not white space.
+fn before(seq: &[Tok], at: usize) -> Option<usize> {
+    (0..at).rev().find(|&j| !matches!(seq[j], Space(_)))
+}
+
+/// Whether the type at `seq[at]` is what a function pointer returns:
+/// `fn(u8) -> T`. Rustim reads `fn(u8) -> T ! E` as a `Result` of the
+/// pointer, so a `Result` there is put in parentheses.
+fn returned_by_fn_pointer(seq: &[Tok], at: usize) -> bool {
+    let Some(arrow) = before(seq, at).filter(|&j| is_punct(seq.get(j), "->")) else { return false };
+    let Some(params) = before(seq, arrow).filter(|&j| matches!(seq.get(j), Some(Group('(', _)))) else { return false };
+    before(seq, params).is_some_and(|j| is_ident(seq.get(j), "fn"))
+}
+
 /// Whether a `|` after `prev` begins a closure rather than an or-pattern.
 fn starts_closure(prev: Option<&Tok>) -> bool {
     match prev {
         None => true,
         Some(Ident(name)) => matches!(name.as_str(), "move" | "return" | "async"),
-        Some(Punct(p)) => matches!(p.as_str(), "," | "=" | "=>"),
+        // The `|` that ends a closure's parameters: `|x| |y| x + y`.
+        Some(Punct(p)) => matches!(p.as_str(), "," | "=" | "=>" | "|"),
         _ => false,
     }
 }
@@ -335,6 +355,9 @@ impl Writer {
         // Set after `fn`: the next parenthesized group is its parameters.
         let mut params_next = false;
         let mut in_fn = false;
+        // `fn name(...)`, rather than rustc's `fn(u8) -> u8 {name}`, the
+        // type of a function, whose braces hold its name and are no body.
+        let mut fn_named = false;
         while i < seq.len() {
             let tok = &seq[i];
             let mut used = 1;
@@ -344,10 +367,13 @@ impl Writer {
                     i += 1;
                     continue;
                 }
-                Lifetime(name) => self.out.push_str(name),
+                Lifetime(name) => self.out.push_str(&lifetime_text(name)),
                 Lit(s) => self.out.push_str(s),
                 Ident(name) => {
-                    in_fn |= name == "fn";
+                    if name == "fn" {
+                        in_fn = true;
+                        fn_named = matches!(seq.get(skip_space(seq, i + 1)), Some(Ident(_)));
+                    }
                     used = self.ident(seq, i, name, prev, &mut params_next);
                 }
                 Punct(p) => used = self.punct(seq, i, p, prev, top),
@@ -355,15 +381,24 @@ impl Writer {
                     '<' if matches!(prev, Some(Ident(_))) || is_punct(prev, "::") || seq.len() == 1 => {
                         self.wrapped('[', inner, ']', false)
                     }
-                    // `<T as Trait>::Name` is `(T as Trait).Name`.
-                    '<' => self.wrapped('(', inner, ')', false),
+                    // `<T as Trait>::Name` is `(T as Trait).Name`, and
+                    // `<[u8]>::len` is `([u8])::len`: after the
+                    // parentheses `.` is a path only when `T` is a name.
+                    '<' => {
+                        self.wrapped('(', inner, ')', false);
+                        if is_punct(seq.get(i + 1), "::") && !matches!(seq.get(i + 2), Some(Group('<', _))) {
+                            let ty = inner.iter().position(|t| is_ident(Some(t), "as")).map_or(&inner[..], |at| &inner[..at]);
+                            self.out.push_str(if matches!(trimmed(ty), [Ident(_)]) { "." } else { "::" });
+                            used = 2;
+                        }
+                    }
                     '(' => {
                         self.wrapped('(', inner, ')', params_next);
                         params_next = false;
                     }
                     '[' => self.wrapped('[', inner, ']', false),
                     // `fn f() { body }` on one line is `fn f() = body`.
-                    _ if in_fn && skip_space(seq, i + 1) >= seq.len() && !raw(inner).contains('\n') => {
+                    _ if in_fn && fn_named && skip_space(seq, i + 1) >= seq.len() && !raw(inner).contains('\n') => {
                         let body = self.sub(inner);
                         if !body.is_empty() {
                             self.out.push_str(&format!("= {body}"));
@@ -418,8 +453,8 @@ impl Writer {
         self.out.push_str(&match (by_ref, mutable, lifetime) {
             (true, false, None) => "self".to_string(),
             (true, true, None) => "mut self".to_string(),
-            (true, false, Some(l)) => format!("self: &{l} Self"),
-            (true, true, Some(l)) => format!("self: &{l} mut Self"),
+            (true, false, Some(l)) => format!("self: &{} Self", lifetime_text(&l)),
+            (true, true, Some(l)) => format!("self: &{} mut Self", lifetime_text(&l)),
             (false, false, _) => "own self".to_string(),
             (false, true, _) => "own mut self".to_string(),
         });
@@ -431,11 +466,11 @@ impl Writer {
         // `std::option::Option<T>` is the same `Option`.
         for (module, ty) in [("option", "Option"), ("result", "Result")] {
             if !in_path && std_prefix(seq, i, module, ty) {
-                return 4 + self.sugar(seq, i + 4, ty, prev);
+                return 4 + self.sugar(seq, i, i + 4, ty, prev);
             }
         }
         if !in_path && (name == "Option" || name == "Result") && matches!(seq.get(i + 1), Some(Group('<', _))) {
-            return self.sugar(seq, i, name, prev);
+            return self.sugar(seq, i, i, name, prev);
         }
         // `name!(...)`: the built-in macros are called without the `!`.
         if is_punct(seq.get(i + 1), "!") && !matches!(seq.get(i + 2), Some(Ident(_) | Lit(_))) {
@@ -468,9 +503,10 @@ impl Writer {
         1
     }
 
-    /// `Option<T>` as `T?`, and `Result<T, E>` as `T ! E`. `seq[i]` is the
-    /// name and `seq[i + 1]` its arguments. Returns how many tokens were used.
-    fn sugar(&mut self, seq: &[Tok], i: usize, name: &str, prev: Option<&Tok>) -> usize {
+    /// `Option<T>` as `T?`, and `Result<T, E>` as `T ! E`. The type starts at
+    /// `seq[start]`, `seq[i]` is the name and `seq[i + 1]` its arguments.
+    /// Returns how many tokens were used.
+    fn sugar(&mut self, seq: &[Tok], start: usize, i: usize, name: &str, prev: Option<&Tok>) -> usize {
         let Some(Group('<', args)) = seq.get(i + 1) else { unreachable!("checked by the caller") };
         let parts = split_commas(args);
         let side = |part: &[Tok]| {
@@ -497,7 +533,8 @@ impl Writer {
         };
         let tight_after = matches!(after, Some(Punct(p)) if matches!(p.as_str(), "::" | "." | ":" | "+" | "?"))
             || is_ident(after, "as");
-        if tight_before || tight_after || (name == "Result" && is_punct(after, "!")) {
+        let fn_return = name == "Result" && returned_by_fn_pointer(seq, start);
+        if tight_before || tight_after || fn_return || (name == "Result" && is_punct(after, "!")) {
             self.out.push_str(&format!("({text})"));
         } else {
             self.out.push_str(&text);
@@ -510,6 +547,8 @@ impl Writer {
         match p {
             // `parse::<i32>()` is `parse[i32]()`.
             "::" if matches!(next, Some(Group('<', _))) => {}
+            // A path from the root: `::std::mem::swap` is `::std.mem.swap`.
+            "::" if !matches!(prev, Some(Ident(_) | Group(..) | Lifetime(_))) && !is_punct(prev, ">") => self.out.push_str("::"),
             "::" => self.out.push('.'),
             // `#[derive(Debug)]` is `@derive(Debug)`.
             "#" => {
@@ -535,7 +574,11 @@ impl Writer {
                 }
             }
             // A prefix `!` is `not`. On its own it is the never type.
-            "!" if matches!(next, Some(Ident(_) | Group(..) | Lit(_))) && !is_operand(prev) => self.out.push_str("not "),
+            "!" if (matches!(next, Some(Ident(_) | Group(..) | Lit(_))) || matches!(next, Some(Punct(q)) if matches!(q.as_str(), "!" | "*" | "-" | "&")))
+                && !is_operand(prev) =>
+            {
+                self.out.push_str("not ")
+            }
             // The arrow of a match arm.
             "=>" => self.out.push_str("->"),
             ";" if top && skip_space(seq, i + 1) >= seq.len() => {}
@@ -747,6 +790,44 @@ pub fn markdown(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each of these was respelled into something that means another thing
+    /// in Rustim, or is no Rustim at all.
+    #[test]
+    fn spellings_that_keep_their_meaning() {
+        let cases = [
+            // `fn() -> u8 ! E` is a `Result` of the pointer.
+            ("fn() -> Result<u8, E>", "fn() -> (u8 ! E)"),
+            ("Vec<unsafe fn(u8) -> Result<u8, E>>", "Vec[unsafe fn(u8) -> (u8 ! E)]"),
+            ("fn parse(s: &str) -> Result<u8, E>", "fn parse(s: &str) -> u8 ! E"),
+            ("Box<dyn Fn() -> Result<u8, E>>", "Box[dyn Fn() -> u8 ! E]"),
+            ("fn() -> Option<u8>", "fn() -> u8?"),
+            // rustc's type of a function names it in braces: no body.
+            ("fn(&str) -> Result<u8, E> {parse}", "fn(&str) -> (u8 ! E) {parse}"),
+            ("fn(u8) -> u8 {std::convert::identity::<u8>}", "fn(u8) -> u8 {std.convert.identity[u8]}"),
+            ("fn double(n: u8) -> u8 { n * 2 }", "fn double(n: u8) -> u8 = n * 2"),
+            // `'_` keeps its apostrophe.
+            ("&'_ str", "&'_ str"),
+            ("Formatter<'_>", "Formatter['_]"),
+            ("Box<dyn Iterator<Item = u8> + '_>", "Box[dyn Iterator[Item = u8] + '_]"),
+            // A path from the root keeps its `::`.
+            ("::std::mem::swap", "::std.mem.swap"),
+            ("&::core::fmt::Arguments<'_>", "&::core.fmt.Arguments['_]"),
+            // After `(T)`, `.` is a path only when `T` is a name.
+            ("<[u8]>::len(x)", "([u8])::len(x)"),
+            ("<Vec<u8> as Default>::default()", "(Vec[u8] as Default)::default()"),
+            ("<T as Trait>::Item", "(T as Trait).Item"),
+            // Expressions respelled whole.
+            ("|x| |y| x + y", "x => y => x + y"),
+            ("|x| move || x", "x => move () => x"),
+            ("!!x", "not not x"),
+            ("!*flag", "not *flag"),
+        ];
+        for (rust, rim) in cases {
+            assert_eq!(code(rust), rim, "{rust}");
+        }
+        assert_eq!(message("an explicit `'_` lifetime bound"), "an explicit `'_` lifetime bound");
+    }
 
     #[test]
     fn types() {

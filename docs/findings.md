@@ -24,10 +24,10 @@ order of importance.
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
 | [I: rim import](#i-rim-import) | 6 | 6 | 0 |
-| [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
+| [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 6 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **79** | **12** |
+| **All** | **91** | **85** | **6** |
 
 ## S: wrong without a word, or loses files
 
@@ -878,7 +878,7 @@ crossbeam `atomic_cell.rs:69`, paste `tests/test_doc.rs:28`).
 
 ### P1. A function pointer that returns a `Result` changes its meaning
 
-- [ ] open
+- [x] fixed: *Respell six things in rustc's messages so they keep their meaning*
 
 `fn() -> Result<u8, E>` becomes `fn() -> u8 ! E`, which Rustim reads as
 `Result<fn() -> u8, E>`. It should be `fn() -> (u8 ! E)`. Cause: `sugar` in
@@ -886,14 +886,14 @@ crossbeam `atomic_cell.rs:69`, paste `tests/test_doc.rs:28`).
 
 ### P2. rustc's notation for a function item becomes a body
 
-- [ ] open
+- [x] fixed: *Respell six things in rustc's messages so they keep their meaning*
 
 `fn(&str) -> Result<u8, E> {parse}` becomes `fn(&str) -> u8 ! E = parse`
 (`respell.rs` around line 366).
 
 ### P3. `'_` loses its apostrophe
 
-- [ ] open
+- [x] fixed: *Respell six things in rustc's messages so they keep their meaning*
 
 `&'_ str` becomes `&_ str`, which does not parse, and the words "explicit
 `'_` lifetime bound" become "explicit `_` lifetime bound". Spec 5: `'_`
@@ -901,20 +901,20 @@ keeps its apostrophe. Cause: `respell.rs` around line 347.
 
 ### P4. A leading `::` becomes `.`
 
-- [ ] open
+- [x] fixed: *Respell six things in rustc's messages so they keep their meaning*
 
 `::std::mem::swap` becomes `.std.mem.swap`; spec 3 keeps it:
 `::std.mem.swap` (`respell.rs` around line 513).
 
 ### P5. `<[u8]>::len(x)` becomes `([u8]).len(x)`
 
-- [ ] open
+- [x] fixed: *Respell six things in rustc's messages so they keep their meaning*
 
 That is a method call on an array. Spec 7 writes `([u8])::len(x)`.
 
 ### P6. Expressions respelled by half
 
-- [ ] open
+- [x] fixed: *Respell six things in rustc's messages so they keep their meaning*
 
 `|x| |y| x + y` becomes `x => |y| x + y`, and `!!x` becomes `!not x`.
 
