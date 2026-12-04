@@ -72,7 +72,9 @@ enum Ctx {
     /// which a block keyword (`match`, `if`, a loop, ...) was last seen in the
     /// current element, if that keyword can still open an indented block.
     /// `then_form` is set once `if ... then` was used, whose `else` does not.
-    Bracket { opener: Option<usize>, then_form: bool },
+    /// `before_if` is what `opener` was before the last `if`, which `then`
+    /// puts back: in `match if c then a else b`, the `match` opens a block.
+    Bracket { opener: Option<usize>, then_form: bool, before_if: Option<usize> },
 }
 
 const PUNCTS: &[&str] = &[
@@ -925,7 +927,7 @@ impl<'a> Lexer<'a> {
             if rest.starts_with(p) {
                 let end = start + p.len();
                 match *p {
-                    "(" | "[" | "{" => self.ctx.push(Ctx::Bracket { opener: None, then_form: false }),
+                    "(" | "[" | "{" => self.ctx.push(Ctx::Bracket { opener: None, then_form: false, before_if: None }),
                     ")" | "]" | "}" => {
                         // Close any closure bodies opened inside this bracket.
                         loop {
@@ -950,9 +952,10 @@ impl<'a> Lexer<'a> {
                     }
                     "," => {
                         // A comma ends the element a block keyword belonged to.
-                        if let Some(Ctx::Bracket { opener, then_form }) = self.ctx.last_mut() {
+                        if let Some(Ctx::Bracket { opener, then_form, before_if }) = self.ctx.last_mut() {
                             *opener = None;
                             *then_form = false;
+                            *before_if = None;
                         }
                     }
                     _ => {}
@@ -984,20 +987,23 @@ impl<'a> Lexer<'a> {
             return;
         }
         let line = self.line_indent;
-        let Some(Ctx::Bracket { opener, then_form }) = self.ctx.last_mut() else { return };
+        let Some(Ctx::Bracket { opener, then_form, before_if }) = self.ctx.last_mut() else { return };
         match word {
             "match" | "while" | "loop" | "unsafe" | "do" | "async" => *opener = Some(line),
             // `for[a]` is a higher-ranked bound, not a loop.
             "for" if next != Some(b'[') => *opener = Some(line),
             "if" => {
+                *before_if = *opener;
                 *opener = Some(line);
                 *then_form = false;
             }
+            // `if c then a else b` opens no block of its own, but what came
+            // before it may.
             "then" => {
-                *opener = None;
+                *opener = before_if.take();
                 *then_form = true;
             }
-            "else" => *opener = if *then_form { None } else { Some(line) },
+            "else" if !*then_form => *opener = Some(line),
             _ => {}
         }
     }

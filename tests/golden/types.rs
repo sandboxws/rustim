@@ -183,3 +183,17 @@ pub fn local_union() -> u32 {
     let b = Bits { f: 1.0 };
     (unsafe { b.i }) + union
 }
+pub fn pick_arm(c: bool, a: u8, b: u8) -> u8 {
+    ident8(
+        match if c { a } else { b } {
+            0 => 10,
+            n => n,
+        },
+    )
+}
+fn ident8(x: u8) -> u8 {
+    x
+}
+pub fn then_in_vec(c: bool) -> Vec<u8> {
+    vec![if c { 1 } else { 2 }, 3]
+}

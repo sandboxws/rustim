@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 6 | 5 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 7 | 4 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **37** | **53** |
+| **All** | **90** | **38** | **52** |
 
 ## S: wrong without a word, or loses files
 
@@ -489,7 +489,7 @@ name.
 
 ### R6. `match` with an `if ... then ... else ...` head inside brackets
 
-- [ ] open
+- [x] fixed: *Let a match inside brackets take its arms after an if-then head*
 
 Inside brackets, `match if c then a else b` followed by deeper arms gives
 RIM0002 "expected indented match arms"; outside brackets it works. Cause:
