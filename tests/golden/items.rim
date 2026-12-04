@@ -233,3 +233,25 @@ struct Bag[T = u8, const N: usize = 4]
     fn default() -> Self = todo()
 
 pub fn take(b: Bag) -> u8 = *b.first()
+
+// The name of a test becomes a Rust name that is neither a keyword nor one
+// of its module's.
+fn pick() -> u8 = 1
+fn pick_test() -> u8 = 2
+
+test "match"
+  assert(true)
+test "Move"
+  assert(true)
+test "x²"
+  assert(true)
+test "٣ items"
+  assert(true)
+test r"raw name"
+  assert(true)
+test r#"a "quoted" one"#
+  assert(true)
+test "pick"
+  assert_eq(pick_test(), 2)
+test "pick_test"
+  assert_eq(pick(), 1)

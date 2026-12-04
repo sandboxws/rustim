@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 3 | 16 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 5 | 14 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 2 | 9 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **17** | **73** |
+| **All** | **90** | **19** | **71** |
 
 ## S: wrong without a word, or loses files
 
@@ -266,7 +266,7 @@ around lines 1381 and 1407).
 
 ### C4. A test's name can become something that is not a Rust identifier
 
-- [ ] open
+- [x] fixed: *Make every test name a Rust name that nothing else in its module has*
 
 `test "match"`, `"self"`, `"type"`, `"loop"`, `"Move"` give `fn match`,
 `fn self`, ...; `test "x²"` gives `fn x²` and `test "٣ items"` gives
@@ -278,7 +278,7 @@ trims the quotes of the raw text, prefix included.
 
 ### C5. The `_test` and `_` suffixes of test names are not checked again
 
-- [ ] open
+- [x] fixed: *Make every test name a Rust name that nothing else in its module has*
 
 In a module with `fn take` and `fn take_test`, `test "take"` becomes
 `fn take_test`, which hides the module's `take_test` from the tests. The

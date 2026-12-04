@@ -359,6 +359,12 @@ impl<T, const N: usize> Default for Bag<T, N> {
 pub fn take(b: Bag) -> u8 {
     *b.first()
 }
+fn pick() -> u8 {
+    1
+}
+fn pick_test() -> u8 {
+    2
+}
 #[cfg(test)]
 mod rim_tests {
     #[allow(unused_imports)]
@@ -385,5 +391,37 @@ mod rim_tests {
     #[test]
     fn slow_and_failing() {
         panic!("slow");
+    }
+    #[test]
+    fn test_match() {
+        assert!(true);
+    }
+    #[test]
+    fn test_move() {
+        assert!(true);
+    }
+    #[test]
+    fn x() {
+        assert!(true);
+    }
+    #[test]
+    fn items() {
+        assert!(true);
+    }
+    #[test]
+    fn raw_name() {
+        assert!(true);
+    }
+    #[test]
+    fn a_quoted_one() {
+        assert!(true);
+    }
+    #[test]
+    fn pick_test_() {
+        assert_eq!(pick_test(), 2);
+    }
+    #[test]
+    fn pick_test_test() {
+        assert_eq!(pick(), 1);
     }
 }

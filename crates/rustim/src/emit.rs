@@ -333,15 +333,26 @@ fn module_names(items: &[Item]) -> Vec<String> {
 fn slug(name: &str) -> String {
     let mut s = String::new();
     for c in name.chars() {
-        if c.is_alphanumeric() {
+        // Letters, and the digits 0 to 9: Rust takes other digits (`²`,
+        // `٣`) in no name, or not at the start of one.
+        if c.is_alphabetic() || c.is_ascii_digit() {
             s.extend(c.to_lowercase());
         } else if !s.ends_with('_') && !s.is_empty() {
             s.push('_');
         }
     }
     let s = s.trim_end_matches('_').to_string();
-    if s.is_empty() || s.chars().next().unwrap().is_ascii_digit() { format!("test_{s}") } else { s }
+    let starts_well = s.chars().next().is_some_and(char::is_alphabetic);
+    if !starts_well || RUST_KEYWORDS.contains(&s.as_str()) { format!("test_{s}") } else { s }
 }
+
+/// The words Rust reserves, in every edition: none of them names a function.
+const RUST_KEYWORDS: &[&str] = &[
+    "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in",
+    "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "static", "struct", "super",
+    "trait", "true", "type", "unsafe", "use", "where", "while", "async", "await", "dyn", "abstract", "become", "box",
+    "do", "final", "macro", "override", "priv", "typeof", "unsized", "virtual", "yield", "try", "gen",
+];
 
 impl Emitter {
     // ---- writing -------------------------------------------------------
@@ -619,7 +630,7 @@ impl Emitter {
             if taken.contains(&fn_name) {
                 fn_name.push_str("_test");
             }
-            while used.contains(&fn_name) {
+            while taken.contains(&fn_name) || used.contains(&fn_name) {
                 fn_name.push('_');
             }
             used.push(fn_name.clone());

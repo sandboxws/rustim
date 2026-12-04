@@ -311,13 +311,18 @@ static bool soft_keyword(TSLexer *lexer, const bool *valid, int32_t read) {
   enum TokenType found;
   switch (first) {
     case 't':
-      // `test "description"`.
+      // `test "description"`, or `test r"description"`.
       if (!valid[TEST_KW] || !starts_with_word(lexer, read ? "est" : "test")) {
         return false;
       }
       lexer->mark_end(lexer);
       spaces(lexer);
-      if (lexer->lookahead != '"') {
+      if (lexer->lookahead == 'r') {
+        lexer->advance(lexer, false);
+        if (lexer->lookahead != '"' && lexer->lookahead != '#') {
+          return false;
+        }
+      } else if (lexer->lookahead != '"') {
         return false;
       }
       found = TEST_KW;

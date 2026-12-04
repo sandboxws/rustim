@@ -160,7 +160,10 @@ impl Parser {
             "test" if matches!(self.peek_at(1), Tok::Str { .. }) => {
                 self.bump();
                 let Tok::Str { raw, .. } = self.bump().tok else { unreachable!() };
-                let name = raw.trim_matches('"').to_string();
+                // The text between the quotes: `r#"a"#` is named `a`.
+                let hashes = raw.strip_prefix('r').map_or(0, |r| r.len() - r.trim_start_matches('#').len());
+                let quoted = if raw.starts_with('r') { &raw[1 + hashes..raw.len() - hashes] } else { &raw[..] };
+                let name = quoted.strip_prefix('"').and_then(|q| q.strip_suffix('"')).unwrap_or(quoted).to_string();
                 self.body_depth += 1;
                 let body = self.block();
                 self.body_depth -= 1;
