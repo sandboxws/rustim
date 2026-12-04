@@ -260,6 +260,35 @@ fn a_comment_in_a_rust_block_does_not_end_it() {
     assert_eq!(rustim::compile(&formatted).unwrap().rust, rust, "{formatted}");
 }
 
+/// In a lazy comprehension, which is a closure, what belongs to an async
+/// block, a loop or a labeled block written in it is theirs. (The
+/// tree-sitter grammar does not read these yet: finding E3.)
+#[test]
+fn a_lazy_comprehension_leaves_its_inner_blocks_their_own() {
+    let src = "\
+async fn fetch_one(u: u8) -> u8 = u
+
+pub fn futures(urls: Vec[u8]) -> usize = (async move
+  fetch_one(u).await
+for u in urls).count()
+
+pub fn looped(xs: Vec[u8]) -> Vec[u8] = (loop
+  break x * 2
+for x in xs).collect()
+
+pub fn labelled(xs: Vec[u8]) -> Vec[u8] = (b: do
+  if x > 1
+    break b 1
+  2
+for x in xs).collect()
+";
+    let rust = rustim::compile(src).unwrap_or_else(|d| panic!("{}", d.message)).rust;
+    syn::parse_file(&rust).unwrap_or_else(|e| panic!("does not parse: {e}\n{rust}"));
+    // A loop outside the comprehension is still out of reach.
+    let (msg, _, _) = error("pub fn f(xs: Vec[u8])\n  outer: for _ in 0..1\n    let v: Vec[u8] = (if x > 1 then (break outer) else x for x in xs.clone()).collect()\n");
+    assert!(msg.contains("`break` cannot be used in a comprehension"), "{msg}");
+}
+
 fn error(src: &str) -> (String, usize, usize) {
     match rustim::compile(src) {
         Ok(out) => panic!("expected an error, got:\n{}", out.rust),

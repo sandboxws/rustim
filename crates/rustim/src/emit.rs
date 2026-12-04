@@ -45,6 +45,10 @@ struct Emitter {
     /// Set inside a comprehension, whose loop the author cannot see: a bare
     /// `break` or `continue` has nothing to refer to.
     in_hidden_loop: bool,
+    /// The loops and labeled blocks written inside the innermost
+    /// comprehension: their label, and whether it is a loop. A `break` that
+    /// refers to one of them belongs to it, and not to the comprehension.
+    inner_targets: Vec<(Option<String>, bool)>,
     /// The parameter names of the `.name` shorthand closures being emitted.
     it_names: Vec<String>,
     /// Every word of the source text, for choosing names it does not use.
@@ -92,6 +96,7 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         in_lazy: false,
         script_main: false,
         in_hidden_loop: false,
+        inner_targets: Vec::new(),
         it_names: Vec::new(),
         words: src
             .split(|c: char| !(c.is_alphanumeric() || c == '_'))
@@ -1104,10 +1109,25 @@ impl Emitter {
     }
 
     /// Run `f` inside a loop the author wrote, where `break` is theirs.
-    fn own_loop(&mut self, f: impl FnOnce(&mut Self)) {
+    fn own_loop(&mut self, label: &Option<String>, f: impl FnOnce(&mut Self)) {
         let hidden = std::mem::take(&mut self.in_hidden_loop);
+        self.inner_targets.push((label.clone(), true));
         f(self);
+        self.inner_targets.pop();
         self.in_hidden_loop = hidden;
+    }
+
+    /// Something that runs on its own later, a closure or an async block:
+    /// `?`, `.await`, `return` and `break` in it are its own.
+    fn own_body<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let lazy = std::mem::take(&mut self.in_lazy);
+        let hidden = std::mem::take(&mut self.in_hidden_loop);
+        let targets = std::mem::take(&mut self.inner_targets);
+        let r = f(self);
+        self.in_lazy = lazy;
+        self.in_hidden_loop = hidden;
+        self.inner_targets = targets;
+        r
     }
 
     fn check_lazy(&mut self, what: &str, span: Span) {
@@ -1120,8 +1140,12 @@ impl Emitter {
         }
     }
 
-    fn check_hidden_loop(&mut self, what: &str, labelled: bool, span: Span) {
-        if self.in_lazy || (self.in_hidden_loop && !labelled) {
+    fn check_hidden_loop(&mut self, what: &str, label: &Option<String>, span: Span) {
+        let inner = match label {
+            None => self.inner_targets.iter().any(|(_, is_loop)| *is_loop),
+            Some(l) => self.inner_targets.iter().any(|(target, _)| target.as_ref() == Some(l)),
+        };
+        if !inner && (self.in_lazy || (self.in_hidden_loop && label.is_none())) {
             self.errors.push(
                 Diag::new(format!("`{what}` cannot be used in a comprehension"), span)
                     .with_help("a comprehension has no loop to leave; filter with `if`, or write a `for` loop"),
@@ -1162,6 +1186,7 @@ impl Emitter {
         self.w("| ");
         let lazy = std::mem::replace(&mut self.in_lazy, true);
         let hidden = std::mem::replace(&mut self.in_hidden_loop, true);
+        let targets = std::mem::take(&mut self.inner_targets);
         if conds.is_empty() {
             self.no_cond(|s| s.expr(element, Ctx::Value));
         } else {
@@ -1173,6 +1198,7 @@ impl Emitter {
         }
         self.in_lazy = lazy;
         self.in_hidden_loop = hidden;
+        self.inner_targets = targets;
         self.scopes.pop();
         self.w(")");
     }
@@ -2555,13 +2581,13 @@ impl Emitter {
                 self.w("while ");
                 self.let_cond(cond);
                 self.w(" ");
-                self.own_loop(|s| s.block(body, Ctx::Unit));
+                self.own_loop(label, |s| s.block(body, Ctx::Unit));
                 self.scopes.pop();
             }
             ExprKind::Loop { label, body } => {
                 self.label(label);
                 self.w("loop ");
-                self.own_loop(|s| s.block(body, Ctx::Unit));
+                self.own_loop(label, |s| s.block(body, Ctx::Unit));
             }
             ExprKind::For { label, pat, iter, body } => {
                 self.label(label);
@@ -2572,7 +2598,7 @@ impl Emitter {
                 self.w(" ");
                 self.scopes.push();
                 self.scopes.declare_pattern(pat);
-                self.own_loop(|s| s.block(body, Ctx::Unit));
+                self.own_loop(label, |s| s.block(body, Ctx::Unit));
                 self.scopes.pop();
             }
             ExprKind::Block { prefix, block } => {
@@ -2582,14 +2608,20 @@ impl Emitter {
                 // `return` in an async block leaves the block.
                 let main = self.script_main && !is_async;
                 let outer = std::mem::replace(&mut self.script_main, main);
-                self.block(block, inner);
+                if is_async {
+                    self.own_body(|s| s.block(block, inner));
+                } else {
+                    self.block(block, inner);
+                }
                 self.script_main = outer;
             }
             ExprKind::LabeledBlock { label, block } => {
                 self.w("'");
                 self.w(label);
                 self.w(": ");
+                self.inner_targets.push((Some(label.clone()), false));
                 self.block(block, ctx);
+                self.inner_targets.pop();
             }
             ExprKind::Closure { prefix, params, ret, body } => {
                 self.w(prefix);
@@ -2639,7 +2671,7 @@ impl Emitter {
                 }
             }
             ExprKind::Break { label, value } => {
-                self.check_hidden_loop("break", label.is_some(), e.span);
+                self.check_hidden_loop("break", label, e.span);
                 self.w("break");
                 if let Some(l) = label {
                     self.w(" '");
@@ -2651,7 +2683,7 @@ impl Emitter {
                 }
             }
             ExprKind::Continue { label } => {
-                self.check_hidden_loop("continue", label.is_some(), e.span);
+                self.check_hidden_loop("continue", label, e.span);
                 self.w("continue");
                 if let Some(l) = label {
                     self.w(" '");

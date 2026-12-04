@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 8 | 3 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 9 | 2 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **39** | **51** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
+| **All** | **91** | **40** | **51** |
 
 ## S: wrong without a word, or loses files
 
@@ -515,7 +515,7 @@ Cause: `emit.rs` around line 2611.
 
 ### R9. False errors inside a lazy comprehension
 
-- [ ] open
+- [x] fixed: *Leave an async block, a loop or a labeled block in a lazy comprehension what is theirs*
 
 `(async move fetch(u).await for u in urls)` gives RIM0014, "`.await`
 cannot be used in a lazy comprehension", but the `.await` belongs to the
@@ -953,3 +953,21 @@ Enter indents after `if` but not after `if let ...`, `while let ...`,
 
 Spec 3: "Rustim reserves five words that Rust does not: `then`, `and`,
 `or`, `not` and `do`". Rust reserves `do`.
+
+### E3. The tree-sitter grammar does not read a block element in a comprehension
+
+- [ ] open
+
+*(Found while fixing R9.)*
+
+```
+pub fn looped(xs: Vec[u8]) -> Vec[u8] = (loop
+  break x * 2
+for x in xs).collect()
+```
+
+The compiler and the grammar of Appendix A take an element that opens an
+indented block (`loop`, `async move`, `b: do`), followed by its clauses on
+a line of its own; tree-sitter fails on the whole file. The external
+scanner does not go back into the brackets after the block's lines.
+`crates/rustim/tests/golden.rs` holds these cases instead of a golden file.
