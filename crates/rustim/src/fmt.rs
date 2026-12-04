@@ -811,17 +811,23 @@ fn wrap_long_lines(src: &str, original: &Lexed, mut text: String, mut lexed: Lex
     };
     let mut refused: std::collections::HashSet<String> = std::collections::HashSet::new();
     // Each round breaks a line once; a line that is still too wide is
-    // broken further in the next.
-    for _ in 0..12 {
+    // broken further in the next, until nothing changes, so that the result
+    // is formatted already. A line can need a break for each level it is
+    // nested, and the parser bounds that: the rounds are bounded with it.
+    for _ in 0..crate::depth::LIMIT {
         let edits = crate::wrap::edits(&text, &lexed, &refused);
         if edits.is_empty() {
             break;
         }
         let all: Vec<&crate::wrap::Edit> = edits.iter().collect();
         if let Some((tidy, tokens)) = accept(&crate::wrap::apply(&text, &all)) {
+            if tidy == text {
+                break;
+            }
             (text, lexed) = (tidy, tokens);
             continue;
         }
+        let (start, refusals) = (text.clone(), refused.len());
         // One of them changes the meaning. Take them one at a time, from
         // the bottom, so the line numbers above stay good.
         for edit in edits.iter().rev() {
@@ -832,6 +838,9 @@ fn wrap_long_lines(src: &str, original: &Lexed, mut text: String, mut lexed: Lex
                     refused.insert(line);
                 }
             }
+        }
+        if text == start && refused.len() == refusals {
+            break;
         }
     }
     text

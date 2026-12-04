@@ -370,3 +370,17 @@ fn the_never_type_keeps_its_space_before_an_equals_sign() {
     let src = "fn never() -> ! = panic(\"x\")\n\nfn main()\n  let f = () -> ! => panic(\"x\")\n  let g: fn() -> ! = never\n  let x: ! = never()\n  let ok = !true\n";
     assert_eq!(rustim::fmt::format(src).unwrap(), src);
 }
+
+/// A line nested more deeply than a dozen calls takes as many rounds of
+/// wrapping as it needs, so that formatting it again changes nothing.
+#[test]
+fn deeply_nested_calls_are_wrapped_in_one_go() {
+    let mut expr = format!("compute({})", (0..8).map(|i| format!("argument_number_{i}")).collect::<Vec<_>>().join(", "));
+    for d in 0..14 {
+        expr = format!("wrap{d}({expr}, extra_value_{d})");
+    }
+    let src = format!("fn main()\n  let total = {expr}\n");
+    let once = rustim::fmt::format(&src).unwrap();
+    assert!(once.lines().all(|l| l.len() <= 100), "{once}");
+    assert_eq!(rustim::fmt::format(&once).unwrap(), once);
+}

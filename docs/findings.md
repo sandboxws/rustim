@@ -25,9 +25,9 @@ order of importance.
 | [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
 | [I: rim import](#i-rim-import) | 6 | 6 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 6 | 0 |
-| [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
+| [F: rim fmt](#f-rim-fmt) | 3 | 1 | 2 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **85** | **6** |
+| **All** | **91** | **86** | **5** |
 
 ## S: wrong without a word, or loses files
 
@@ -922,7 +922,7 @@ That is a method call on an array. Spec 7 writes `([u8])::len(x)`.
 
 ### F1. Not idempotent on deeply nested calls
 
-- [ ] open
+- [x] fixed: *Wrap long lines in rim fmt until nothing changes*
 
 Twelve nested calls around a long one need a second `rim fmt`: the rounds
 of wrapping stop at 12 (`fmt.rs` around line 766).
