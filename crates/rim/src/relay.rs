@@ -19,6 +19,7 @@ fn copy(mut from: impl Read, mut to: impl Write, project: &Project, messages: bo
     let mut chunk = [0u8; 8192];
     // Whether the start of `pending` is the rest of a line passed on in part.
     let mut mid_line = false;
+    let names = project.file_names();
     loop {
         let n = match from.read(&mut chunk) {
             Ok(0) | Err(_) => break,
@@ -38,7 +39,7 @@ fn copy(mut from: impl Read, mut to: impl Write, project: &Project, messages: bo
         write(&mut to, &kept, project);
         pending.drain(..whole);
         let message = messages && !mid_line && (pending.starts_with(MESSAGE) || MESSAGE.starts_with(&pending));
-        if !pending.is_empty() && !message && !pending.windows(3).any(|w| w == b".rs") {
+        if !pending.is_empty() && !message && !may_hold_position(&pending, &names) {
             write(&mut to, &pending, project);
             pending.clear();
             mid_line = true;
@@ -49,6 +50,24 @@ fn copy(mut from: impl Read, mut to: impl Write, project: &Project, messages: bo
         write(&mut to, &pending, project);
     }
     let _ = to.flush();
+}
+
+/// Whether the part of a line read so far may hold a position in a
+/// generated file, or the start of one, since a read can end anywhere: in
+/// `src/main.r`, or in `src/ma`. A prompt or a row of progress dots does not.
+fn may_hold_position(text: &[u8], names: &[String]) -> bool {
+    if text.windows(3).any(|w| w == b".rs") {
+        return true;
+    }
+    let start = text
+        .iter()
+        .rposition(|c| c.is_ascii_whitespace() || matches!(c, b'(' | b'[' | b'{' | b'\'' | b'"' | b'`' | b'@' | b'='))
+        .map_or(0, |i| i + 1);
+    let word = &text[start..];
+    // The name may come after the directories it is in.
+    (0..word.len())
+        .filter(|&i| i == 0 || matches!(word[i - 1], b'/' | b'\\'))
+        .any(|i| names.iter().any(|name| name.as_bytes().starts_with(&word[i..])))
 }
 
 fn write(to: &mut impl Write, bytes: &[u8], project: &Project) {
@@ -90,4 +109,71 @@ fn run_with(command: &mut Command, project: &Project, stdout: bool, messages: bo
     });
     let status = child.wait().map_err(|e| format!("{name} did not finish: {e}"))?;
     Ok(status.code().unwrap_or(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// Gives its text in the pieces it is given.
+    struct Pieces(Vec<&'static [u8]>);
+
+    impl Read for Pieces {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.0.is_empty() {
+                return Ok(0);
+            }
+            let piece = self.0.remove(0);
+            buf[..piece.len()].copy_from_slice(piece);
+            Ok(piece.len())
+        }
+    }
+
+    fn project() -> Project {
+        let src = "fn main()\n  panic(\"x\")\n";
+        let out = rustim::compile(src).unwrap();
+        Project {
+            root: PathBuf::new(),
+            shadow: std::env::temp_dir().join("rim-no-such-shadow"),
+            cwd: PathBuf::new(),
+            package: None,
+            files: vec![crate::project::Generated {
+                rs_rel: PathBuf::from("src/main.rs"),
+                package_dir: PathBuf::new(),
+                package: None,
+                display_path: "src/main.rim".into(),
+                rim_path: PathBuf::from("src/main.rim"),
+                source: src.into(),
+                rust: out.rust,
+                map: out.map,
+            }],
+            own_harness: false,
+        }
+    }
+
+    #[test]
+    fn a_position_split_between_reads_is_rewritten() {
+        let project = project();
+        let line = project.files[0].rust.lines().position(|l| l.contains("panic!")).unwrap() + 1;
+        let column = project.files[0].rust.lines().nth(line - 1).unwrap().find("panic!").unwrap() + 1;
+        let tail: &'static [u8] = format!("s:{line}:{column}\n").leak().as_bytes();
+        for head in [&b"at src/main.r"[..], b"at src/main.", b"at src/main"] {
+            let rest: &'static [u8] = if head.ends_with(b".r") {
+                tail
+            } else if head.ends_with(b".") {
+                format!("r{}", std::str::from_utf8(tail).unwrap()).leak().as_bytes()
+            } else {
+                format!(".r{}", std::str::from_utf8(tail).unwrap()).leak().as_bytes()
+            };
+            let mut out = Vec::new();
+            copy(Pieces(vec![head, rest]), &mut out, &project, false);
+            assert_eq!(String::from_utf8(out).unwrap(), "at src/main.rim:2:3\n", "{:?}", std::str::from_utf8(head));
+        }
+        // Progress dots and a prompt are passed on as they come.
+        let names = project.file_names();
+        assert!(!may_hold_position(b"....", &names));
+        assert!(!may_hold_position(b"Your name: ", &names));
+        assert!(may_hold_position(b"at /home/me/proj/target/rim/src/ma", &names));
+    }
 }

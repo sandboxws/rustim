@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 14 | 12 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 15 | 11 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **61** | **30** |
+| **All** | **91** | **62** | **29** |
 
 ## S: wrong without a word, or loses files
 
@@ -729,7 +729,7 @@ the lock only when it exists (`project.rs` around line 656), then
 
 ### T15. The relay misses rewrites across its 8 KB reads *(not re-checked)*
 
-- [ ] open
+- [x] fixed: *Hold back a line cut inside the name of a generated file*
 
 A program that writes 50,000 lines of `at src/main.rs:2:1` at once had 60
 left unmapped. Cause: `relay.rs` around line 25 lets out a partial line

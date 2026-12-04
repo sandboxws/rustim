@@ -84,6 +84,19 @@ impl Project {
 }
 
 impl Project {
+    /// The names the generated files go by in what a program prints: from
+    /// the shadow root, and from their package's directory.
+    pub fn file_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for g in &self.files {
+            names.push(path_text(&g.rs_rel));
+            if let Ok(in_package) = g.rs_rel.strip_prefix(&g.package_dir) {
+                names.push(path_text(in_package));
+            }
+        }
+        names
+    }
+
     /// rustc names some things by where they are, as in
     /// `{closure@src/main.rs:3:13: 3:16}`. Rewrite such positions in
     /// generated files as positions in the `.rim` files.
