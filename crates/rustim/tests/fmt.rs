@@ -362,3 +362,11 @@ fn a_byte_order_mark_is_kept_and_not_read() {
     assert!(rust.starts_with("fn main()"), "{rust}");
     assert_eq!(rustim::fmt::format(src).unwrap(), "\u{feff}fn main()\n  let x = 1\n  println(\"{x}\")\n");
 }
+
+/// `!` with nothing after it is the never type, which is not joined to the
+/// `=` or `=>` after it (that would read `!=`).
+#[test]
+fn the_never_type_keeps_its_space_before_an_equals_sign() {
+    let src = "fn never() -> ! = panic(\"x\")\n\nfn main()\n  let f = () -> ! => panic(\"x\")\n  let g: fn() -> ! = never\n  let x: ! = never()\n  let ok = !true\n";
+    assert_eq!(rustim::fmt::format(src).unwrap(), src);
+}

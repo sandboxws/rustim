@@ -444,6 +444,22 @@ impl<'a> Formatter<'a> {
                         _ => {}
                     }
                     let mut prefix = matches!(tok, Tok::Punct("-" | "*" | "&" | "!" | "?")) && !prev_operand;
+                    // `-> !` and `: !` before `=`, `=>`, `,` or the end of
+                    // the line: the never type, which has no operand.
+                    if matches!(tok, Tok::Punct("!"))
+                        && matches!(
+                            lexed.toks.get(index + 1).map(|t| &t.tok),
+                            None | Some(
+                                Tok::Punct("=" | "=>" | "," | ")" | "]" | "}" | ";" | "{")
+                                    | Tok::Newline
+                                    | Tok::Indent
+                                    | Tok::Dedent
+                                    | Tok::Eof
+                            )
+                        )
+                    {
+                        prefix = false;
+                    }
                     // `break label *x` and `break a * b` look alike without
                     // knowing the labels, so here the author's spacing decides.
                     if matches!(tok, Tok::Punct("-" | "*" | "&"))
