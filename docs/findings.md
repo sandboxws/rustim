@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 23 | 3 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 24 | 2 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **70** | **21** |
+| **All** | **91** | **71** | **20** |
 
 ## S: wrong without a word, or loses files
 
@@ -795,7 +795,7 @@ exits 134 (`relay.rs` around line 61).
 
 ### T24. A malformed JSON message stops `rim lsp` *(not re-checked)*
 
-- [ ] open
+- [x] fixed: *Answer a message that is not JSON with a parse error and go on*
 
 It exits 1; JSON-RPC answers -32700 (parse error) and goes on.
 

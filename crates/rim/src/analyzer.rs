@@ -17,7 +17,7 @@ use std::thread;
 
 use serde_json::{Value, json};
 
-use crate::lsp::{Compiled, OpenFiles, offset, path_to_uri, range, read_message, uri_to_path, write_message};
+use crate::lsp::{Compiled, OpenFiles, offset, path_to_uri, range, read_frame, uri_to_path, write_message};
 use crate::project::Layout;
 
 /// Who waits for an answer, and whether they want to be told of an error.
@@ -63,8 +63,10 @@ impl Analyzer {
         let reader = analyzer.clone();
         thread::spawn(move || {
             let mut input = BufReader::new(stdout);
-            while let Ok(Some(message)) = read_message(&mut input) {
-                reader.receive(&message);
+            while let Ok(Some(body)) = read_frame(&mut input) {
+                if let Ok(message) = serde_json::from_slice(&body) {
+                    reader.receive(&message);
+                }
             }
             // Nothing more will come: let everyone who is waiting give up.
             reader.pending.lock().unwrap().clear();

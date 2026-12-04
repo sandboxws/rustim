@@ -488,3 +488,23 @@ fn a_single_file_program_is_read_as_one() {
     editor.stop();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A message that is not JSON is answered with a parse error, and the
+/// server goes on to the next one.
+#[test]
+fn a_message_that_is_not_json_is_answered_and_passed_over() {
+    let mut editor = Editor::start(&["--no-rust-analyzer"]);
+    let body = "{\"jsonrpc\": \"2.0\", \"id\": 99, \"method\": ";
+    write!(editor.stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    editor.stdin.flush().unwrap();
+    let answer = loop {
+        let message = editor.incoming.recv_timeout(Duration::from_secs(60)).expect("an answer to the broken message");
+        if message.get("error").is_some() {
+            break message;
+        }
+    };
+    assert_eq!(answer["error"]["code"], -32700, "{answer}");
+    assert_eq!(answer["id"], Value::Null);
+    // The server is still there.
+    editor.stop();
+}

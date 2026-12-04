@@ -34,8 +34,10 @@ const CURSOR: &str = "rim_cursor_marker";
 
 // ---- the wire format ----
 
-/// Read one message: `Content-Length` header, blank line, JSON body.
-pub fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
+/// Read one message: `Content-Length` header, blank line, JSON body. The
+/// body is given as it is, to be parsed: a body that is not JSON can be
+/// passed over, as the next message is where its header says.
+pub fn read_frame(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     let mut length = None;
     loop {
         let mut line = String::new();
@@ -55,7 +57,7 @@ pub fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
     let length = length.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "message without Content-Length"))?;
     let mut body = vec![0; length];
     input.read_exact(&mut body)?;
-    serde_json::from_slice(&body).map(Some).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    Ok(Some(body))
 }
 
 pub fn write_message(out: &mut impl Write, message: &Value) -> io::Result<()> {
@@ -1236,21 +1238,34 @@ pub fn run(analyzer_command: Option<String>) -> Result<u8, String> {
         Server { shared, docs: HashMap::new(), checks, analyzers: HashMap::new(), analyzer_command, watches_files: false, shutdown: false };
     let mut input = BufReader::new(io::stdin().lock());
     loop {
-        match read_message(&mut input) {
-            Ok(Some(message)) => match report::guarded(|| server.handle(&message)) {
-                Ok(true) => {}
-                Ok(false) => break,
-                Err(why) => {
-                    // A request is answered all the same, so that the
-                    // editor does not wait for it.
-                    if let Some(id) = message.get("id").filter(|id| !id.is_null())
-                        && message.get("method").is_some()
-                    {
-                        server.shared.client.error(id, -32603, &why);
+        match read_frame(&mut input) {
+            Ok(Some(body)) => {
+                let message = match serde_json::from_slice::<Value>(&body) {
+                    Ok(message) => message,
+                    Err(e) => {
+                        // JSON-RPC answers with a parse error, to no
+                        // request in particular, and goes on.
+                        let why = format!("a message from the editor is not JSON: {e}");
+                        server.shared.client.error(&Value::Null, -32700, &why);
+                        server.shared.client.log(&why);
+                        continue;
                     }
-                    server.shared.client.log(&why);
+                };
+                match report::guarded(|| server.handle(&message)) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(why) => {
+                        // A request is answered all the same, so that the
+                        // editor does not wait for it.
+                        if let Some(id) = message.get("id").filter(|id| !id.is_null())
+                            && message.get("method").is_some()
+                        {
+                            server.shared.client.error(id, -32603, &why);
+                        }
+                        server.shared.client.log(&why);
+                    }
                 }
-            },
+            }
             Ok(None) => break,
             Err(e) => return Err(format!("cannot read from the editor: {e}")),
         }
