@@ -26,12 +26,16 @@ fn copy(mut from: impl Read, mut to: impl Write, project: &Project, messages: bo
         };
         pending.extend_from_slice(&chunk[..n]);
         let whole = pending.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        // Lines are rewritten together: a line of a backtrace is read with
+        // the one before it.
+        let mut kept = Vec::with_capacity(whole);
         for line in pending[..whole].split_inclusive(|&b| b == b'\n') {
             if !(messages && !mid_line && line.starts_with(MESSAGE)) {
-                write(&mut to, line, project);
+                kept.extend_from_slice(line);
             }
             mid_line = false;
         }
+        write(&mut to, &kept, project);
         pending.drain(..whole);
         let message = messages && !mid_line && (pending.starts_with(MESSAGE) || MESSAGE.starts_with(&pending));
         if !pending.is_empty() && !message && !pending.windows(3).any(|w| w == b".rs") {

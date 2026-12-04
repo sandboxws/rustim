@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 1 | 25 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 2 | 24 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **48** | **43** |
+| **All** | **91** | **49** | **42** |
 
 ## S: wrong without a word, or loses files
 
@@ -616,7 +616,7 @@ not merged either. Cause: `main.rs` around lines 239-301.
 
 ### T2. Backtrace frames in `rim test` and `rim bench` are not mapped
 
-- [ ] open
+- [x] fixed: *Map the frames of a test's backtrace, named from its package's directory*
 
 With `RUST_BACKTRACE=1`, the `panicked at src/lib.rim:7:13` line is mapped
 but the frames say `at ./src/lib.rs:14:21`. Spec 12 says backtraces are

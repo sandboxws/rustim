@@ -22,6 +22,10 @@ const EXTERNAL_DIR: &str = "path-deps";
 pub struct Generated {
     /// Path of the generated file relative to the shadow root, e.g. `src/main.rs`.
     pub rs_rel: PathBuf,
+    /// The directory of its package, relative to the shadow root, and the
+    /// package's name.
+    pub package_dir: PathBuf,
+    pub package: Option<String>,
     /// Path of the `.rim` file as shown to the user, relative to the project root.
     pub display_path: String,
     /// Where the `.rim` file is.
@@ -84,8 +88,18 @@ impl Project {
     /// `{closure@src/main.rs:3:13: 3:16}`. Rewrite such positions in
     /// generated files as positions in the `.rim` files.
     pub fn relocate(&self, text: &str) -> String {
-        let mut files: Vec<(String, &Generated)> = self.files.iter().map(|g| (path_text(&g.rs_rel), g)).collect();
-        files.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
+        // A file is named from the shadow root; and a test, which cargo runs
+        // in the directory of its package, names the files of that package
+        // from there in a backtrace: `at ./src/lib.rs:14:21`.
+        let mut files: Vec<(String, &Generated, bool)> = Vec::new();
+        for g in &self.files {
+            files.push((path_text(&g.rs_rel), g, false));
+            if let Ok(in_package) = g.rs_rel.strip_prefix(&g.package_dir) {
+                files.push((path_text(in_package), g, true));
+            }
+        }
+        files.sort_by_key(|(name, _, _)| std::cmp::Reverse(name.len()));
+        let same_name = |name: &str| files.iter().filter(|(n, _, in_package)| *in_package && n == name).count();
         let mut out = text.to_string();
         let in_path = |c: char| c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | '.' | '\\' | ':');
         // A backtrace names a file in full, or from the directory the
@@ -96,15 +110,33 @@ impl Project {
             let dir = if dir.is_absolute() { dir.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(dir) };
             shadow.is_some() && fs::canonicalize(dir).ok() == shadow
         };
-        for (name, g) in files {
+        for (name, g, in_package) in &files {
+            let (name, g) = (name.as_str(), *g);
             let mut from = 0;
-            while let Some(found) = out[from..].find(&name) {
+            while let Some(found) = out[from..].find(name) {
                 let mut at = from + found;
                 let end = at + name.len();
                 from = end;
                 let before = &out[..at];
                 let prefix = &before[before.trim_end_matches(in_path).len()..];
-                if !prefix.is_empty() {
+                if *in_package {
+                    // Several packages may have a `src/lib.rs`: the frame's
+                    // function, on the line before, names its crate.
+                    if !matches!(prefix, "./" | ".\\") {
+                        continue;
+                    }
+                    let frame = before[..before.trim_end().rfind('\n').unwrap_or(0)].rsplit('\n').next().unwrap_or("");
+                    let crate_name = frame_crate(frame);
+                    let ours = g.package.as_deref().map(|p| p.replace('-', "_"));
+                    let named = crate_name.is_some() && crate_name == ours;
+                    let others_named = files.iter().any(|(n, other, ip)| {
+                        *ip && n == name && other.package.as_deref().map(|p| p.replace('-', "_")) == crate_name
+                    });
+                    if !named && (same_name(name) > 1 || others_named) {
+                        continue;
+                    }
+                    at -= prefix.len();
+                } else if !prefix.is_empty() {
                     // Part of a longer path, which may be another file.
                     if !prefix.ends_with(['/', '\\']) || !leads_to_shadow(prefix) {
                         continue;
@@ -127,6 +159,19 @@ impl Project {
         }
         out
     }
+}
+
+/// The crate of the function a line of a backtrace names:
+/// `   3: app::rim_tests::adds` is in `app`, and so is
+/// `<app::Shape as core::fmt::Debug>::fmt`.
+fn frame_crate(line: &str) -> Option<String> {
+    let (number, function) = line.trim_start().split_once(": ")?;
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let function = function.trim_start_matches('<');
+    let name = &function[..function.find("::")?];
+    name.chars().all(|c| c.is_alphanumeric() || c == '_').then(|| name.to_string())
 }
 
 /// Parse `:line:column` at the start of `text`. Returns the position and
@@ -781,6 +826,8 @@ fn sources(
                 expected.insert(rs_rel.clone());
                 files.push(Generated {
                     rs_rel: unit.shadow_rel.join(rs_rel),
+                    package_dir: unit.shadow_rel.clone(),
+                    package: unit.name.clone(),
                     display_path: display,
                     rim_path: path.clone(),
                     source,
@@ -1123,11 +1170,58 @@ fn manifest(layout: &Layout, index: usize, shadow: &Path, eject: bool) -> Result
     Ok(doc.to_string())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    fn generated(package_dir: &str, package: &str, src: &str) -> Generated {
+        let out = rustim::compile(src).unwrap();
+        let dir = PathBuf::from(package_dir);
+        Generated {
+            rs_rel: dir.join("src/lib.rs"),
+            package_dir: dir.clone(),
+            package: Some(package.to_string()),
+            display_path: path_text(&dir.join("src/lib.rim")),
+            rim_path: dir.join("src/lib.rim"),
+            source: src.to_string(),
+            rust: out.rust,
+            map: out.map,
+        }
+    }
+
+    fn project(files: Vec<Generated>) -> Project {
+        let shadow = std::env::temp_dir().join("rim-no-such-shadow");
+        Project { root: PathBuf::new(), cwd: shadow.clone(), shadow, package: None, files, own_harness: false }
+    }
+
+    /// cargo runs a test in its package's directory, from where a backtrace
+    /// names the package's files: `./src/lib.rs`. Where two packages have
+    /// that file, the frame's crate says which.
+    #[test]
+    fn a_backtrace_of_a_test_names_files_from_its_package() {
+        let src = "pub fn f() -> u8\n  panic(\"x\")\n";
+        let rust = rustim::compile(src).unwrap().rust;
+        let line = rust.lines().position(|l| l.contains("panic!")).unwrap() + 1;
+        let column = rust.lines().nth(line - 1).unwrap().find("panic!").unwrap() + 1;
+        let frame = |krate: &str| format!("   2: {krate}::f\n             at ./src/lib.rs:{line}:{column}\n");
+
+        let two = project(vec![generated("crates/a", "a-lib", src), generated("crates/b", "b", src)]);
+        let text = format!("{}{}{}", frame("a_lib"), frame("b"), frame("c"));
+        let out = two.relocate(&text);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines[1].trim(), "at crates/a/src/lib.rim:2:3", "{out}");
+        assert_eq!(lines[3].trim(), "at crates/b/src/lib.rim:2:3", "{out}");
+        // A crate that is neither: which `src/lib.rs` it is cannot be told.
+        assert_eq!(lines[5].trim(), format!("at ./src/lib.rs:{line}:{column}"), "{out}");
+
+        // One package, at the shadow root: there is only one such file.
+        let one = project(vec![generated("", "t", src)]);
+        assert_eq!(one.relocate(&frame("t")).lines().nth(1).unwrap().trim(), "at src/lib.rim:2:3");
+        assert_eq!(one.relocate(&format!("panicked at src/lib.rs:{line}:{column}:")), "panicked at src/lib.rim:2:3:");
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_formatter_that_takes_too_long_is_stopped() {
         let mut slow = std::process::Command::new("sh");

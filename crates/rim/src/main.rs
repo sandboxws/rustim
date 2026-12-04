@@ -651,6 +651,8 @@ fn run_script(file: &Path, release: bool, args: &[String]) -> Result<u8, String>
         package: Some(name.clone()),
         files: vec![project::Generated {
             rs_rel: PathBuf::from("src/main.rs"),
+            package_dir: PathBuf::new(),
+            package: Some(name.clone()),
             display_path: display,
             rim_path,
             source,
