@@ -22,6 +22,28 @@ pub fn guarded<T>(work: impl FnOnce() -> T) -> Result<T, String> {
     })
 }
 
+thread_local!(static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// Print a panic's message as Rust does, but not for one that [`quietly`]
+/// catches.
+pub fn hook_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !QUIET.with(|quiet| quiet.get()) {
+            default(info)
+        }
+    }));
+}
+
+/// Run work that panics on some input, as a library may, and that has
+/// another way to go: the panic is `None`, and nothing is printed.
+pub fn quietly<T>(work: impl FnOnce() -> T) -> Option<T> {
+    let was = QUIET.with(|quiet| quiet.replace(true));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+    QUIET.with(|quiet| quiet.set(was));
+    result.ok()
+}
+
 struct Style {
     color: bool,
 }

@@ -774,3 +774,39 @@ fn import_writes_one_file_next_to_the_rust() {
     assert!(stdout(&out).contains("left as Rust"), "{}{}", stdout(&out), stderr(&out));
     assert!(!dir.join("broken.rim").exists());
 }
+
+/// A reader that stops early closes the pipe: the rest of the output is
+/// dropped, without a panic.
+#[test]
+fn rim_emit_into_a_closed_pipe_says_nothing() {
+    let dir = scratch("closed-pipe");
+    let file = dir.join("many.rim");
+    // More Rust than a pipe holds, so that a write meets the closed end.
+    fs::write(&file, (0..5000).map(|i| format!("pub fn f{i}() -> u32 = {i}\n")).collect::<String>()).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rim"))
+        .args(["emit", "--raw", path_str(&file)])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{:?}: {}", out.status, stderr(&out));
+    assert_eq!(stderr(&out), "");
+}
+
+/// prettyplease panics on what it does not know, and `rim emit` then
+/// prints the Rust as it is: the panic, caught, is not printed either.
+#[test]
+fn a_caught_panic_in_the_formatter_is_not_printed() {
+    let dir = scratch("quiet-panic");
+    let file = dir.join("statics.rim");
+    fs::write(&file, "unsafe extern \"C\"\n  safe static ANSWER: i32\n").unwrap();
+    // Without rustfmt, which knows `safe static`, prettyplease is used.
+    let empty = dir.join("no-tools");
+    fs::create_dir_all(&empty).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rim")).args(["emit", path_str(&file)]).env("PATH", &empty).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("safe static ANSWER: i32;"), "{}", stdout(&out));
+    assert_eq!(stderr(&out), "");
+}

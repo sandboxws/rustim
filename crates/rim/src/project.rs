@@ -590,7 +590,7 @@ pub fn prettify(rust: &str) -> String {
     }
     // The in-process formatter panics on the few constructs it does not know.
     match syn::parse_file(rust) {
-        Ok(file) => std::panic::catch_unwind(|| prettyplease::unparse(&file)).unwrap_or_else(|_| rust.to_string()),
+        Ok(file) => crate::report::quietly(|| prettyplease::unparse(&file)).unwrap_or_else(|| rust.to_string()),
         Err(_) => rust.to_string(),
     }
 }

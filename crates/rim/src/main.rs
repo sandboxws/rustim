@@ -16,6 +16,31 @@ use clap::{Parser, Subcommand};
 
 use project::Project;
 
+/// `print!` for what goes to stdout. A reader that stops early (`rim emit
+/// x | head`) closes the pipe, which is no fault of rim's: the rest of the
+/// output is dropped, and the work goes on.
+macro_rules! out {
+    ($($arg:tt)*) => { write_out(format_args!($($arg)*)) };
+}
+
+/// `println!` for what goes to stdout; see [`out!`].
+macro_rules! outln {
+    ($($arg:tt)*) => { write_out(format_args!("{}\n", format_args!($($arg)*))) };
+}
+
+fn write_out(args: std::fmt::Arguments) {
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    match stdout.write_fmt(args).and_then(|()| stdout.flush()) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+        Err(e) => {
+            eprintln!("error: cannot write the output: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
 #[derive(Parser)]
 #[command(name = "rim", version, about = "Rustim: an indentation-based syntax for Rust")]
 struct Cli {
@@ -200,6 +225,7 @@ enum Cmd {
 }
 
 fn main() -> ExitCode {
+    report::hook_panics();
     let cli = Cli::parse();
     // The parser limits how deeply a program may nest. The work is done
     // where there is room for that limit, also in a build without
@@ -314,18 +340,18 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
                     Ok(imported) => {
                         items += imported.items;
                         kept += imported.raw.len();
-                        println!("imported {}", shown.display());
+                        outln!("imported {}", shown.display());
                         for (line, why) in &imported.raw {
-                            println!("  line {line}: kept as Rust: {why}");
+                            outln!("  line {line}: kept as Rust: {why}");
                         }
                     }
                     Err(why) => {
                         failed += 1;
-                        println!("left as Rust {}: {why}", shown.display());
+                        outln!("left as Rust {}: {why}", shown.display());
                     }
                 }
             }
-            println!(
+            outln!(
                 "{} file(s), {items} item(s): {} written as Rustim, {kept} kept in `rust` blocks, {failed} file(s) left as Rust",
                 reports.len(),
                 items - kept
@@ -343,11 +369,11 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             match project::generate(&layout, &out, true, &mut print_syntax_error) {
                 Ok(project) => {
                     let packages = layout.units.iter().filter(|u| u.name.is_some()).count();
-                    println!("Wrote {} Rust file(s) to {}", project.files.len(), out.display());
+                    outln!("Wrote {} Rust file(s) to {}", project.files.len(), out.display());
                     if packages > 1 {
-                        println!("It is an ordinary Cargo workspace of {packages} packages: `cargo build` works there without Rustim.");
+                        outln!("It is an ordinary Cargo workspace of {packages} packages: `cargo build` works there without Rustim.");
                     } else {
-                        println!("It is an ordinary Cargo package: `cargo build` works there without Rustim.");
+                        outln!("It is an ordinary Cargo package: `cargo build` works there without Rustim.");
                     }
                     Ok(0)
                 }
@@ -368,10 +394,10 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
                     Ok(Ok(formatted)) => {
                         changed += 1;
                         if check {
-                            println!("would reformat {name}");
+                            outln!("would reformat {name}");
                         } else {
                             fs::write(file, formatted).map_err(|e| format!("cannot write {name}: {e}"))?;
-                            println!("formatted {name}");
+                            outln!("formatted {name}");
                         }
                     }
                     Ok(Err(diag)) => {
@@ -386,7 +412,7 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
                 }
             }
             if changed == 0 && failed == 0 {
-                println!("{} file(s) already formatted", files.len());
+                outln!("{} file(s) already formatted", files.len());
             }
             Ok(if failed > 0 || (check && changed > 0) { 1 } else { 0 })
         }
@@ -397,7 +423,7 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             let compiled = if script { rustim::compile_script(&source) } else { rustim::compile(&source) };
             match compiled {
                 Ok(output) => {
-                    print!("{}", if raw { output.rust } else { project::prettify(&output.rust) });
+                    out!("{}", if raw { output.rust } else { project::prettify(&output.rust) });
                     Ok(0)
                 }
                 Err(diag) => {
@@ -500,7 +526,7 @@ fn any_cargo(path: &Path, mut args: Vec<String>) -> Result<u8, String> {
             let before = project::manifests(&layout, &shadow);
             let code = cargo::passthrough(&project.cwd, &args)?;
             for file in project::carry_back(&layout, &shadow, &before)? {
-                println!("Updated {}", file.strip_prefix(&here).unwrap_or(&file).display());
+                outln!("Updated {}", file.strip_prefix(&here).unwrap_or(&file).display());
             }
             code
         }
@@ -673,7 +699,7 @@ fn listed(named: Vec<PathBuf>) -> Vec<PathBuf> {
 /// Print the page of an error code. rustc explains its own codes, in Rust.
 fn explain(code: &str) -> Result<u8, String> {
     if let Some(known) = rustim::codes::find(code) {
-        print!("{}", known.page);
+        out!("{}", known.page);
         return Ok(0);
     }
     let code = code.trim();
@@ -713,10 +739,10 @@ fn new_project(name: &str, lib: bool) -> Result<u8, String> {
             "src/lib.rim",
             "pub fn add(a: i64, b: i64) -> i64\n  a + b\n\ntest \"adds two numbers\"\n  assert_eq(add(2, 2), 4)\n".to_string(),
         )?;
-        println!("Created library `{name}`. Try: cd {name} && rim test");
+        outln!("Created library `{name}`. Try: cd {name} && rim test");
     } else {
         write("src/main.rim", "fn main()\n  println(\"Hello from Rustim!\")\n".to_string())?;
-        println!("Created program `{name}`. Try: cd {name} && rim run");
+        outln!("Created program `{name}`. Try: cd {name} && rim run");
     }
     Ok(0)
 }
