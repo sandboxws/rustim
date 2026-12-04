@@ -167,6 +167,22 @@ fn plain_comment(text: &str) -> String {
     if doc_line || doc_block { format!("{}{}", &text[..2], &text[3..]) } else { text.to_string() }
 }
 
+/// Generic parameters as an impl declares them: without defaults, which
+/// belong to the declaration of a type or trait only, and lifetimes first,
+/// as Rust wants them.
+fn impl_params<'p>(params: impl IntoIterator<Item = &'p GenericParam>) -> Vec<GenericParam> {
+    let mut params: Vec<GenericParam> = params.into_iter().cloned().collect();
+    params.sort_by_key(|p| !matches!(p, GenericParam::Lifetime { .. }));
+    for p in &mut params {
+        match p {
+            GenericParam::Type { default, .. } => *default = None,
+            GenericParam::Const { default, .. } => *default = None,
+            GenericParam::Lifetime { .. } => {}
+        }
+    }
+    params
+}
+
 /// The `cfg` attributes among these. A type's `cfg` is needed by the impls
 /// made from its body, and an extension trait's by its impl; its other
 /// attributes (`derive`, `repr`, docs) are the declaration's own.
@@ -840,18 +856,7 @@ impl Emitter {
         // An `unsafe trait` needs an `unsafe impl`.
         self.w(&t.qualifiers);
         self.w("impl");
-        let params: Vec<GenericParam> = t
-            .generics
-            .params
-            .iter()
-            .cloned()
-            .map(|p| match p {
-                // A default belongs to the declaration only.
-                GenericParam::Type { name, bounds, .. } => GenericParam::Type { name, bounds, default: None },
-                GenericParam::Const { name, ty, .. } => GenericParam::Const { name, ty, default: None },
-                p => p,
-            })
-            .collect();
+        let params = impl_params(&t.generics.params);
         self.generic_params(&params);
         self.w(" ");
         self.w(&t.name);
@@ -961,15 +966,7 @@ impl Emitter {
         };
 
         // The function's own generics move to the impl, where Rust wants them.
-        let mut params: Vec<GenericParam> = outer.params.iter().chain(&f.generics.params).cloned().collect();
-        params.sort_by_key(|p| !matches!(p, GenericParam::Lifetime { .. }));
-        for p in &mut params {
-            match p {
-                GenericParam::Type { default, .. } => *default = None,
-                GenericParam::Const { default, .. } => *default = None,
-                GenericParam::Lifetime { .. } => {}
-            }
-        }
+        let params = impl_params(outer.params.iter().chain(&f.generics.params));
         let preds: Vec<WherePred> = outer.where_preds.iter().chain(&f.generics.where_preds).cloned().collect();
 
         self.scopes.push();
@@ -1430,7 +1427,7 @@ impl Emitter {
             self.blank_line();
             self.impl_attrs(cfgs);
             self.w("impl");
-            self.generic_params(&generics.params);
+            self.generic_params(&impl_params(&generics.params));
             self.w(" ");
             self.w(name);
             self.params_as_args(&generics.params);
@@ -1457,10 +1454,7 @@ impl Emitter {
             let start = self.out.len();
             self.metas(&imp.docs);
             self.impl_attrs(cfgs);
-            // Lifetimes must come first in a Rust generics list.
-            let mut params: Vec<GenericParam> = generics.params.clone();
-            params.extend(imp.generics.params.iter().cloned());
-            params.sort_by_key(|p| !matches!(p, GenericParam::Lifetime { .. }));
+            let params = impl_params(generics.params.iter().chain(&imp.generics.params));
             let mut preds = generics.where_preds.clone();
             preds.extend(imp.generics.where_preds.iter().cloned());
             self.w(&imp.qualifiers);

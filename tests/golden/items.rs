@@ -343,6 +343,22 @@ impl core::ops::Sub<Mx> for Mx {
         Mx(0)
     }
 }
+struct Bag<T = u8, const N: usize = 4> {
+    items: [T; N],
+}
+impl<T, const N: usize> Bag<T, N> {
+    fn first(&self) -> &T {
+        &self.items[0]
+    }
+}
+impl<T, const N: usize> Default for Bag<T, N> {
+    fn default() -> Self {
+        todo!()
+    }
+}
+pub fn take(b: Bag) -> u8 {
+    *b.first()
+}
 #[cfg(test)]
 mod rim_tests {
     #[allow(unused_imports)]

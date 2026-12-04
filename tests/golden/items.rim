@@ -222,3 +222,14 @@ impl Mx
   fn get(self) -> u8 = self.0
   fn +(own self, o: Mx) -> Mx = Mx(0)
   fn -(own self, o: Mx) -> Mx = Mx(0)
+
+// Defaults of generic parameters are the declaration's, not the impls'.
+struct Bag[T = u8, const N: usize = 4]
+  items: [T; N]
+
+  fn first(self) -> &T = &self.items[0]
+
+  impl Default
+    fn default() -> Self = todo()
+
+pub fn take(b: Bag) -> u8 = *b.first()
