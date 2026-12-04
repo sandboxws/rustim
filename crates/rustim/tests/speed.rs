@@ -75,3 +75,20 @@ fn a_hundred_thousand_lines_in_under_a_second() {
     assert!(compiling < Duration::from_secs(1), "compiling {lines} lines took {compiling:?}");
     assert!(formatting < Duration::from_secs(1), "formatting {lines} lines took {formatting:?}");
 }
+
+/// A long list of strings in one bracket takes time in proportion to its
+/// length: whether a string is a format string is not found by looking
+/// back over the list for each one.
+#[test]
+fn many_strings_in_one_bracket_in_linear_time() {
+    let items = if cfg!(debug_assertions) { 2_000 } else { 20_000 };
+    let list = (0..items).map(|i| format!("\"s{i}\"")).collect::<Vec<_>>().join(", ");
+    let src = format!("pub const A: [&str; {items}] = [{list}]\npub fn f() = println(\"{{}}\", {list})\n");
+    let (took, rust) = best(&[src], |src| rustim::compile(src).unwrap().rust.len());
+    println!("{items} strings in {took:?}");
+    assert!(rust > 0);
+    if cfg!(debug_assertions) {
+        return;
+    }
+    assert!(took < Duration::from_millis(500), "{items} strings took {took:?}");
+}

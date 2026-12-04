@@ -21,13 +21,13 @@ order of importance.
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
-| [B: robustness](#b-robustness) | 5 | 2 | 3 |
+| [B: robustness](#b-robustness) | 5 | 3 | 2 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **44** | **47** |
+| **All** | **91** | **45** | **46** |
 
 ## S: wrong without a word, or loses files
 
@@ -577,7 +577,7 @@ way.
 
 ### B3. Many strings inside one bracket are read in quadratic time
 
-- [ ] open
+- [x] fixed: *Keep the open brackets while lexing, to find a format string's place at once*
 
 An array of 20,000 strings takes 9.3 s to translate; the same array of
 numbers takes 0.19 s. Cause: `in_format_position` in `lexer.rs` (around

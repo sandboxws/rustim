@@ -88,10 +88,22 @@ struct Lexer<'a> {
     b: &'a [u8],
     pos: usize,
     toks: Vec<Token>,
+    /// The brackets open after the tokens so far, innermost last.
+    open: Vec<OpenBracket>,
     ctx: Vec<Ctx>,
     line_indent: usize,
     comments: Vec<Comment>,
     raw_blocks: Vec<(usize, usize)>,
+}
+
+/// A bracket among the tokens that is not closed yet.
+struct OpenBracket {
+    /// The index of its token.
+    at: usize,
+    /// The commas directly inside it so far.
+    commas: usize,
+    /// Whether a line ended directly inside it.
+    broken: bool,
 }
 
 /// Everything the lexer learns about a file.
@@ -200,6 +212,7 @@ pub fn lex_full(src: &str) -> Result<Lexed, Diag> {
         // A byte order mark, which some editors write, is not text.
         pos: if src.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 },
         toks: Vec::new(),
+        open: Vec::new(),
         ctx: vec![Ctx::Block(0)],
         line_indent: 0,
         comments: Vec::new(),
@@ -232,6 +245,23 @@ fn is_ident_char(c: char) -> bool {
 
 impl<'a> Lexer<'a> {
     fn push(&mut self, tok: Tok, start: usize, end: usize) {
+        match &tok {
+            Tok::Punct("(" | "[" | "{") => self.open.push(OpenBracket { at: self.toks.len(), commas: 0, broken: false }),
+            Tok::Punct(")" | "]" | "}") => {
+                self.open.pop();
+            }
+            Tok::Punct(",") => {
+                if let Some(top) = self.open.last_mut() {
+                    top.commas += 1;
+                }
+            }
+            Tok::Newline | Tok::Indent | Tok::Dedent => {
+                if let Some(top) = self.open.last_mut() {
+                    top.broken = true;
+                }
+            }
+            _ => {}
+        }
         self.toks.push(Token { tok, span: Span::new(start, end) });
     }
 
@@ -731,32 +761,23 @@ impl<'a> Lexer<'a> {
         if !matches!(self.last_tok(), Some(Tok::Punct("(" | ","))) {
             return false;
         }
-        let mut commas = 0;
-        let mut depth = 0usize;
-        let mut i = self.toks.len();
-        while i > 0 {
-            i -= 1;
-            match &self.toks[i].tok {
-                Tok::Punct(")" | "]" | "}") => depth += 1,
-                Tok::Punct("(") if depth == 0 => {
-                    let Some(Tok::Ident(name)) = i.checked_sub(1).map(|k| &self.toks[k].tok) else {
-                        return false;
-                    };
-                    let method = match i.checked_sub(2).map(|k| &self.toks[k].tok) {
-                        Some(Tok::Punct("." | "::")) => true,
-                        Some(Tok::Ident(word)) => word == "fn",
-                        _ => false,
-                    };
-                    return !method && crate::resolve::format_arg_index(name) == Some(commas);
-                }
-                Tok::Punct("[" | "{") if depth == 0 => return false,
-                Tok::Punct("(" | "[" | "{") => depth -= 1,
-                Tok::Punct(",") if depth == 0 => commas += 1,
-                Tok::Newline | Tok::Indent | Tok::Dedent if depth == 0 => return false,
-                _ => {}
-            }
+        // The innermost open bracket, which is kept as the tokens are
+        // pushed: looking back for it, string after string, takes time.
+        let Some(&OpenBracket { at: i, commas, broken: false }) = self.open.last() else {
+            return false;
+        };
+        if !matches!(self.toks[i].tok, Tok::Punct("(")) {
+            return false;
         }
-        false
+        let Some(Tok::Ident(name)) = i.checked_sub(1).map(|k| &self.toks[k].tok) else {
+            return false;
+        };
+        let method = match i.checked_sub(2).map(|k| &self.toks[k].tok) {
+            Some(Tok::Punct("." | "::")) => true,
+            Some(Tok::Ident(word)) => word == "fn",
+            _ => false,
+        };
+        !method && crate::resolve::format_arg_index(name) == Some(commas)
     }
 
     fn char_end(&self, quote: usize) -> Result<usize, Diag> {
