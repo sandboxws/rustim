@@ -260,6 +260,15 @@ impl<'a> Cursor<'a> {
         self.text
     }
 }
+struct Shown {
+    n: u8,
+}
+/// Prints the number alone.
+impl std::fmt::Display for Shown {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}", self.n)
+    }
+}
 #[cfg(test)]
 mod rim_tests {
     #[allow(unused_imports)]

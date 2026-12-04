@@ -387,14 +387,16 @@ impl Parser {
     /// A method, constant, type alias or nested `impl Trait` inside a type body.
     fn member(&mut self, meta: Vec<Meta>, vis: String, start: Span) -> PResult<Member> {
         if self.at_kw("impl") || (self.at_kw("unsafe") && self.kw_at(1, "impl")) {
-            // A nested impl has nowhere to carry attributes or visibility, so
-            // reject them rather than drop them silently.
+            // A nested impl carries its doc comments, but has nowhere to
+            // carry attributes or visibility: they are rejected rather than
+            // dropped.
             if !vis.is_empty() || meta.iter().any(|m| matches!(m, Meta::Attr { .. })) {
                 return Err(Diag::new("a nested `impl` cannot have attributes or `pub`", start)
                     .with_help("write a top-level `impl Trait for Type` block instead"));
             }
             let q = self.qualifiers();
             let mut imp = self.impl_decl(q, true)?;
+            imp.docs = meta;
             imp.span = start.to(self.prev_span());
             return Ok(Member::TraitImpl(imp));
         }
@@ -627,7 +629,7 @@ impl Parser {
                 generics.where_preds = self.where_clause()?;
             }
             let items = self.item_block()?;
-            Ok(ImplDecl { qualifiers, generics, trait_, self_ty, items, span: start.to(self.prev_span()) })
+            Ok(ImplDecl { qualifiers, generics, trait_, self_ty, items, docs: Vec::new(), span: start.to(self.prev_span()) })
         })();
         self.lifetimes.pop();
         result

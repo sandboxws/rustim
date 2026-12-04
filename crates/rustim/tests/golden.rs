@@ -208,6 +208,11 @@ fn syntax_errors_have_positions() {
 
     let (msg, _, _) = error("fn f()\n  println(\"{1 +}\")\n");
     assert!(msg.contains("format string"), "{msg}");
+
+    // A nested `impl` has nowhere to carry an attribute.
+    let (msg, line, _) = error("struct P\n  x: u8\n\n  @cfg(unix)\n  impl Display\n    fn fmt(self, f: &mut Formatter) -> fmt.Result = Ok(())\n");
+    assert!(msg.contains("a nested `impl` cannot have attributes or `pub`"), "{msg}");
+    assert_eq!(line, 4);
 }
 
 #[test]

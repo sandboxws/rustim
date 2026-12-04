@@ -180,3 +180,10 @@ pub struct Cursor[a]
 @should_panic(expected = "slow")
 test "slow and failing"
   panic("slow")
+
+struct Shown
+  n: u8
+
+  /// Prints the number alone.
+  impl std.fmt.Display
+    fn fmt(self, f: &mut std.fmt.Formatter) -> std.fmt.Result = write(f, "{self.n}")

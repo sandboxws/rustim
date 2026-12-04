@@ -338,7 +338,7 @@ enum Shape
 
 This becomes the type definition, one inherent `impl` block and one
 `impl Trait for Type` block per nested `impl`, each with the type's generic
-parameters repeated for you.
+parameters repeated for you. Doc comments above a nested `impl` are its own.
 
 Top-level `impl Type` and `impl Trait for Type` blocks work as in Rust and are
 needed for blanket impls, for impls with extra bounds, and for impls that

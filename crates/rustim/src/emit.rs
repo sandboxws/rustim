@@ -1425,6 +1425,8 @@ impl Emitter {
             let Member::TraitImpl(imp) = m else { continue };
             self.blank_line();
             let start = self.out.len();
+            self.metas(&imp.docs);
+            self.fresh_line();
             // Lifetimes must come first in a Rust generics list.
             let mut params: Vec<GenericParam> = generics.params.clone();
             params.extend(imp.generics.params.iter().cloned());

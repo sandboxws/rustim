@@ -255,6 +255,9 @@ pub struct ImplDecl {
     /// The implementing type. `None` for an `impl Trait` nested in a type body.
     pub self_ty: Option<Type>,
     pub items: Vec<Item>,
+    /// The doc comments of an `impl Trait` nested in a type body. A
+    /// top-level impl has its own, with its other attributes.
+    pub docs: Vec<Meta>,
     pub span: Span,
 }
 
