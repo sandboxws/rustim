@@ -211,6 +211,13 @@ pub fn lex_full(src: &str) -> Result<Lexed, Diag> {
     Ok(Lexed { toks: lx.toks, comments: lx.comments, raw_blocks: lx.raw_blocks })
 }
 
+/// Words that Rust reserves and Rustim does not (Appendix A.2): names in
+/// Rustim, written `r#gen` in Rust.
+const RUST_RESERVED: &[&str] = &[
+    "abstract", "become", "box", "final", "gen", "macro", "override", "priv", "try", "typeof", "unsized", "virtual",
+    "yield",
+];
+
 fn is_ident_start(c: char) -> bool {
     c == '_' || c.is_alphabetic()
 }
@@ -795,7 +802,10 @@ impl<'a> Lexer<'a> {
                 return Ok(());
             }
             self.note_block_keyword(word, next);
-            self.push(Tok::Ident(word.to_string()), start, end);
+            // A name that Rust reserves and Rustim does not is a raw
+            // identifier in Rust.
+            let name = if RUST_RESERVED.contains(&word) { format!("r#{word}") } else { word.to_string() };
+            self.push(Tok::Ident(name), start, end);
             self.pos = end;
             return Ok(());
         }

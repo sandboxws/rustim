@@ -138,3 +138,15 @@ pub fn same(a: bool, b: bool, c: bool) -> bool {
 pub fn mixed(a: u8, b: u8, c: bool) -> bool {
     (a < b) == c
 }
+struct Generator {
+    r#gen: u8,
+    r#yield: u8,
+}
+fn add_reserved(r#gen: u8, r#try: u8) -> u8 {
+    r#gen + r#try
+}
+fn reserved_names() {
+    let m = Generator { r#gen: 1, r#yield: 2 };
+    let r#box = add_reserved(m.r#gen, m.r#yield);
+    println!("{box} {} {}", m.r#gen + 1, r#box);
+}

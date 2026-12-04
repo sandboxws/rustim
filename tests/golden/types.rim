@@ -110,3 +110,15 @@ pub fn shifted(x: u32, y: u8) -> u32 = x * y as u32 << 2
 pub fn le(x: u8, z: u32) -> bool = 1 + x as u32 <= z
 pub fn same(a: bool, b: bool, c: bool) -> bool = a == b == c
 pub fn mixed(a: u8, b: u8, c: bool) -> bool = a < b == c
+
+// Words that Rust reserves and Rustim does not are names, raw in Rust.
+struct Generator
+  gen: u8
+  yield: u8
+
+fn add_reserved(gen: u8, try: u8) -> u8 = gen + try
+
+fn reserved_names()
+  let m = Generator { gen: 1, yield: 2 }
+  let box = add_reserved(m.gen, m.yield)
+  println("{box} {m.gen + 1} {}", box)

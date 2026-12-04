@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 15 | 4 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 16 | 3 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 2 | 9 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **29** | **61** |
+| **All** | **90** | **30** | **60** |
 
 ## S: wrong without a word, or loses files
 
@@ -398,7 +398,7 @@ from the left, so this is `(a == b) == c`.
 
 ### C16. Words that Rust reserves and Rustim does not are not escaped
 
-- [ ] open
+- [x] fixed: *Write the names that Rust reserves as raw identifiers*
 
 `fn f(gen: u8, try: u8) -> u8 = gen + try` comes out as written: rustc
 says "found reserved keyword `gen`". The same for `yield`, `box`, `final`,
