@@ -987,13 +987,13 @@ declared in `Cargo.toml` exactly as in Rust, and every crate works.
 | Command | What it does |
 |---|---|
 | `rim new <name> [--lib]` | create a project |
-| `rim run [--release] [--bin <name>] [-- args]` | build and run |
+| `rim run [--release] [--bin <name> \| --example <name>] [--features <list>] [-- args]` | build and run; also `--all-features`, `--no-default-features`, `--profile`, `--target` |
 | `rim run <file.rim> [-- args]` | run a single-file program |
-| `rim build [--release]` | build |
-| `rim check` | report errors without producing a binary |
+| `rim build [--release] [cargo options]` | build; cargo's options such as `--features x`, `--example demo` or `--all-targets` are taken as `cargo build` takes them |
+| `rim check [cargo options]` | report errors without producing a binary |
 | `rim test [testname] [-- args]` | run `test` blocks and any other Rust tests, as `cargo test` does: a test name runs only the tests whose name contains it, cargo's options such as `--release` or `--lib` go before `--`, and the test runner's after it |
 | `rim bench [-- args]` | run the benchmarks |
-| `rim clippy [-- args]` | lint with Clippy: `rim clippy -- -D warnings` |
+| `rim clippy [cargo options] [-- args]` | lint with Clippy: `rim clippy --all-targets -- -D warnings` |
 | `rim doc [--open] [--no-deps]` | build the documentation |
 | `rim cargo <command> [args]` | run any other cargo command on the project |
 | `rim publish [args]` | publish the package as plain Rust |

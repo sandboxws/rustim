@@ -90,6 +90,10 @@ enum Cmd {
         release: bool,
         #[command(flatten)]
         scope: Scope,
+        /// Options of cargo, such as `--features x`, `--example demo`,
+        /// `--all-targets` or `--target wasm32-unknown-unknown`
+        #[arg(value_name = "CARGO_OPTIONS", allow_hyphen_values = true)]
+        cargo: Vec<String>,
     },
     /// Compile and run the project, or a single .rim file
     Run {
@@ -105,6 +109,24 @@ enum Cmd {
         /// Run the program with this name
         #[arg(long)]
         bin: Option<String>,
+        /// Run this example
+        #[arg(long, conflicts_with = "bin")]
+        example: Option<String>,
+        /// Features to turn on, as in cargo
+        #[arg(short = 'F', long, value_delimiter = ',')]
+        features: Vec<String>,
+        /// Turn on every feature
+        #[arg(long)]
+        all_features: bool,
+        /// Leave the default features off
+        #[arg(long)]
+        no_default_features: bool,
+        /// Build with this profile
+        #[arg(long, conflicts_with = "release")]
+        profile: Option<String>,
+        /// Build for this target triple
+        #[arg(long)]
+        target: Option<String>,
         /// Arguments for the program, after `--`
         #[arg(last = true)]
         args: Vec<String>,
@@ -113,6 +135,10 @@ enum Cmd {
     Check {
         #[command(flatten)]
         scope: Scope,
+        /// Options of cargo, such as `--features x`, `--example demo`,
+        /// `--all-targets` or `--target wasm32-unknown-unknown`
+        #[arg(value_name = "CARGO_OPTIONS", allow_hyphen_values = true)]
+        cargo: Vec<String>,
     },
     /// Run the project's tests, as `cargo test` does: `rim test [TESTNAME] [-- ARGS]`
     Test {
@@ -131,6 +157,10 @@ enum Cmd {
     Clippy {
         #[command(flatten)]
         scope: Scope,
+        /// Options of cargo, such as `--features x`, `--example demo`,
+        /// `--all-targets` or `--target wasm32-unknown-unknown`
+        #[arg(value_name = "CARGO_OPTIONS", allow_hyphen_values = true)]
+        cargo: Vec<String>,
         /// Arguments for Clippy, after `--`: `rim clippy -- -D warnings`
         #[arg(last = true)]
         args: Vec<String>,
@@ -242,24 +272,53 @@ fn main() -> ExitCode {
 fn dispatch(cmd: Cmd) -> Result<u8, String> {
     match cmd {
         Cmd::New { name, lib } => new_project(&name, lib),
-        Cmd::Build { release, scope } => {
-            let (_, ok) = build(&scope.path, "build", release, &scope.cargo_args())?;
+        Cmd::Build { release, mut scope, mut cargo } => {
+            take_path(&mut cargo, &mut scope.path);
+            let mut extra = scope.cargo_args();
+            extra.extend(cargo);
+            let (_, ok) = build(&scope.path, "build", release, &extra)?;
             Ok(if ok.is_some() { 0 } else { 1 })
         }
-        Cmd::Check { scope } => {
-            let (_, ok) = build(&scope.path, "check", false, &scope.cargo_args())?;
+        Cmd::Check { mut scope, mut cargo } => {
+            take_path(&mut cargo, &mut scope.path);
+            let mut extra = scope.cargo_args();
+            extra.extend(cargo);
+            let (_, ok) = build(&scope.path, "check", false, &extra)?;
             Ok(if ok.is_some() { 0 } else { 1 })
         }
         Cmd::Run { file: Some(file), release, args, .. } => run_script(&file, release, &args),
-        Cmd::Run { file: None, release, path, package, bin, args } => {
+        Cmd::Run {
+            file: None,
+            release,
+            path,
+            package,
+            bin,
+            example,
+            features,
+            all_features,
+            no_default_features,
+            profile,
+            target,
+            args,
+        } => {
             let mut extra = Vec::new();
-            if let Some(p) = &package {
-                extra.extend(["--package".to_string(), p.clone()]);
-            }
+            let mut option = |name: &str, value: Option<String>| {
+                if let Some(value) = value {
+                    extra.extend([name.to_string(), value]);
+                }
+            };
+            option("--package", package.clone());
+            option("--example", example.clone());
+            option("--features", (!features.is_empty()).then(|| features.join(",")));
+            option("--profile", profile);
+            option("--target", target);
+            extra.extend(all_features.then(|| "--all-features".to_string()));
+            extra.extend(no_default_features.then(|| "--no-default-features".to_string()));
             let (project, result) = build(&path, "build", release, &extra)?;
             let Some(result) = result else { return Ok(1) };
-            let default = if bin.is_none() { project::default_run(&project, package.as_deref()) } else { None };
-            let named = bin.as_deref().or(default.as_deref());
+            let chosen = bin.or(example);
+            let default = if chosen.is_none() { project::default_run(&project, package.as_deref()) } else { None };
+            let named = chosen.as_deref().or(default.as_deref());
             let wanted = named.or(package.as_deref()).or(project.package.as_deref());
             let exe = pick_executable(&result, wanted, named.is_some())?;
             Ok(relay::run(Command::new(&exe).args(&args), &project, false)? as u8)
@@ -301,8 +360,10 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             cargo_args.extend(args);
             Ok(relay::run_tests(Command::new("cargo").args(&cargo_args).current_dir(&project.cwd), &project)? as u8)
         }
-        Cmd::Clippy { scope, args } => {
+        Cmd::Clippy { mut scope, mut cargo, args } => {
+            take_path(&mut cargo, &mut scope.path);
             let mut extra = scope.cargo_args();
+            extra.extend(cargo);
             if !args.is_empty() {
                 extra.push("--".into());
                 extra.extend(args);

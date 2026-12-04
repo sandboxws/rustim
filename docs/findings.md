@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 12 | 14 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 13 | 13 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **59** | **32** |
+| **All** | **91** | **60** | **31** |
 
 ## S: wrong without a word, or loses files
 
@@ -713,7 +713,7 @@ its own (`cargo.rs` around line 24).
 
 ### T13. `rim build`, `run`, `check` and `clippy` take none of cargo's other options
 
-- [ ] open
+- [x] fixed: *Take cargo's options in rim build, check, clippy and run*
 
 `--features`, `--example`, `--all-targets`, `--target` are refused ("unexpected
 argument"), where `rim test` takes cargo's options. Only `rim cargo build

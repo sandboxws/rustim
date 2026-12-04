@@ -1013,3 +1013,36 @@ fn rim_cargo_build_takes_a_message_format() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(stdout(&out).starts_with("{\"reason\":"), "{}", stdout(&out));
 }
+
+/// `rim build`, `check` and `clippy` take cargo's options, as `rim test`
+/// does, and `rim run` the common ones: features, an example, a profile.
+#[test]
+fn the_build_commands_take_cargo_options() {
+    let dir = scratch("cargo-options");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir_all(dir.join("examples")).unwrap();
+    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"options\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[features]\nloud = []\n").unwrap();
+    fs::write(
+        dir.join("src/main.rim"),
+        "@cfg(feature = \"loud\")\nfn word() -> &static str = \"LOUD\"\n\n@cfg(not(feature = \"loud\"))\nfn word() -> &static str = \"quiet\"\n\nfn main()\n  println(\"{}\", word())\n",
+    )
+    .unwrap();
+    fs::write(dir.join("examples/demo.rim"), "fn main()\n  println(\"example\")\n").unwrap();
+    let path = path_str(&dir);
+    for (args, printed) in [
+        (vec!["run", "--path", path], "quiet\n"),
+        (vec!["run", "--path", path, "--features", "loud"], "LOUD\n"),
+        (vec!["run", "--path", path, "--example", "demo"], "example\n"),
+    ] {
+        let out = rim(&args);
+        assert_eq!(stdout(&out), printed, "{args:?}: {}", stderr(&out));
+    }
+    for args in [
+        vec!["build", "--features", "loud", "--example", "demo", "--path", path],
+        vec!["check", "--all-targets", "--path", path],
+        vec!["clippy", "--all-targets", "--path", path],
+    ] {
+        let out = rim(&args);
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+    }
+}
