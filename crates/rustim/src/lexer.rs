@@ -194,7 +194,8 @@ pub fn lex_full(src: &str) -> Result<Lexed, Diag> {
     let mut lx = Lexer {
         src,
         b: src.as_bytes(),
-        pos: 0,
+        // A byte order mark, which some editors write, is not text.
+        pos: if src.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 },
         toks: Vec::new(),
         ctx: vec![Ctx::Block(0)],
         line_indent: 0,

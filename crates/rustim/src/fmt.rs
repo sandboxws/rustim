@@ -712,6 +712,14 @@ fn mismatch(src: &str, a: &Lexed, b: &Lexed) -> Option<Span> {
 /// Format Rustim source. The result has the same tokens and comments as the
 /// input, or an error is returned.
 pub fn format(src: &str) -> Result<String, Diag> {
+    // A byte order mark stays where it is, and the text after it is formatted.
+    if let Some(text) = src.strip_prefix('\u{feff}') {
+        let mark = '\u{feff}'.len_utf8();
+        return format(text).map(|out| format!("\u{feff}{out}")).map_err(|mut diag| {
+            diag.span = Span::new(diag.span.start + mark, diag.span.end + mark);
+            diag
+        });
+    }
     // A file with Windows line endings is formatted as if it had `\n`, and
     // keeps the line endings it had. rustc reads `\r\n` as `\n`, in strings
     // too, so this changes no program.

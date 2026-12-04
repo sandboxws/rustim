@@ -352,3 +352,13 @@ fn a_file_with_windows_line_endings_keeps_them() {
     assert!(diag.span.end <= bad.len() && bad.is_char_boundary(diag.span.start), "{diag:?}");
     assert_eq!(rustim::line_col(&bad.replace("\r\n", "\n"), format(&bad.replace("\r\n", "\n")).unwrap_err().span.start).0, line);
 }
+
+/// A byte order mark, which some editors on Windows write, is not text:
+/// the file compiles, and formatting keeps the mark.
+#[test]
+fn a_byte_order_mark_is_kept_and_not_read() {
+    let src = "\u{feff}fn main()\n    let x=1\n    println(\"{x}\")\n";
+    let rust = rustim::compile(src).unwrap().rust;
+    assert!(rust.starts_with("fn main()"), "{rust}");
+    assert_eq!(rustim::fmt::format(src).unwrap(), "\u{feff}fn main()\n  let x = 1\n  println(\"{x}\")\n");
+}
