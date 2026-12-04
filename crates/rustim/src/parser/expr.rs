@@ -307,14 +307,14 @@ impl Parser {
             if prec < min {
                 break;
             }
-            self.bump();
+            let op_span = self.bump().span;
             if op == "as" {
                 let ty = self.ty_prefix()?;
                 lhs = self.mk(ExprKind::Cast { expr: Box::new(lhs), ty }, start);
                 continue;
             }
             let rhs = self.binary(prec + 1)?;
-            lhs = self.mk(ExprKind::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs) }, start);
+            lhs = self.mk(ExprKind::Binary { op, op_span, lhs: Box::new(lhs), rhs: Box::new(rhs) }, start);
         }
         Ok(lhs)
     }

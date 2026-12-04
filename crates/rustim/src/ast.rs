@@ -318,7 +318,9 @@ pub enum ExprKind {
     Unary { op: &'static str, expr: Box<Expr> },
     Not(Box<Expr>),
     Ref { mutable: bool, expr: Box<Expr> },
-    Binary { op: &'static str, lhs: Box<Expr>, rhs: Box<Expr> },
+    /// `op_span` is where the operator is written, which rustc points at
+    /// when it cannot apply it.
+    Binary { op: &'static str, op_span: Span, lhs: Box<Expr>, rhs: Box<Expr> },
     Assign { op: &'static str, lhs: Box<Expr>, rhs: Box<Expr> },
     Range { lo: Option<Box<Expr>>, hi: Option<Box<Expr>>, inclusive: bool },
     Cast { expr: Box<Expr>, ty: Type },

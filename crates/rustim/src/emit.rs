@@ -2486,7 +2486,7 @@ impl Emitter {
                 self.w(if *mutable { "&mut " } else { "&" });
                 self.expr(expr, Ctx::Value);
             }
-            ExprKind::Binary { op, lhs, rhs } => {
+            ExprKind::Binary { op, op_span, lhs, rhs } => {
                 let chain = std::mem::take(&mut self.let_chain);
                 // `x as T < y` and `a + x as T << 2` would start a generic
                 // argument list in Rust, and a leading block would end the
@@ -2505,7 +2505,9 @@ impl Emitter {
                     self.w(")");
                 }
                 self.w(" ");
+                let at = self.out.len();
                 self.w(op);
+                self.seg(at, *op_span);
                 self.w(" ");
                 self.let_ok = chain;
                 self.expr(rhs, Ctx::Value);

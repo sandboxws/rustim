@@ -85,6 +85,24 @@ fn source_map_points_back_to_the_source() {
     assert_eq!(lookup("println!"), "println(\"{total}\")");
 }
 
+/// rustc points at the operator it cannot apply: the second `+` of
+/// `a + 2 + "three"`, and an `and` written for `&&`, also over lines.
+#[test]
+fn an_operator_maps_to_where_it_is_written() {
+    let src = "fn main()\n  let b = a + 2 + \"three\"\n  let c = a +\n    2 +\n    \"four\"\n  if x and y\n    ()\n";
+    let out = rustim::compile(src).unwrap();
+    let at = |rust_needle: &str, nth: usize| {
+        let start = out.rust.match_indices(rust_needle).nth(nth).unwrap().0;
+        let span = out.map.lookup(start, start + rust_needle.len()).unwrap();
+        (&src[span.start..span.end], span.start)
+    };
+    // A range wider than the operator is still the expression around it.
+    assert_eq!(at(" + ", 1), ("a + 2 + \"three\"", src.find("a + 2").unwrap()));
+    assert_eq!(at("+", 1), ("+", src.find("+ \"three").unwrap()));
+    assert_eq!(at("+", 3), ("+", src.find("+\n    \"four").unwrap()));
+    assert_eq!(at("&&", 0), ("and", src.find("and").unwrap()));
+}
+
 #[test]
 fn comments_are_carried_into_the_generated_rust() {
     let src = "\
