@@ -186,6 +186,15 @@ fn form_of(file: &syn::File, key: &Key) -> Option<String> {
 }
 
 pub fn import_source(src: &str) -> Result<Imported, String> {
+    // rustc reads `\r\n` as `\n`, also inside a string that runs over
+    // lines, whose value has no `\r`: the Rustim is written as rustc reads.
+    let lf;
+    let src = if src.contains("\r\n") {
+        lf = src.replace("\r\n", "\n");
+        lf.as_str()
+    } else {
+        src
+    };
     let file = syn::parse_file(src).map_err(|e| {
         let at = e.span().start();
         format!("{}:{}: {e}", at.line, at.column + 1)
@@ -423,6 +432,14 @@ mod tests {
         let imported = import(rust);
         assert!(imported.raw.is_empty(), "kept as Rust: {:?}\n{}", imported.raw, imported.rim);
         imported.rim
+    }
+
+    /// A file with CRLF line ends is read as rustc reads it: a string over
+    /// two lines has no `\r` in it.
+    #[test]
+    fn crlf_line_ends_are_read_as_rustc_reads_them() {
+        let rim = rim("pub fn text() -> &'static str {\r\n    \"first\r\nsecond\"\r\n}\r\n\r\n/// Doc.\r\npub fn g() -> u8 {\r\n    1\r\n}\r\n");
+        assert_eq!(rim, "pub fn text() -> &static str\n  \"first\nsecond\"\n\n/// Doc.\npub fn g() -> u8 = 1\n");
     }
 
     /// `&'_ T` is Rustim as it is, and an attribute macro would see the

@@ -23,11 +23,11 @@ order of importance.
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
-| [I: rim import](#i-rim-import) | 6 | 4 | 2 |
+| [I: rim import](#i-rim-import) | 6 | 5 | 1 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **77** | **14** |
+| **All** | **91** | **78** | **13** |
 
 ## S: wrong without a word, or loses files
 
@@ -846,7 +846,7 @@ the change.
 
 ### I4. A file with CRLF line ends imports to a file that fails `rim fmt --check`
 
-- [ ] open
+- [x] fixed: *Read CRLF line ends as rustc does in rim import*
 
 The `.rim` has LF ends but keeps a CR inside a string over several lines.
 
