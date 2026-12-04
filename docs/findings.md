@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 6 | 6 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 6 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **88** | **3** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 1 | 2 |
+| **All** | **91** | **89** | **2** |
 
 ## S: wrong without a word, or loses files
 
@@ -949,7 +949,7 @@ is a string. `tests/golden/macros.rim:92` is 105 columns.
 
 ### E1. The playground does not indent after some lines that open a block
 
-- [ ] open
+- [x] fixed: *Indent after every line that opens a block in the playground*
 
 Enter indents after `if` but not after `if let ...`, `while let ...`,
 `let x = match ...`, `do`, or a match arm ending in `->`; and the list has

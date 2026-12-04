@@ -201,6 +201,27 @@ function select(start, end) {
   source.setSelectionRange(offset(start), Math.max(offset(end), offset(start) + 1));
 }
 
+// Whether a line opens a block, so that the line after it goes one deeper:
+// an item, `if`, `while`, `for`, `match`, `loop`, `do` and the like, also as
+// the value of a `let` or after a label, and a match arm or a closure whose
+// body is on the lines below.
+function opensBlock(line) {
+  let body = line.trim().replace(/\s+\/\/.*$/, "");
+  if (/(->|=>)$/.test(body)) return true;
+  // What a `let`, an assignment or `return` takes, and what a label names.
+  body = body
+    .replace(/^(let\s+[^=]*?=(?!=)|return\b|[\w.\[\]]+\s*([-+*\/%^&|]|<<|>>)?=(?!=))\s*/, "")
+    .replace(/^\w+:\s+(?=(do|loop|while|for)\b)/, "");
+  if (/^(pub(\([\w ]+\))?\s+)?((async|unsafe|const|extern\s+"\w+")\s+)*(fn|struct|enum|trait|impl|mod|union|test)\b/.test(body)) {
+    // `fn f() = x` has its body on the line.
+    return !/=\s*\S/.test(body.replace(/=>|==|!=|<=|>=/g, ""));
+  }
+  // `if c then a else b` is on one line.
+  if (/^(if|while|else\s+if)\b/.test(body)) return !/\bthen\b/.test(body);
+  if (/^(for|match)\b/.test(body)) return true;
+  return /^(else|loop|do|unsafe|async|async\s+move|const)$/.test(body);
+}
+
 // Rustim is indented with spaces: Tab indents by two, Enter keeps the
 // indentation of the line, and goes one deeper after a line that opens a block.
 source.addEventListener("keydown", (event) => {
@@ -221,10 +242,7 @@ source.addEventListener("keydown", (event) => {
     const lineStart = value.lastIndexOf("\n", at - 1) + 1;
     const line = value.slice(lineStart, at);
     let indent = line.match(/^ */)[0];
-    const body = line.trim();
-    const opens = /^(pub\s+|async\s+|unsafe\s+|const\s+)*(fn|struct|enum|trait|impl|mod|union|if|else|elif|while|for|loop|match|test|unsafe)\b/.test(body)
-      && !/=\s*\S/.test(body.replace(/=>|==|!=|<=|>=/g, ""));
-    if (opens || /=>$/.test(body)) indent += "  ";
+    if (opensBlock(line)) indent += "  ";
     event.preventDefault();
     source.setRangeText("\n" + indent, at, to, "end");
     compile();

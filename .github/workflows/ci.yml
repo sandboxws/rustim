@@ -55,6 +55,8 @@ jobs:
         run: rustup target add wasm32-unknown-unknown
       - name: Build
         run: website/build.sh
+      - name: Test
+        run: node tests/playground.mjs
 
   # The oldest Rust that builds the compiler and the tool: `rust-version`
   # in Cargo.toml.
