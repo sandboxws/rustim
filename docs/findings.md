@@ -18,16 +18,16 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 2 | 10 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 3 | 9 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 0 | 19 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 0 | 11 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 1 | 10 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **2** | **88** |
+| **All** | **90** | **4** | **86** |
 
 ## S: wrong without a word, or loses files
 
@@ -72,7 +72,7 @@ the `Test` branch of `emit.rs` (around line 516) never writes `item.meta`.
 
 ### S3. Explicit positional arguments in a format string are shifted by interpolated ones
 
-- [ ] open
+- [x] fixed: *Keep the places of explicit format arguments when code is interpolated*
 
 ```
 let x = 10
@@ -502,7 +502,7 @@ lines starts left of the block.
 
 ### R8. `{ name }` with spaces in a format string
 
-- [ ] open
+- [x] fixed: *Keep the places of explicit format arguments when code is interpolated*
 
 `println("{ n + 1 }")` works, `println("{ name }")` gives rustc's "invalid
 format string": a plain name is kept inline without trimming its spaces.

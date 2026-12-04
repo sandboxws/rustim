@@ -2538,35 +2538,47 @@ impl Emitter {
     }
 
     /// Emit a format string and its arguments. Any `{expr}` that is more than a
-    /// plain name is lifted out into a positional argument, because Rust's own
-    /// format strings only capture identifiers.
+    /// plain name is lifted out into an argument, because Rust's own format
+    /// strings only capture identifiers.
+    ///
+    /// A lifted argument takes the place of its `{}` among the explicit ones,
+    /// which reads best. Where the string names explicit arguments by their
+    /// place (`{0}`, `{:.*}`, `{:1$}`), that would move them, so the lifted
+    /// ones then go after the explicit positional arguments, each named by
+    /// its index.
     fn format_args(&mut self, raw: &str, rest: &[Expr], span: Span) {
-        enum Arg {
-            Explicit(usize),
-            Lifted(String),
+        enum Piece {
+            Text(String),
+            /// `{}` or `{:spec}`: the next explicit argument. Holds what
+            /// goes between the braces.
+            Next(String),
+            /// A name or an index, kept: `{name:?}`, `{0}`.
+            Kept(String),
+            /// Code, lifted out: the code and the spec.
+            Lifted(String, Option<String>),
         }
         let inner = &raw[1..raw.len() - 1];
         let chars: Vec<char> = inner.chars().collect();
-        let mut lit = String::from("\"");
-        let mut order: Vec<Arg> = Vec::new();
-        let mut next_explicit = 0;
+        let mut pieces: Vec<Piece> = Vec::new();
+        let mut text = String::new();
+        let mut by_place = false;
         let mut i = 0;
         while i < chars.len() {
             let c = chars[i];
             match c {
                 '\\' => {
-                    lit.push(c);
+                    text.push(c);
                     if let Some(n) = chars.get(i + 1) {
-                        lit.push(*n);
+                        text.push(*n);
                     }
                     i += 2;
                 }
                 '{' if chars.get(i + 1) == Some(&'{') => {
-                    lit.push_str("{{");
+                    text.push_str("{{");
                     i += 2;
                 }
                 '}' if chars.get(i + 1) == Some(&'}') => {
-                    lit.push_str("}}");
+                    text.push_str("}}");
                     i += 2;
                 }
                 '{' => {
@@ -2601,64 +2613,94 @@ impl Emitter {
                         j += 1;
                     }
                     let Some(close) = close else {
-                        lit.extend(&chars[i..]);
+                        text.extend(&chars[i..]);
                         break;
                     };
+                    pieces.push(Piece::Text(std::mem::take(&mut text)));
                     let content: String = chars[i + 1..close].iter().collect();
                     let (expr_part, spec) = split_spec(&content);
                     let trimmed = expr_part.trim();
-                    lit.push('{');
+                    let spec_text = spec.map(|s| format!(":{s}")).unwrap_or_default();
+                    by_place |= spec.is_some_and(takes_argument_by_place);
                     if trimmed.is_empty() {
-                        order.push(Arg::Explicit(next_explicit));
-                        next_explicit += 1;
-                        lit.push_str(&content);
+                        pieces.push(Piece::Next(spec_text));
                     } else if is_plain_capture(trimmed) {
-                        lit.push_str(&content);
+                        by_place |= trimmed.chars().all(|c| c.is_ascii_digit());
+                        pieces.push(Piece::Kept(format!("{trimmed}{spec_text}")));
                     } else {
-                        order.push(Arg::Lifted(trimmed.to_string()));
-                        if let Some(s) = spec {
-                            lit.push(':');
-                            lit.push_str(s);
-                        }
+                        pieces.push(Piece::Lifted(trimmed.to_string(), spec.map(str::to_string)));
                     }
-                    lit.push('}');
                     i = close + 1;
                 }
                 _ => {
-                    lit.push(c);
+                    text.push(c);
                     i += 1;
+                }
+            }
+        }
+        pieces.push(Piece::Text(text));
+        let lifted = pieces.iter().filter(|p| matches!(p, Piece::Lifted(..))).count();
+        if lifted > 0 && by_place {
+            // Positional arguments come before named ones (`width = 8`).
+            let named = |e: &Expr| matches!(&e.kind, ExprKind::Assign { op: "=", lhs, .. } if matches!(lhs.kind, ExprKind::Ident(_)));
+            let positional = rest.iter().position(named).unwrap_or(rest.len());
+            let mut lit = String::from("\"");
+            let mut index = positional;
+            for piece in &pieces {
+                match piece {
+                    Piece::Text(t) => lit.push_str(t),
+                    Piece::Next(inside) | Piece::Kept(inside) => lit.push_str(&format!("{{{inside}}}")),
+                    Piece::Lifted(_, spec) => {
+                        lit.push_str(&format!("{{{index}{}}}", spec.as_ref().map(|s| format!(":{s}")).unwrap_or_default()));
+                        index += 1;
+                    }
+                }
+            }
+            lit.push('"');
+            self.w(&lit);
+            for a in &rest[..positional] {
+                self.w(", ");
+                self.expr(a, Ctx::Value);
+            }
+            for piece in &pieces {
+                if let Piece::Lifted(code, _) = piece {
+                    self.w(", ");
+                    self.lifted_argument(code, span);
+                }
+            }
+            for a in &rest[positional..] {
+                self.w(", ");
+                self.expr(a, Ctx::Value);
+            }
+            return;
+        }
+        let mut lit = String::from("\"");
+        for piece in &pieces {
+            match piece {
+                Piece::Text(t) => lit.push_str(t),
+                Piece::Next(inside) | Piece::Kept(inside) => lit.push_str(&format!("{{{inside}}}")),
+                Piece::Lifted(_, spec) => {
+                    lit.push_str(&format!("{{{}}}", spec.as_ref().map(|s| format!(":{s}")).unwrap_or_default()))
                 }
             }
         }
         lit.push('"');
         self.w(&lit);
-        for arg in order {
-            match arg {
-                Arg::Explicit(k) => {
-                    if let Some(a) = rest.get(k) {
+        let mut next_explicit = 0;
+        for piece in &pieces {
+            match piece {
+                Piece::Next(_) => {
+                    if let Some(a) = rest.get(next_explicit) {
                         self.w(", ");
                         self.expr(a, Ctx::Value);
                     }
+                    next_explicit += 1;
                 }
-                Arg::Lifted(src) => {
+                Piece::Lifted(code, _) => {
                     self.w(", ");
-                    let src = unescape_fragment(&src);
-                    match parse_expr_fragment(&src) {
-                        Ok(e) => {
-                            // Spans inside the fragment are relative to it; point
-                            // everything at the string literal instead.
-                            let first = self.segments.len();
-                            self.expr(&e, Ctx::Value);
-                            for s in &mut self.segments[first..] {
-                                s.span = span;
-                            }
-                        }
-                        Err(d) => self.errors.push(Diag::new(
-                            format!("in `{{{src}}}` of this format string: {}", d.message),
-                            span,
-                        )),
-                    }
+                    self.lifted_argument(code, span);
                 }
+                _ => {}
             }
         }
         for a in rest.iter().skip(next_explicit) {
@@ -2666,6 +2708,30 @@ impl Emitter {
             self.expr(a, Ctx::Value);
         }
     }
+
+    /// The code of a `{...}` of a format string, as an argument.
+    fn lifted_argument(&mut self, code: &str, span: Span) {
+        let src = unescape_fragment(code);
+        match parse_expr_fragment(&src) {
+            Ok(e) => {
+                // Spans inside the fragment are relative to it; point
+                // everything at the string literal instead.
+                let first = self.segments.len();
+                self.expr(&e, Ctx::Value);
+                for s in &mut self.segments[first..] {
+                    s.span = span;
+                }
+            }
+            Err(d) => self.errors.push(Diag::new(format!("in `{{{src}}}` of this format string: {}", d.message), span)),
+        }
+    }
+}
+
+/// A format spec that takes an argument by its place: `.*` takes the next
+/// two, `1$` the second.
+fn takes_argument_by_place(spec: &str) -> bool {
+    let b = spec.as_bytes();
+    spec.contains(".*") || (1..b.len()).any(|i| b[i] == b'$' && b[i - 1].is_ascii_digit())
 }
 
 fn use_text(tree: &UseTree) -> String {

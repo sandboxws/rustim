@@ -99,3 +99,10 @@ fn type_macros(
 ) -> Vec<my::ty![u8]> {
     vec![]
 }
+fn places(x: u32, a: u32, v: f64, s: &str, name: &str) {
+    println!("{1} {} {0}", x, a + 1);
+    println!("[{:.*}] [{2}]", 2, v, v + 1.0);
+    println!("[{2}] [{:>1$}]", s, 8, v + 1.0);
+    println!("{1} {0} {w}", x, a + 1, w = 4);
+    println!("{name} {}", a + 1);
+}

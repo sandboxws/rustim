@@ -90,3 +90,11 @@ fn local_macro() -> u8
 
 // A macro that stands for a type takes its tokens in braces.
 fn type_macros(list: Punctuated[Expr, Token! { , }], arrow: Token! { => }?) -> Vec[my.ty! { u8 }] = vec()
+
+// Explicit arguments named by their place keep it: the lifted ones go after.
+fn places(x: u32, a: u32, v: f64, s: &str, name: &str)
+  println("{a + 1} {} {0}", x)
+  println("[{:.*}] [{v + 1.0}]", 2, v)
+  println("[{v + 1.0}] [{:>1$}]", s, 8)
+  println("{a + 1} {0} {w}", x, w = 4)
+  println("{ name } { a + 1 }")
