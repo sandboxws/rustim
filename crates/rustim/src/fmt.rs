@@ -746,10 +746,22 @@ fn format_lf(src: &str) -> Result<String, Diag> {
     Ok(wrap_long_lines(src, &lexed, formatted, again))
 }
 
+/// What a file means: the Rust it is translated to, as a file of a project
+/// or else as a single-file program. `None` if it is neither.
+fn meaning(src: &str) -> Option<String> {
+    crate::compile(src).or_else(|_| crate::compile_script(src)).ok().map(|out| out.rust)
+}
+
 /// Break the lines that are wider than the limit. A break is kept only if
-/// the file still has exactly the tokens it had, so the worst this can do is
-/// leave a long line as it is.
+/// the file still has exactly the tokens it had and, if it compiled, still
+/// compiles to the same Rust: a few rules of the language look at line
+/// breaks (a trailing closure with a one-line body ends on its line), so
+/// equal tokens are not enough. The worst this can do is leave a long line
+/// as it is.
 fn wrap_long_lines(src: &str, original: &Lexed, mut text: String, mut lexed: Lexed) -> String {
+    // Translated only once a break is tried, so a file without long lines
+    // costs nothing more.
+    let before = std::cell::OnceCell::new();
     // Re-indent a candidate, and accept it if nothing but layout changed.
     let accept = |candidate: &str| -> Option<(String, Lexed)> {
         let tokens = lex_full(candidate).ok()?;
@@ -758,7 +770,13 @@ fn wrap_long_lines(src: &str, original: &Lexed, mut text: String, mut lexed: Lex
         }
         let tidy = Formatter::new(candidate, &tokens).run();
         let tokens = lex_full(&tidy).ok()?;
-        mismatch(src, original, &tokens).is_none().then_some((tidy, tokens))
+        if mismatch(src, original, &tokens).is_some() {
+            return None;
+        }
+        match before.get_or_init(|| meaning(src)) {
+            Some(rust) if meaning(&tidy).as_ref() != Some(rust) => None,
+            _ => Some((tidy, tokens)),
+        }
     };
     let mut refused: std::collections::HashSet<String> = std::collections::HashSet::new();
     // Each round breaks a line once; a line that is still too wide is

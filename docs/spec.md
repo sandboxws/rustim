@@ -1196,7 +1196,8 @@ string, are left as they are.
 
 It never touches the inside of string literals, `rust` blocks, raw macro
 bodies or attribute arguments. Before writing a file it checks that the
-result has exactly the same tokens and comments as the original, so
+result has exactly the same tokens and comments as the original, and that
+a line it wrapped leaves the file translating to the same Rust, so
 formatting cannot change what a program means.
 
 ### Editor support

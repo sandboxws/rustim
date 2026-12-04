@@ -281,6 +281,17 @@ fn lines_are_wrapped_again_when_one_break_is_not_enough() {
     assert_eq!(format(wrapped).unwrap(), wrapped);
 }
 
+/// The tokens of a wrapped line are the same, but a trailing closure with a
+/// one-line body must end on its line, so breaking that body would make a
+/// file that does not compile. Such a line stays as it is.
+#[test]
+fn a_line_is_not_wrapped_where_a_break_would_change_the_program() {
+    let src = "fn main()\n  items.for_each() x => compute_something(x, first_argument_value) + another_function_call(x, second_arg_value)\n  items.for_each() x => x.first_method_call(first_argument).second_method_call(second_argument).third_call()\n";
+    let formatted = format(src).unwrap();
+    assert_eq!(formatted, src);
+    assert_eq!(rustim::compile(&formatted).unwrap().rust, rustim::compile(src).unwrap().rust);
+}
+
 #[test]
 fn syntax_errors_are_reported_not_formatted() {
     assert!(format("fn main()\n\tlet x = 1\n").is_err());

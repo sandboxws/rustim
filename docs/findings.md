@@ -11,14 +11,14 @@ with a test that would have caught it. The order within a section is the
 order of importance.
 
 - [ ] open
-- [x] fixed (the commit is named)
+- [x] fixed (by the commit named; `git log --grep` finds it)
 - [~] not a bug after all, or left as it is on purpose (the reason is given)
 
 ## Progress
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 0 | 12 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 1 | 11 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 0 | 19 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 0 | 11 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
@@ -27,13 +27,13 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **0** | **90** |
+| **All** | **90** | **1** | **89** |
 
 ## S: wrong without a word, or loses files
 
 ### S1. `rim fmt` can turn a valid file into one that does not compile
 
-- [ ] open
+- [x] fixed: *Wrap a long line only where the program stays the same*
 
 A trailing closure whose one-line body is wider than 100 columns is wrapped
 inside the body, and a trailing closure with a one-line body must end on its
