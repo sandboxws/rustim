@@ -707,10 +707,13 @@ fn pick_executable(result: &cargo::BuildResult, wanted: Option<&str>, strict: bo
 /// Where the build of a single-file program is kept between runs.
 fn script_dir(file: &Path, name: &str) -> PathBuf {
     use std::hash::{Hash, Hasher};
-    let base = std::env::var_os("RIM_CACHE_DIR")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(|d| PathBuf::from(d).join("rim")))
-        .or_else(|| std::env::var_os("HOME").map(|d| PathBuf::from(d).join(".cache").join("rim")))
+    // An empty variable counts as unset, and the XDG rules ignore a
+    // relative path: either would put the cache in the current directory.
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let absolute = |name: &str| var(name).filter(|p| p.is_absolute());
+    let base = var("RIM_CACHE_DIR")
+        .or_else(|| absolute("XDG_CACHE_HOME").map(|d| d.join("rim")))
+        .or_else(|| absolute("HOME").map(|d| d.join(".cache").join("rim")))
         .unwrap_or_else(|| std::env::temp_dir().join("rim"));
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     file.hash(&mut hasher);

@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 21 | 5 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 22 | 4 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **68** | **23** |
+| **All** | **91** | **69** | **22** |
 
 ## S: wrong without a word, or loses files
 
@@ -781,7 +781,7 @@ as it is.
 
 ### T22. An empty `XDG_CACHE_HOME` puts the cache in the current directory *(not re-checked)*
 
-- [ ] open
+- [x] fixed: *Take an empty or relative XDG_CACHE_HOME as unset*
 
 The XDG rules say an empty value counts as unset (`main.rs` around line
 568).

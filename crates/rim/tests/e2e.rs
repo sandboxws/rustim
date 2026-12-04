@@ -1065,3 +1065,40 @@ fn a_deleted_lock_is_resolved_again() {
     assert!(!dir.join("Cargo.lock").exists());
     assert!(!dir.join("target/rim/Cargo.lock").exists());
 }
+
+/// An empty or relative `XDG_CACHE_HOME` counts as unset, as the XDG rules
+/// say, and so does an empty `RIM_CACHE_DIR`: neither puts the cache of
+/// single-file programs in the current directory.
+#[cfg(unix)]
+#[test]
+fn an_empty_cache_variable_counts_as_unset() {
+    let dir = scratch("empty-cache-var");
+    let real_home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let cargo_home = std::env::var_os("CARGO_HOME").map_or(real_home.join(".cargo"), PathBuf::from);
+    let rustup_home = std::env::var_os("RUSTUP_HOME").map_or(real_home.join(".rustup"), PathBuf::from);
+    let (home, work, xdg) = (dir.join("home"), dir.join("work"), dir.join("xdg"));
+    fs::create_dir_all(&work).unwrap();
+    let file = dir.join("hi.rim");
+    fs::write(&file, "println(\"hi\")\n").unwrap();
+    let run = |cache: &str, xdg_value: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rim"))
+            .args(["run", path_str(&file)])
+            .current_dir(&work)
+            .env("NO_COLOR", "1")
+            .env("HOME", &home)
+            .env("CARGO_HOME", &cargo_home)
+            .env("RUSTUP_HOME", &rustup_home)
+            .env("RIM_CACHE_DIR", cache)
+            .env("XDG_CACHE_HOME", xdg_value)
+            .output()
+            .expect("rim runs");
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "hi\n");
+    };
+    run("", Path::new(""));
+    run("", Path::new("relative"));
+    assert_eq!(fs::read_dir(&work).unwrap().count(), 0, "nothing is written to the current directory");
+    assert!(home.join(".cache/rim/scripts").is_dir());
+    run("", &xdg);
+    assert!(xdg.join("rim/scripts").is_dir());
+}
