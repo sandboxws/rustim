@@ -1,0 +1,950 @@
+# Findings of the bug hunt of 2026-12-04
+
+A search for bugs and unfinished features in rim 1.0.0 (commit `b08d689`),
+made by testing each part against [spec.md](spec.md), which says that where
+`rim` and the spec disagree, `rim` is wrong. Every finding below was
+reproduced. Those marked *(not re-checked)* were reproduced once, by the
+part of the search that found them, and not a second time.
+
+Each finding has an id, a status and, once fixed, the commit that fixed it
+with a test that would have caught it. The order within a section is the
+order of importance.
+
+- [ ] open
+- [x] fixed (the commit is named)
+- [~] not a bug after all, or left as it is on purpose (the reason is given)
+
+## Progress
+
+| Section | Findings | Fixed | Open |
+|---|---|---|---|
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 0 | 12 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 0 | 19 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 0 | 11 |
+| [B: robustness](#b-robustness) | 5 | 0 | 5 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
+| [I: rim import](#i-rim-import) | 6 | 0 | 6 |
+| [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
+| [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
+| **All** | **90** | **0** | **90** |
+
+## S: wrong without a word, or loses files
+
+### S1. `rim fmt` can turn a valid file into one that does not compile
+
+- [ ] open
+
+A trailing closure whose one-line body is wider than 100 columns is wrapped
+inside the body, and a trailing closure with a one-line body must end on its
+line (`RIM0016`). The formatter's safety check compares tokens only, and this
+rule depends on line breaks. The language server formats with the same code.
+
+```
+fn main()
+  items.for_each() x => compute_something(x, first_argument_value) + another_function_call(x, second_arg_value)
+```
+
+After `rim fmt`, `rim emit` fails with `RIM0016` at the line `) + another_function_call(...)`.
+Expected: the formatter leaves the line alone, or wraps it in a way that
+still parses, and never writes a file that no longer compiles. Cause:
+`check_closure_fits` in `parser/expr.rs`; the check in `fmt.rs` (`mismatch`,
+`wrap_long_lines`) does not parse the result.
+
+### S2. Attributes and doc comments on `test` blocks are dropped
+
+- [ ] open
+
+```
+@should_panic(expected = "boom")
+test "boom panics"
+  boom()
+
+@ignore
+test "slow"
+  assert(false)
+```
+
+Both become a bare `#[test] fn`; both run, and both fail. `@cfg(...)` on a
+test is dropped too, so a test meant for another platform is compiled.
+Spec 6, Attributes: attributes go on items, in the order written. Cause:
+the `Test` branch of `emit.rs` (around line 516) never writes `item.meta`.
+
+### S3. Explicit positional arguments in a format string are shifted by interpolated ones
+
+- [ ] open
+
+```
+let x = 10
+let a = 1
+println("{a + 1} {} {0}", x)          // prints `2 10 2`, should print `2 10 10`
+println("[{:.*}] [{w + 1.0}]", 2, v)  // the precision and the value are swapped
+println("{w + 1.0} {:>1$}", s, 8)     // rustc: argument never used
+```
+
+The interpolated expressions are put in front of the explicit arguments, so
+`{0}`, `.*` and `1$` name the wrong ones. Spec 9: explicit arguments can be
+mixed with interpolation. Cause: `emit.rs`, around lines 2539-2664; naming
+the lifted values (`{__0}`) or putting them after the explicit ones would
+leave the explicit indices as written.
+
+### S4. A builtin macro is not shadowed by every function the file defines
+
+- [ ] open
+
+```
+fn main()
+  fn dbg(x: i32) -> i32 = x * 100
+  let y = dbg(2)          // becomes dbg!(2): prints 2, not 200
+```
+
+```
+unsafe extern "C"
+  fn write(fd: i32, buf: *const u8, n: usize) -> isize
+
+fn main()
+  let n = unsafe write(1, msg.as_ptr(), msg.len())   // becomes write!(...)
+```
+
+And the other way round: a `pub fn vec` inside `mod geometry` makes
+`vec(1, 2, 3)` in `main` an ordinary call to a `vec` that is not in scope.
+Spec 9: a function with one of these names that is defined in the file
+takes priority; principle 2: names in lexical scope. Cause: `collect_names`
+in `resolve.rs` skips `extern` blocks and functions inside bodies, and puts
+the functions of every inline module in one set for the whole file.
+
+### S5. A line that is only `rust` always opens a raw block
+
+- [ ] open
+
+```
+fn f() -> i32
+  let rust = 5
+  rust
+```
+
+becomes `fn f() -> i32 { let rust = 5; }`: the last line is taken as the
+header of an empty `rust` block and disappears. `rust` is not reserved
+(spec 3). Cause: `lexer.rs` around line 364 matches the text of the line
+alone. A `rust` header is a line that is `rust` and is followed by a deeper
+line; otherwise it is the name.
+
+### S6. A `///` at the end of a line, and `/** */` or `/*! */`, are copied as they are
+
+- [ ] open
+
+```
+struct S
+  a: u8 /// the a field
+  b: u8
+```
+
+The comment becomes the doc comment of `b`. Elsewhere such a comment gives
+rustc's E0585 (a doc comment not followed by an item), and `/** */` or
+`/*! */` in the middle of a body give E0753 or E0585. A doc comment that
+ends a line of code is an ordinary comment in what the generated Rust
+means, so it should be written as `//` (or rejected with a clear error).
+
+### S7. `rim import <dir> --out <dir>/copy` copies the package into itself
+
+- [ ] open
+
+`rim import ws --out ws/rimcopy` fails with `File name too long (os error
+63)` and leaves a hundred or more nested `rimcopy/rimcopy/...` directories
+inside the original. Spec 12: the original is not touched. Cause:
+`copy_tree` in `import/mod.rs` (around line 353) walks the source while it
+writes into it. It should refuse an `--out` inside the package, or skip it.
+
+### S8. `rim import file.rs` overwrites an existing `.rim` without a word
+
+- [ ] open
+
+With a hand-written `keep.rim` next to `keep.rs`, `rim import keep.rs`
+replaces `keep.rim` and exits 0. The package mode refuses a target that is
+already there ("is already there", `import/mod.rs` around line 360); the
+single-file mode should too (`import/mod.rs` around line 340).
+
+### S9. `rim fmt <file>` formats a file whatever its extension
+
+- [ ] open
+
+`rim fmt x.rs data.json` re-indents the Rust to two spaces and turns
+`{"a": 1}` into `{ "a": 1 }`, and exits 0. A shell glob (`rim fmt src/*`)
+rewrites hand-written Rust and data files. Spec 12: `rim fmt` formats
+`.rim` files. Cause: `listed()` in `main.rs` (around line 655) filters by
+extension in directories but not for named files.
+
+### S10. `rim import` drops some comments without saying so
+
+- [ ] open
+
+```
+/// Doc line.
+// Lost comment.
+#[allow(unused_macros)]
+macro_rules! m { () => {}; }
+```
+
+The comment is missing from the `.rim`. The same happens to a comment
+between `///` lines and a multi-line attribute on a method, and to a
+comment after `#[cfg(unix)]` on the line of a `macro_rules!`. Twelve files
+of the crates tried lose comments this way (mio, tokio, nix, libc, winnow,
+crossbeam-utils). Spec 12: comments and doc comments keep their places.
+
+### S11. A deleted `build.rim` keeps running
+
+- [ ] open
+
+After `rim build` with a `build.rim`, deleting it and building again still
+runs the old `target/rim/build.rs`. If that script did not compile, the
+build keeps failing with an error in a file the user does not have, in
+Rust spelling. Cause: the cleanup of stale files in `project.rs` (around
+line 774) only looks in `src`, `tests`, `examples` and `benches`.
+
+### S12. A doc comment on an `impl` nested in a type body is dropped
+
+- [ ] open
+
+Attributes there are rejected with an error (spec 13), but a `///` above a
+nested `impl` disappears without one. Cause: `parser/item.rs` around line
+392 checks only `Meta::Attr`.
+
+## C: valid Rustim, Rust that does not compile
+
+### C1. `@cfg` on a type or an extension trait is not given to the impls made from it
+
+- [ ] open
+
+```
+@cfg(windows)
+enum Handle
+  Raw(u64)
+
+  fn raw(self) -> u64
+    match self
+      Handle.Raw(n) -> *n
+```
+
+gives `#[cfg(windows)] enum Handle { .. }` and then an `impl Handle` without
+the `cfg`, which fails on every other platform. The same for the nested
+`impl Trait` blocks of the type, and for the `impl` half of an extension
+trait. Spec 6: the body becomes the type, one inherent impl and one impl per
+nested `impl`; the `cfg` belongs to all of them. Cause: `members()` and
+`extension()` in `emit.rs`. Other attributes (`derive`, `repr`, docs) belong
+on the type only.
+
+### C2. Attributes of a top-level `impl Type` are not given to the operator impls split out of it
+
+- [ ] open
+
+```
+@cfg(unix)
+impl M
+  fn +(own self, o: M) -> M = M(self.0 + o.0)
+
+@cfg(not(unix))
+impl M
+  fn +(own self, o: M) -> M = M(0)
+```
+
+Both `impl core::ops::Add<M> for M` come out without a `cfg`: E0119.
+Cause: `emit.rs` around lines 683-712.
+
+### C3. Defaults of generic parameters are repeated on impls
+
+- [ ] open
+
+`struct Bag[T = u8, const N: usize = 4]` with methods gives
+`impl<T = u8, const N: usize = 4> Bag<T, N>`, which rustc rejects
+(`invalid_type_param_default`). Operator impls and extension traits already
+strip the defaults; the inherent impl and nested impls do not (`emit.rs`
+around lines 1381 and 1407).
+
+### C4. A test's name can become something that is not a Rust identifier
+
+- [ ] open
+
+`test "match"`, `"self"`, `"type"`, `"loop"`, `"Move"` give `fn match`,
+`fn self`, ...; `test "x²"` gives `fn x²` and `test "٣ items"` gives
+`fn ٣_items`, which are not identifiers. A raw string name, `test r"raw
+name"`, gives `fn r_raw_name`. Spec 6, Tests. Cause: `slug` in `emit.rs`
+(around line 286) does not avoid keywords, uses `is_alphanumeric`, and
+checks only ASCII digits at the start; `parser/item.rs` around line 163
+trims the quotes of the raw text, prefix included.
+
+### C5. The `_test` and `_` suffixes of test names are not checked again
+
+- [ ] open
+
+In a module with `fn take` and `fn take_test`, `test "take"` becomes
+`fn take_test`, which hides the module's `take_test` from the tests. The
+`_` added to the second of two tests with one name is not checked against
+the module's names either. Cause: `emit.rs` around line 565.
+
+### C6. An extension trait copies `mut` and patterns into the trait's declarations
+
+- [ ] open
+
+```
+trait Bump for u32
+  fn bump(own mut self, mut by: u32) -> u32 = self + by
+```
+
+gives `fn bump(mut self, mut by: u32) -> u32;` in the trait, which rustc
+rejects (patterns in functions without bodies). A `(a, b): (i32, i32)`
+parameter gives E0642. The declaration should drop `mut` and write other
+patterns as `_`. Cause: `emit.rs` around lines 774-789.
+
+### C7. Attributes that must be on the trait half of an extension trait, or on an operator's impl
+
+- [ ] open
+
+`@cfg` on one method of an extension trait goes to the method in the impl
+only, so the trait still requires it (E0046); `@deprecated` there is
+rustc's deny-by-default `useless_deprecated`, and `@must_use` does nothing.
+`@cfg` on an operator function goes on `fn add` inside the impl, which then
+misses its method (E0046). Spec 6 sends attributes other than docs to the
+impl; `cfg` must go to both halves (and to the whole operator impl), and
+`deprecated` and `must_use` to the trait.
+
+### C8. `_` in the value of a `static` or `const` becomes `'_`
+
+- [ ] open
+
+`static TABLE: LazyLock[Vec[u8]] = LazyLock.new(() => (0..10).collect[Vec[_]]())`
+gives `collect::<Vec<'_>>()`: E0107. The value is a body, where `_` is
+inference (spec 5). Cause: `parser/ty.rs` around line 259 tests
+`body_depth == 0`, and the value of a `static`/`const` is parsed at depth 0
+(in scripts too, `parser/mod.rs` around line 457).
+
+### C9. After a name the file declares as a lowercase type, `x[...]` is generics even for a local or a field
+
+- [ ] open
+
+```
+type buf = [u8; 4]
+fn first(buf: &buf) -> u8 = buf[0]        // buf::<0>
+```
+
+and `c.buf[1]` gives `c.buf::<1>`. A local shadows the type (spec 3,
+rule 1), and after a dot it is a field. Cause: `try_generic_args` in
+`parser/expr.rs` (around line 500) calls `names_type` on the last segment.
+
+### C10. A declared constant inside `[...]` makes it generics
+
+- [ ] open
+
+With `const N: usize = 1`, `fs[N]()` gives `fs::<N>()`. Spec 3: a `const`,
+a `static` or a const parameter is a value whatever its spelling, and spec
+5: brackets after a lowercase name are generics only when they hold types.
+Cause: `parser/expr.rs` around line 517 uses `names_type`, which does not
+look at the declared values.
+
+### C11. The const parameter of a nested `impl[const M: usize]` is not a value
+
+- [ ] open
+
+```
+struct Buf
+  len: usize
+
+  impl[const M: usize] From[[u8; M]]
+    fn from(a: [u8; M]) -> Self = Buf { len: M.max(a.len()) }   // M::max
+```
+
+Spec 3: a const parameter is a value inside its item. Cause: `emit.rs`
+around line 1402 does not declare the const parameters of a nested impl, as
+lines 601 and 927 do for other items.
+
+### C12. The locals of a function are still in scope inside an item nested in it
+
+- [ ] open
+
+With `mod util` and `let util = 5` in `main`, a nested `fn inner() =
+util.hello()` gives `util.hello()` (E0434); a nested item cannot see the
+locals, so `util` is the module. Cause: `emit.rs` around line 1970 emits
+`StmtKind::Item` with the outer locals on the scope stack.
+
+### C13. A lowercase `const` or `static` is not a value inside a body or behind a module path
+
+- [ ] open
+
+A `const base: u32` in a function body, then `base.pow(2)`, gives
+`base::pow(2)`. `cfg.limit.pow(2)` where `mod cfg` declares `pub const
+limit` gives `cfg::limit::pow(2)`, and so does `m::greeting.len()`. Spec 3:
+what the file declares overrides the spelling. Cause: `collect_names` in
+`resolve.rs` looks only at the top level, and `kind()` (around lines
+196-217) does not look at the declared values for a member of a module.
+
+### C14. A cast at the end of the left side of `<` or `<<` is not parenthesized
+
+- [ ] open
+
+`x + y as u32 < z` comes out as written, and rustc reads `<` as the start
+of generic arguments; `x * y as u32 << 2` too. Cause: `emit.rs` around line
+2220 adds the parentheses only when the left operand itself is the cast.
+
+### C15. Chained comparisons are written as they are
+
+- [ ] open
+
+`a == b == c` comes out as `a == b == c`, which rustc rejects (comparison
+operators cannot be chained). Appendix A.7: operators on one line group
+from the left, so this is `(a == b) == c`.
+
+### C16. Words that Rust reserves and Rustim does not are not escaped
+
+- [ ] open
+
+`fn f(gen: u8, try: u8) -> u8 = gen + try` comes out as written: rustc
+says "found reserved keyword `gen`". The same for `yield`, `box`, `final`,
+`abstract`, `become`, `macro`, `override`, `priv`, `typeof`, `unsized` and
+`virtual`. Appendix A.2 makes them names, so they are written `r#gen`.
+
+### C17. A bare `return` at the top level of a single-file program
+
+- [ ] open
+
+```
+let args: Vec[String] = std.env.args().collect()
+if args.len() < 5
+  println("usage: prog a b c d")
+  return
+```
+
+gives `return;` in a `main` that returns a `Result`: E0069. It should be
+`return Ok(());`. Cause: `emit.rs` around lines 99-108.
+
+### C18. Raw strings inside a macro's `{...}` body or an attribute's arguments are read as plain strings
+
+- [ ] open
+
+```
+fn dir() -> &static str = id! { r"C:\temp\" }
+fn quote() -> &static str = id! { r#"a "b"# }
+```
+
+The backslash before the closing quote escapes it, and the next line,
+`fn quote ...`, ends up inside the macro body. `r#"a "b"#` and
+`@doc(alias = r"a\")` fail with RIM0005. Appendix A.2: TOKENS are Rust
+tokens. Cause: `capture_balanced` in `lexer.rs` (around line 554) calls
+`string_end(p, false, 0)` for every `"`.
+
+### C19. Things that are not Rustim are accepted and left to rustc
+
+- [ ] open
+
+`(let x = 1)` and `foo(let z = 2)` (a `let` is a condition only, A.7),
+`x.::name`, `S { 0 }`, `0x1.5`, `1ewidth`, `@a:b` as an attribute path,
+and `union Bits` with no body (written `union Bits;`). rustc rejects each
+one, but in Rust spelling and at the generated line, where a Rustim error
+would name the mistake. Low priority.
+
+## R: valid Rustim, rejected
+
+### R1. `union` inside a function body or a single-file program
+
+- [ ] open
+
+`union Bits` with fields inside `fn main()`, or at the top of a script,
+gives "expected the end of the line, found `Bits`". At the top of a file it
+works. Cause: `at_item_keyword` in `parser/expr.rs` (around line 92) has no
+`union`.
+
+### R2. `safe static` and `unsafe static` in an `unsafe extern` block
+
+- [ ] open
+
+`safe static X: i32` gives RIM0008, `unsafe static` gives "expected `fn`,
+found `static`". A.4 allows `[function_modifiers] "static"`. Cause:
+`parser/item.rs` around lines 136 and 169-198.
+
+### R3. `e@Err(_)` without spaces is read as an attribute
+
+- [ ] open
+
+In a match arm, `e@Err(_) -> 1` gives "expected `->`, found an attribute".
+Patterns are Rust's (spec 8). Cause: `lexer.rs` around line 826; `@` right
+after a name is a binding, not an attribute.
+
+### R4. A UTF-8 byte order mark at the start of a file
+
+- [ ] open
+
+A file that starts with U+FEFF gives RIM0001 "unexpected character". rustc
+accepts it in a `.rs` file, and some editors on Windows write it.
+
+### R5. A comment after a `rust` or `macro_rules!` header
+
+- [ ] open
+
+`rust // c` and `macro_rules! one // c` give RIM0008; `m! // c` works. A.2:
+comments may stand between any two tokens. Cause: `lexer.rs` around line
+364 compares the whole line, and around line 1058 wants nothing after the
+name.
+
+### R6. `match` with an `if ... then ... else ...` head inside brackets
+
+- [ ] open
+
+Inside brackets, `match if c then a else b` followed by deeper arms gives
+RIM0002 "expected indented match arms"; outside brackets it works. Cause:
+`then` clears `opener` in `lexer.rs` (around line 931).
+
+### R7. Nested block comments in macro bodies and `rust` blocks
+
+- [ ] open
+
+`capture_balanced` does not nest `/* */`, so a `)` in an inner comment
+closes the macro body (RIM0004); A.2 says these comments nest. In a `rust`
+block, a block comment over several lines ends the block when one of its
+lines starts left of the block.
+
+### R8. `{ name }` with spaces in a format string
+
+- [ ] open
+
+`println("{ n + 1 }")` works, `println("{ name }")` gives rustc's "invalid
+format string": a plain name is kept inline without trimming its spaces.
+Cause: `emit.rs` around line 2611.
+
+### R9. False errors inside a lazy comprehension
+
+- [ ] open
+
+`(async move fetch(u).await for u in urls)` gives RIM0014, "`.await`
+cannot be used in a lazy comprehension", but the `.await` belongs to the
+async block. A `loop` whose `break x * 2` is the element gives the `break`
+error, and so would a labeled `do` block. Cause: `in_lazy` in `emit.rs`
+(around lines 992-1009) is not reset for async blocks, loops and labeled
+blocks.
+
+### R10. `rim fmt` refuses a file with `!` (the never type) before `=` or `=>`
+
+- [ ] open
+
+`fn never() -> ! = panic("x")`, `let f = () -> ! => panic("x")` and
+`let x: ! = ...` make `rim fmt` fail with RIM0020 ("formatting would change
+the code here"), so the whole file is never formatted. `rim import` writes
+this form, so a fresh import fails `rim fmt --check`. Cause: `!` after `->`
+or `:` is taken as a prefix operator (`fmt.rs` around line 446) and joined
+to `=` (`fmt.rs` around line 228), which reads as `!=`.
+
+### R11. Constructs the grammar of Appendix A allows and the parser rejects
+
+- [ ] open
+
+- a macro call in a struct body (`type_member` includes `macro_invocation`);
+- a `rust` block in a struct body (`type_member` includes `item`);
+- `macro_rules! m ( ... );` and `[ ... ];` (`token_tree`);
+- `Container[Item[u8] = bool]` (`type_binding` with type arguments);
+- `S { @cfg(unix) a, b }` in a pattern (attributes on field patterns);
+- `fn(@cfg(unix) x: u8)` as a type (attributes on parameters);
+- `@doc = "..."` with a string over several lines (`lexer.rs` around line
+  1008 reads to the end of the line);
+- `type Item[a]: Sized where Self: a = &a u8` (a `where` before `=`).
+
+Either the parser takes them or the grammar loses them.
+
+## B: robustness
+
+### B1. The nesting limit (RIM0019) is not applied everywhere
+
+- [ ] open
+
+`use a.{a.{...}}`, bounds in parentheses `T: ((...Clone...))`, `u8???...`,
+`x |> g |> g ...` and `a = a = ...` are not counted: a thousand `?` are
+accepted, and tens of thousands make plain `rim emit` overflow its stack
+while it formats the Rust (exit 134; `--raw` works). Spec 13: past 100
+levels or 800 links, RIM0019. Causes: `use_tree` (`parser/item.rs` around
+line 213), `bound()` (`parser/ty.rs` around line 374), the `?` loop
+(`parser/ty.rs` around line 22), `pipes()` (`parser/expr.rs` around line
+179), and the right side of `=` (`parser/expr.rs` around line 169).
+
+### B2. `rim emit` waits for rustfmt without a limit
+
+- [ ] open
+
+A 400-stage pipe makes 400 nested calls, and rustfmt takes minutes on it;
+`rim emit` waits (`prettify` in `project.rs`, around line 587). With
+`--raw`, or without rustfmt, it takes 0.01 s. `rim eject` formats the same
+way.
+
+### B3. Many strings inside one bracket are read in quadratic time
+
+- [ ] open
+
+An array of 20,000 strings takes 9.3 s to translate; the same array of
+numbers takes 0.19 s. Cause: `in_format_position` in `lexer.rs` (around
+line 667) scans back to the opening bracket for every string after `,` or
+`(`.
+
+### B4. A panic in the compiler stops the language server
+
+- [ ] open
+
+No call of the compiler in `rim lsp` (or `rim fmt`, or the playground's
+WebAssembly module) is guarded with `catch_unwind`. None is known to panic
+today, but one that does takes the editor's server down while the user
+types, and leaves the playground's module trapped.
+
+### B5. Panic messages printed for caught panics, and a panic on a closed pipe
+
+- [ ] open
+
+When rustfmt fails on a raw body and prettyplease panics, the panic is
+caught (`project.rs` around line 593) but its message is still printed; the
+output is right and the exit is 0. `rim emit file | (exit 0)` panics with
+"failed printing to stdout: Broken pipe".
+
+## T: the rim tool
+
+### T1. `rim test` and `rim bench` print each diagnostic two or three times
+
+- [ ] open
+
+A warning in a library with tests is printed twice in Rustim spelling (once
+for the library and once for its test build, where cargo prints it once
+with "(1 duplicate)"), and a third time from the second cargo run, with the
+line of Rust (`let unused = 5;`, `#[warn(unused_variables)]`). Errors are
+not merged either. Cause: `main.rs` around lines 239-301.
+
+### T2. Backtrace frames in `rim test` and `rim bench` are not mapped
+
+- [ ] open
+
+With `RUST_BACKTRACE=1`, the `panicked at src/lib.rim:7:13` line is mapped
+but the frames say `at ./src/lib.rs:14:21`. Spec 12 says backtraces are
+rewritten. Cause: `leads_to_shadow` in `project.rs` (around line 94)
+resolves `./` against rim's directory, and cargo runs test binaries from
+`target/rim/<package>`.
+
+### T3. Files beside the members of a workspace are missing from the shadow copy and from `rim eject`
+
+- [ ] open
+
+With `members = ["crates/*"]` and `crates/data/words.txt`, a member's
+`include_str!("../../data/words.txt")` fails: `couldn't read`. Neither
+`target/rim/crates/` nor the ejected workspace has `data/` (or a
+`crates/README.md`). Spec 12: everything else is linked. Cause:
+`project.rs` around line 811 makes a directory that holds a package a real
+directory and does not carry its other entries.
+
+### T4. `rim eject` and `rim publish` write absolute paths for path dependencies
+
+- [ ] open
+
+`hr = { path = "../hr" }` (a plain Rust package) becomes
+`hr = { path = "/Users/.../hr" }` in the ejected manifest and in
+`target/rim-publish/Cargo.toml`. The crate is then not movable, and a
+published crate's `Cargo.toml.orig` would carry the author's home
+directory. Cause: `project.rs` around line 1040.
+
+### T5. An edition `rim` does not know is not handled as the spec says
+
+- [ ] open
+
+With `edition = "2"`, `rim build` first reads every file by edition 1 and
+reports its syntax errors, then the edition error. `rim fmt` does not look
+at the edition at all and rewrites the files. Spec 12: stop with an error
+and compile nothing. Cause: `check_edition` runs in `manifest()` after
+`sources()` (`project.rs` around line 642); `Cmd::Fmt` never checks.
+
+### T6. `rim run` ignores `default-run`
+
+- [ ] open
+
+With `default-run = "tool"` and a `src/bin/tool.rim`, `rim run` runs the
+package's own binary; `cargo run` runs `tool`. Cause: `main.rs` around line
+235 falls back to the package's name.
+
+### T7. `rim cargo add <name> --path <dir>` fails when `<dir>` is a Rustim package
+
+- [ ] open
+
+`rim cargo add -p app geo --path crates/geo` fails: "no targets specified
+in the manifest", because cargo is pointed at the real directory, which has
+no `.rs` files, and not at its shadow copy. Writing the dependency by hand
+works. Cause: `main.rs` around lines 488-494.
+
+### T8. `--path` after an option of cargo is passed to cargo
+
+- [ ] open
+
+`rim test --lib --path x` looks for the project in the current directory;
+`rim publish --dry-run --path x` the same. Cause: the arguments that take
+cargo's options use `allow_hyphen_values` / `trailing_var_arg` (`main.rs`
+around lines 99 and 145).
+
+### T9. `rim test --doc` fails
+
+- [ ] open
+
+"Can't skip running doc tests with --no-run": the build step always adds
+`--no-run` (`main.rs` around line 244).
+
+### T10. Some names of single-file programs cannot be run
+
+- [ ] open
+
+`rim run build.rim` (and `deps.rim`, `examples.rim`, `incremental.rim`)
+fails with "the binary target name `build` is forbidden". The binary's
+name in the cache should not be taken from the file as it is (`main.rs`
+around line 601).
+
+### T11. `rim new` makes packages that cargo rejects
+
+- [ ] open
+
+`rim new "a b"`, `rim new my.app` and `rim new 1abc` exit 0, and the
+package does not build. `cargo new` refuses these names.
+
+### T12. `rim cargo build --message-format=...` fails
+
+- [ ] open
+
+"cannot specify two kinds of `message-format` arguments", because rim adds
+its own (`cargo.rs` around line 24).
+
+### T13. `rim build`, `run`, `check` and `clippy` take none of cargo's other options
+
+- [ ] open
+
+`--features`, `--example`, `--all-targets`, `--target` are refused ("unexpected
+argument"), where `rim test` takes cargo's options. Only `rim cargo build
+--features x` gets there.
+
+### T14. Deleting `Cargo.lock` does not resolve the dependencies again *(not re-checked)*
+
+- [ ] open
+
+The shadow copy's old lock is used and copied back. Cause: `generate` copies
+the lock only when it exists (`project.rs` around line 656), then
+`sync_lock` writes it back.
+
+### T15. The relay misses rewrites across its 8 KB reads *(not re-checked)*
+
+- [ ] open
+
+A program that writes 50,000 lines of `at src/main.rs:2:1` at once had 60
+left unmapped. Cause: `relay.rs` around line 25 lets out a partial line
+when it holds no `.rs` yet, such as a read that ends in `src/main.r`.
+
+### T16. Backtrace frames are not mapped when the path to the project has a space *(not re-checked)*
+
+- [ ] open
+
+Cause: `in_path` in `project.rs` (around line 90) excludes `' '`.
+
+### T17. A single-file program whose last statement never returns gets a warning about generated code *(not re-checked)*
+
+- [ ] open
+
+After `std.process.exit(42)` or `panic(...)`, rustc warns "unreachable
+expression" at the `Ok(())` that rim added, in Rust spelling.
+
+### T18. The language server reports errors in single-file programs *(not re-checked)*
+
+- [ ] open
+
+A file that `rim run` takes gets RIM0008, and no outline. The server always
+compiles a file as part of a project (`lsp.rs` around lines 598 and 943).
+A `.rim` file outside any package could be read as a single-file program.
+
+### T19. `@path = "other/q.rim"` on a `mod` is not rewritten *(not re-checked)*
+
+- [ ] open
+
+rustc then says `couldn't read src/other/q.rim`; it should read the
+generated `.rs`.
+
+### T20. Errors about an operator point at the start of the whole expression *(not re-checked)*
+
+- [ ] open
+
+For E0277 "cannot add", rustc points at the operator; rim points at the
+start of `a + 2 + "three"`, and for an expression over several lines at
+the wrong line.
+
+### T21. Positions in doc tests become line 1, column 1 *(not re-checked)*
+
+- [ ] open
+
+A position that cannot be mapped falls back to the start of the file
+(`unwrap_or_default` in `project.rs`, around line 152). It should be left
+as it is.
+
+### T22. An empty `XDG_CACHE_HOME` puts the cache in the current directory *(not re-checked)*
+
+- [ ] open
+
+The XDG rules say an empty value counts as unset (`main.rs` around line
+568).
+
+### T23. A program killed by a signal exits 1 without a word *(not re-checked)*
+
+- [ ] open
+
+`std.process.abort()` gives exit 1 and no message; the program itself
+exits 134 (`relay.rs` around line 61).
+
+### T24. A malformed JSON message stops `rim lsp` *(not re-checked)*
+
+- [ ] open
+
+It exits 1; JSON-RPC answers -32700 (parse error) and goes on.
+
+### T25. Messages that name a file in their words are not respelled *(not re-checked)*
+
+- [ ] open
+
+E0601's label says "consider adding a `main` function to `src/main.rs`".
+
+### T26. Paths on Windows *(suspected, from reading the code)*
+
+- [ ] open
+
+- `fs::canonicalize` gives `\\?\C:\...`, and turning `\` into `/` gives
+  `//?/C:/...` (`project.rs` around lines 242 and 1040, `lsp.rs` around
+  line 166): path dependencies outside the project, URIs of unopened files,
+  and the `rootUri` given to rust-analyzer.
+- `link()` copies on Windows, and the cleanup removes only links, so files
+  deleted from the project would stay in the shadow copy.
+- `code as u8` truncates exit codes.
+
+## I: rim import
+
+### I1. One doc comment with a trailing space inside a macro call leaves the whole file as Rust
+
+- [ ] open
+
+The `rust` block that would keep the item trims line ends (`print.rs`
+around line 424), so the item cannot come back the same, and the file is
+left as Rust. nix's `src/sys/socket/sockopt.rs` is left whole for this.
+
+### I2. A shebang line is dropped
+
+- [ ] open
+
+`#!/usr/bin/env rust-script` is gone from the `.rim`. Rustim cannot spell
+one, so such a file should be left as Rust; `syn::File::shebang` is never
+compared.
+
+### I3. `&'_ T` is written as `&T`
+
+- [ ] open
+
+On purpose (`print.rs` around line 1419), but not one of the differences
+spec 12 allows, and spec 5 says `&'_ str` is Rustim. Attribute macros see
+the change.
+
+### I4. A file with CRLF line ends imports to a file that fails `rim fmt --check`
+
+- [ ] open
+
+The `.rim` has LF ends but keeps a CR inside a string over several lines.
+
+### I5. Two spaces at the end of a doc comment line are dropped
+
+- [ ] open
+
+In Markdown they are a line break, so the rendered documentation changes.
+
+### I6. Printer gaps that the check catches
+
+- [ ] open
+
+These are kept as Rust, correctly, but each is Rust that could be written
+as Rustim: a closure called where it is written (`(|| -> R { .. })()`), a
+2015 trait object without `dyn`, an imported function called `write`
+(printed as the macro), a binding used inside `move ||` read as a module,
+and printer output that does not parse (async-trait `src/expand.rs:164`,
+crossbeam `atomic_cell.rs:69`, paste `tests/test_doc.rs:28`).
+
+## P: rustc's messages respelled
+
+### P1. A function pointer that returns a `Result` changes its meaning
+
+- [ ] open
+
+`fn() -> Result<u8, E>` becomes `fn() -> u8 ! E`, which Rustim reads as
+`Result<fn() -> u8, E>`. It should be `fn() -> (u8 ! E)`. Cause: `sugar` in
+`respell.rs` (around line 473).
+
+### P2. rustc's notation for a function item becomes a body
+
+- [ ] open
+
+`fn(&str) -> Result<u8, E> {parse}` becomes `fn(&str) -> u8 ! E = parse`
+(`respell.rs` around line 366).
+
+### P3. `'_` loses its apostrophe
+
+- [ ] open
+
+`&'_ str` becomes `&_ str`, which does not parse, and the words "explicit
+`'_` lifetime bound" become "explicit `_` lifetime bound". Spec 5: `'_`
+keeps its apostrophe. Cause: `respell.rs` around line 347.
+
+### P4. A leading `::` becomes `.`
+
+- [ ] open
+
+`::std::mem::swap` becomes `.std.mem.swap`; spec 3 keeps it:
+`::std.mem.swap` (`respell.rs` around line 513).
+
+### P5. `<[u8]>::len(x)` becomes `([u8]).len(x)`
+
+- [ ] open
+
+That is a method call on an array. Spec 7 writes `([u8])::len(x)`.
+
+### P6. Expressions respelled by half
+
+- [ ] open
+
+`|x| |y| x + y` becomes `x => |y| x + y`, and `!!x` becomes `!not x`.
+
+## F: rim fmt
+
+### F1. Not idempotent on deeply nested calls
+
+- [ ] open
+
+Twelve nested calls around a long one need a second `rim fmt`: the rounds
+of wrapping stop at 12 (`fmt.rs` around line 766).
+
+### F2. A wrapped `where` clause loses its alignment
+
+- [ ] open
+
+Wrapped bounds continue left of the predicate they belong to, and a later
+predicate moves from column 8 to column 2. Spec 12: the alignment of a
+multi-line `where` is kept.
+
+### F3. Some lines wider than 100 columns are never wrapped
+
+- [ ] open
+
+A line with an inline `name! { ... }` is left alone (`wrap.rs` around line
+371), as is a long `match` head with a method chain (`wrap.rs` around line
+162 breaks chains only after `=`, `->`, `:`, `return` or `in`). Spec 12
+leaves alone only lines with a comment at the end and lines whose long part
+is a string. `tests/golden/macros.rim:92` is 105 columns.
+
+## E: editors, playground, docs
+
+### E1. The playground does not indent after some lines that open a block
+
+- [ ] open
+
+Enter indents after `if` but not after `if let ...`, `while let ...`,
+`let x = match ...`, `do`, or a match arm ending in `->`; and the list has
+`elif`, which is not Rustim (`website/index.html`).
+
+### E2. The spec says Rust does not reserve `do`
+
+- [ ] open
+
+Spec 3: "Rustim reserves five words that Rust does not: `then`, `and`,
+`or`, `not` and `do`". Rust reserves `do`.
