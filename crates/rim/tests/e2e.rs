@@ -949,3 +949,21 @@ fn rim_cargo_add_takes_a_path_to_a_rustim_package() {
     let out = rim(&["build", "--path", path_str(&ws)]);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+/// `rim test --doc` runs the doc tests alone, as `cargo test --doc` does.
+#[test]
+fn rim_test_runs_the_doc_tests_alone() {
+    let dir = scratch("doc-tests");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"documented\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
+    fs::write(
+        dir.join("src/lib.rim"),
+        "/// Adds.\n///\n/// ```\n/// assert_eq!(documented::add(1, 2), 3);\n/// ```\npub fn add(a: u8, b: u8) -> u8 = a + b\n\ntest \"adds\"\n  assert_eq(add(1, 2), 3)\n",
+    )
+    .unwrap();
+    let out = rim(&["test", "--doc", "--path", path_str(&dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert_eq!(text.matches("test result: ok. 1 passed").count(), 1, "{text}");
+    assert!(text.contains("doctests"), "{text}");
+}

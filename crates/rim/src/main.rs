@@ -272,7 +272,12 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             // so that the tests that run next are the ones it built.
             let mut build_args = vec!["test".to_string(), "--no-run".to_string()];
             build_args.extend(scope.cargo_args());
-            build_args.extend(cargo.iter().filter(|a| *a != "--no-run").cloned());
+            build_args.extend(cargo.iter().filter(|a| *a != "--no-run" && *a != "--doc").cloned());
+            // Doc tests cannot be built without being run: the library
+            // they test is built instead.
+            if cargo.iter().any(|a| a == "--doc") && !build_args.iter().any(|a| a == "--lib") {
+                build_args.push("--lib".into());
+            }
             let ok = run_cargo(&project, &build_args)?.is_some();
             project::sync_lock(&project);
             if !ok || cargo.iter().any(|a| a == "--no-run") {
