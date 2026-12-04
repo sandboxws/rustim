@@ -595,26 +595,50 @@ pub fn prettify(rust: &str) -> String {
     }
 }
 
+/// How long rustfmt may take on one file. Rust as deep as a long pipe can
+/// take it minutes; past this the in-process formatter does the work.
+const RUSTFMT_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn rustfmt(rust: &str) -> Option<String> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    let mut child = Command::new("rustfmt")
-        .args(["--edition", "2024", "--emit", "stdout"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    // Write from a thread so a full pipe cannot block both sides.
+    let mut command = std::process::Command::new("rustfmt");
+    command.args(["--edition", "2024", "--emit", "stdout"]);
+    formatted_by(command, rust, RUSTFMT_LIMIT)
+}
+
+/// What `command` prints for `rust` on its input, if it is done within
+/// `limit`; otherwise it is stopped.
+fn formatted_by(mut command: std::process::Command, rust: &str, limit: std::time::Duration) -> Option<String> {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    // Write and read from threads so a full pipe cannot block either side.
     let mut stdin = child.stdin.take()?;
+    let mut stdout = child.stdout.take()?;
     let input = rust.to_string();
     let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let out = child.wait_with_output().ok()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        stdout.read_to_end(&mut out).map(|_| out)
+    });
+    let deadline = std::time::Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(5)),
+            _ => {
+                // Its pipes close with it, which ends both threads.
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
     writer.join().ok()?.ok()?;
-    let formatted = String::from_utf8(out.stdout).ok().filter(|s| !s.trim().is_empty())?;
+    let out = reader.join().ok()?.ok()?;
+    let formatted = String::from_utf8(out).ok().filter(|s| !s.trim().is_empty())?;
     // rustfmt can report an internal error (some comment layouts trigger
     // one) and still print usable output, so judge the output itself.
-    if out.status.success() || syn::parse_file(&formatted).is_ok() {
+    if status.success() || syn::parse_file(&formatted).is_ok() {
         Some(formatted)
     } else {
         None
@@ -1097,4 +1121,23 @@ fn manifest(layout: &Layout, index: usize, shadow: &Path, eject: bool) -> Result
         }
     }
     Ok(doc.to_string())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_formatter_that_takes_too_long_is_stopped() {
+        let mut slow = std::process::Command::new("sh");
+        slow.args(["-c", "cat >/dev/null; sleep 30"]);
+        let start = Instant::now();
+        assert_eq!(formatted_by(slow, "fn f() {}\n", Duration::from_millis(300)), None);
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+
+        let mut quick = std::process::Command::new("cat");
+        quick.arg("-");
+        assert_eq!(formatted_by(quick, "fn f() {}\n", Duration::from_secs(10)).as_deref(), Some("fn f() {}\n"));
+    }
 }

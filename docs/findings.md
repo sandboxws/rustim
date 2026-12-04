@@ -21,13 +21,13 @@ order of importance.
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
-| [B: robustness](#b-robustness) | 5 | 1 | 4 |
+| [B: robustness](#b-robustness) | 5 | 2 | 3 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **43** | **48** |
+| **All** | **91** | **44** | **47** |
 
 ## S: wrong without a word, or loses files
 
@@ -568,7 +568,7 @@ line 213), `bound()` (`parser/ty.rs` around line 374), the `?` loop
 
 ### B2. `rim emit` waits for rustfmt without a limit
 
-- [ ] open
+- [x] fixed: *Give rustfmt ten seconds a file, then format in-process*
 
 A 400-stage pipe makes 400 nested calls, and rustfmt takes minutes on it;
 `rim emit` waits (`prettify` in `project.rs`, around line 587). With
