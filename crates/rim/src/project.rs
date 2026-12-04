@@ -97,6 +97,59 @@ impl Project {
         names
     }
 
+    /// rustc names a file in the words of some messages too: "consider
+    /// adding a `main` function to `src/main.rs`", or "to create the
+    /// module `gone`, create file \"src/gone.rs\"". A generated file is
+    /// named as the `.rim` file it was generated from, and a file to write
+    /// among them as the `.rim` file to write.
+    pub fn rename_quoted(&self, text: &str) -> String {
+        if !text.contains(".rs`") && !text.contains(".rs\"") {
+            return text.to_string();
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(open) = rest.find(['`', '"']) {
+            let quote = &rest[open..open + 1];
+            let Some(len) = rest[open + 1..].find(quote) else { break };
+            let inner = &rest[open + 1..open + 1 + len];
+            out.push_str(&rest[..=open]);
+            match self.rim_name(inner) {
+                Some(name) => out.push_str(&name),
+                None => out.push_str(inner),
+            }
+            out.push_str(quote);
+            rest = &rest[open + len + 2..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// The name to show for a `.rs` file that rustc names in words.
+    fn rim_name(&self, rust: &str) -> Option<String> {
+        if !rust.ends_with(".rs") {
+            return None;
+        }
+        let path = Path::new(rust);
+        let in_package = |g: &Generated| g.rs_rel.strip_prefix(&g.package_dir).ok().map(Path::to_path_buf);
+        if let Some(g) = self.files.iter().find(|g| g.rs_rel == path) {
+            return Some(g.display_path.clone());
+        }
+        // From inside its package, when no other package has one of that name.
+        let named: Vec<&Generated> = self.files.iter().filter(|g| in_package(g).as_deref() == Some(path)).collect();
+        if let [g] = named[..] {
+            return Some(g.display_path.clone());
+        }
+        // A file not yet written, next to generated files: `src/gone.rs`,
+        // or `src/gone/mod.rs`.
+        let parent = path.parent()?;
+        let dir = if path.file_name()? == "mod.rs" { parent.parent()? } else { parent };
+        let g = self.files.iter().find(|g| g.rs_rel.parent() == Some(dir))?;
+        // Shown from where its package's files are shown from.
+        let shown = in_package(g)?.with_extension("rim");
+        let prefix = g.display_path.strip_suffix(path_text(&shown).as_str())?;
+        Some(format!("{prefix}{}", path_text(&path.strip_prefix(&g.package_dir).ok()?.with_extension("rim"))))
+    }
+
     /// rustc names some things by where they are, as in
     /// `{closure@src/main.rs:3:13: 3:16}`. Rewrite such positions in
     /// generated files as positions in the `.rim` files.
@@ -1345,6 +1398,31 @@ mod tests {
         let one = project(vec![generated("", "t", src)]);
         assert_eq!(one.relocate(&frame("t")).lines().nth(1).unwrap().trim(), "at src/lib.rim:2:3");
         assert_eq!(one.relocate(&format!("panicked at src/lib.rs:{line}:{column}:")), "panicked at src/lib.rim:2:3:");
+    }
+
+    /// A file named in a message's words is named as its `.rim` file, and
+    /// so is a file to write among generated ones.
+    #[test]
+    fn files_named_in_words_are_rim_files() {
+        let src = "pub fn f()\n  ()\n";
+        let two = project(vec![generated("crates/app", "app", src), generated("crates/lib", "lib", src)]);
+        let cases = [
+            ("consider adding a `main` function to `crates/app/src/lib.rs`", "consider adding a `main` function to `crates/app/src/lib.rim`"),
+            (
+                "to create the module `gone`, create file \"crates/app/src/gone.rs\" or \"crates/app/src/gone/mod.rs\"",
+                "to create the module `gone`, create file \"crates/app/src/gone.rim\" or \"crates/app/src/gone/mod.rim\"",
+            ),
+            // Two packages have a `src/lib.rs`: which one is not known.
+            ("in `src/lib.rs`", "in `src/lib.rs`"),
+            // Not next to a generated file, and not a file.
+            ("create file \"build/gone.rs\"", "create file \"build/gone.rs\""),
+            ("the `std::fs` module and `\"x.rs\"`", "the `std::fs` module and `\"x.rs\"`"),
+        ];
+        for (text, want) in cases {
+            assert_eq!(two.rename_quoted(text), want);
+        }
+        let one = project(vec![generated("", "app", src)]);
+        assert_eq!(one.rename_quoted("in `src/lib.rs`"), "in `src/lib.rim`");
     }
 
     /// A position in text is a start only: at a name it is the name, and

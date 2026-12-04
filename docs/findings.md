@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 24 | 2 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 25 | 1 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **71** | **20** |
+| **All** | **91** | **72** | **19** |
 
 ## S: wrong without a word, or loses files
 
@@ -801,7 +801,7 @@ It exits 1; JSON-RPC answers -32700 (parse error) and goes on.
 
 ### T25. Messages that name a file in their words are not respelled *(not re-checked)*
 
-- [ ] open
+- [x] fixed: *Name .rim files where rustc names a generated file in words*
 
 E0601's label says "consider adding a `main` function to `src/main.rs`".
 

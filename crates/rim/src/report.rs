@@ -149,7 +149,7 @@ pub fn syntax_error(path: &str, src: &str, diag: &rustim::Diag) {
 /// A piece of rustc's text about a `.rim` file, as its author would write
 /// it: code in Rustim spelling, and positions in the `.rim` file.
 pub fn respell(project: &Project, text: &str) -> String {
-    rustim::respell::message(&project.relocate(text))
+    rustim::respell::message(&project.rename_quoted(&project.relocate(text)))
 }
 
 /// Where a span is in the project's own code. A span inside a macro from
