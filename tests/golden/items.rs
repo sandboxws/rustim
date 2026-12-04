@@ -435,6 +435,20 @@ pub fn local_and_module() -> u8 {
     }
     helpers + inner()
 }
+mod settings {
+    pub const limit: u32 = 3;
+    pub static greeting: &str = "hi";
+}
+const fmt_level: u8 = 0;
+pub fn lowercase_values() -> u32 {
+    const base: u32 = 2;
+    fn twice() -> u32 {
+        base * 2
+    }
+    let s: &dyn std::fmt::Debug = &fmt_level;
+    println!("{s:?}");
+    base.pow(2) + settings::limit.pow(2) + settings::greeting.len() as u32 + twice()
+}
 #[cfg(test)]
 mod rim_tests {
     #[allow(unused_imports)]

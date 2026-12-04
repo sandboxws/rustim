@@ -113,29 +113,38 @@ pub struct Scopes {
     file_types: HashSet<String>,
     /// Constants and statics the file declares.
     file_values: HashSet<String>,
+    /// The same, with the name of the module that declares them (`crate`
+    /// at the top), for a path such as `cfg.limit`.
+    module_values: HashSet<(String, String)>,
+    /// Constants and statics declared in each block that is open, next to
+    /// `locals`: they are values in the whole block, items in it included.
+    block_values: Vec<HashSet<String>>,
 }
 
 impl Scopes {
     pub fn for_file(file: &File) -> Self {
         let mut scopes = Scopes::default();
-        collect_names(&file.items, &mut scopes);
+        collect_names(&file.items, "crate", &mut scopes);
         scopes
     }
 
     pub fn push(&mut self) {
         self.locals.push(HashSet::new());
         self.block_fns.push(HashSet::new());
+        self.block_values.push(HashSet::new());
     }
 
     pub fn pop(&mut self) {
         self.locals.pop();
         self.block_fns.pop();
+        self.block_values.pop();
     }
 
     /// Note the functions that the statements of a block declare or import
     /// by name, which shadow a builtin macro anywhere in the block.
     pub fn declare_block_items(&mut self, stmts: &[Stmt]) {
         let mut names = HashSet::new();
+        let mut values = HashSet::new();
         for stmt in stmts {
             if let StmtKind::Item(item) = &stmt.kind {
                 match &item.kind {
@@ -144,6 +153,9 @@ impl Scopes {
                     }
                     ItemKind::Extern { items, .. } => names.extend(item_fn_names(items)),
                     ItemKind::Use(tree) => collect_use(tree, None, &mut names),
+                    ItemKind::Const { name, .. } | ItemKind::Static { name, .. } => {
+                        values.insert(name.clone());
+                    }
                     _ => {}
                 }
             }
@@ -152,6 +164,7 @@ impl Scopes {
             self.push();
         }
         self.block_fns.last_mut().unwrap().extend(names);
+        self.block_values.last_mut().unwrap().extend(values);
     }
 
     /// Set aside the locals of the bodies around, for an item inside one,
@@ -214,7 +227,12 @@ impl Scopes {
     pub fn kind(&self, e: &Expr) -> Kind {
         match &e.kind {
             ExprKind::Ident(n) => {
-                if n == "self" || n == "None" || self.is_local(n) || self.file_values.contains(n) {
+                if n == "self"
+                    || n == "None"
+                    || self.is_local(n)
+                    || self.file_values.contains(n)
+                    || self.block_values.iter().any(|s| s.contains(n))
+                {
                     Kind::Value
                 } else if n == "Self" || is_type_name(n) || self.file_types.contains(n) {
                     Kind::Type
@@ -229,7 +247,7 @@ impl Scopes {
                 // After a type comes a variant, constant or function: a value.
                 Kind::Type => Kind::Value,
                 Kind::Module => {
-                    if is_all_caps(name) {
+                    if is_all_caps(name) || self.module_value(base, name) {
                         Kind::Value
                     } else if PRIMITIVES.contains(&name.as_str()) {
                         // `std.f64.consts`: a module named after a primitive.
@@ -254,18 +272,31 @@ impl Scopes {
             _ => Kind::Value,
         }
     }
+
+    /// Whether `module.name` is a constant or static the file declares in
+    /// that module. `self` and `super` may be any module.
+    fn module_value(&self, module: &Expr, name: &str) -> bool {
+        let module = match &module.kind {
+            ExprKind::Ident(n) | ExprKind::Field { name: n, .. } => n.as_str(),
+            _ => return false,
+        };
+        if matches!(module, "self" | "super") {
+            return self.module_values.iter().any(|(_, value)| value == name);
+        }
+        self.module_values.contains(&(module.to_string(), name.to_string()))
+    }
 }
 
-fn collect_names(items: &[Item], scopes: &mut Scopes) {
+fn collect_names(items: &[Item], module: &str, scopes: &mut Scopes) {
     for item in items {
         match &item.kind {
             ItemKind::Fn(f) => {
                 scopes.file_names.insert(f.name.clone());
             }
             ItemKind::Use(tree) => collect_use(tree, None, &mut scopes.file_names),
-            ItemKind::Mod { items: Some(items), .. } => collect_names(items, scopes),
+            ItemKind::Mod { name, items: Some(items) } => collect_names(items, name, scopes),
             // `unsafe extern "C" { fn write(..) }` declares functions too.
-            ItemKind::Extern { items, .. } => collect_names(items, scopes),
+            ItemKind::Extern { items, .. } => collect_names(items, module, scopes),
             ItemKind::Struct(s) => {
                 scopes.file_types.insert(s.name.clone());
             }
@@ -280,6 +311,7 @@ fn collect_names(items: &[Item], scopes: &mut Scopes) {
             }
             ItemKind::Const { name, .. } | ItemKind::Static { name, .. } => {
                 scopes.file_values.insert(name.clone());
+                scopes.module_values.insert((module.to_string(), name.clone()));
             }
             _ => {}
         }
