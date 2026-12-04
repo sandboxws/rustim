@@ -166,6 +166,32 @@ fn f() -> u8
     }
 }
 
+/// `main` of a single-file program returns a result, so a bare `return`
+/// among its statements returns `Ok(())`. In a closure, an async block or
+/// an item it leaves that instead.
+#[test]
+fn a_bare_return_at_the_top_of_a_program_returns_ok() {
+    let src = "\
+let args: Vec[String] = std.env.args().collect()
+let check = (n: usize) =>
+  if n > 3
+    return
+  println(\"small\")
+check(args.len())
+let later = async
+  return
+fn helper()
+  return
+if args.len() < 5
+  return
+";
+    let rust = rustim::compile_script(src).unwrap().rust;
+    syn::parse_file(&rust).unwrap_or_else(|e| panic!("does not parse: {e}\n{rust}"));
+    assert_eq!(rust.matches("return").count(), 4, "{rust}");
+    assert_eq!(rust.matches("return Ok(())").count(), 1, "{rust}");
+    assert!(rust.contains("if args.len() < 5 {\n        return Ok(());"), "{rust}");
+}
+
 fn error(src: &str) -> (String, usize, usize) {
     match rustim::compile(src) {
         Ok(out) => panic!("expected an error, got:\n{}", out.rust),

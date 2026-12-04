@@ -33,6 +33,10 @@ struct Emitter {
     /// Set inside a lazy comprehension, which is a closure: `?`, `.await`
     /// and `return` there would not mean what they say.
     in_lazy: bool,
+    /// Set in the statements of a single-file program, outside closures,
+    /// async blocks and items: a bare `return` there leaves `main`, which
+    /// returns a result.
+    script_main: bool,
     /// Set inside a comprehension, whose loop the author cannot see: a bare
     /// `break` or `continue` has nothing to refer to.
     in_hidden_loop: bool,
@@ -79,6 +83,7 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         self_is_reference: false,
         operator_method: false,
         in_lazy: false,
+        script_main: false,
         in_hidden_loop: false,
         it_names: Vec::new(),
         words: src
@@ -111,7 +116,9 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         em.fresh_line();
         em.w("fn main() -> Result<(), Box<dyn std::error::Error>> ");
         let body = Block { stmts: file.script.clone(), span: first.span.to(last.span) };
+        em.script_main = true;
         em.block_then(&body, Ctx::Unit, Some("Ok(())"));
+        em.script_main = false;
     }
     em.comments_before(usize::MAX);
     if let Some(d) = em.errors.into_iter().next() {
@@ -2079,7 +2086,9 @@ impl Emitter {
             }
             StmtKind::Item(item) => {
                 let outer = self.scopes.hide_locals();
+                let main = std::mem::take(&mut self.script_main);
                 self.item(item);
+                self.script_main = main;
                 self.scopes.restore_locals(outer);
             }
         }
@@ -2382,9 +2391,11 @@ impl Emitter {
                 // A closure is a function of its own.
                 let lazy = std::mem::take(&mut self.in_lazy);
                 let hidden = std::mem::take(&mut self.in_hidden_loop);
+                let main = std::mem::take(&mut self.script_main);
                 self.no_cond(|s| s.expr(body, Ctx::Value));
                 self.in_lazy = lazy;
                 self.in_hidden_loop = hidden;
+                self.script_main = main;
                 self.it_names.pop();
             }
             ExprKind::It => {
@@ -2538,8 +2549,13 @@ impl Emitter {
             }
             ExprKind::Block { prefix, block } => {
                 self.w(prefix);
-                let inner = if prefix.starts_with("async") { Ctx::Value } else { ctx };
+                let is_async = prefix.starts_with("async");
+                let inner = if is_async { Ctx::Value } else { ctx };
+                // `return` in an async block leaves the block.
+                let main = self.script_main && !is_async;
+                let outer = std::mem::replace(&mut self.script_main, main);
                 self.block(block, inner);
+                self.script_main = outer;
             }
             ExprKind::LabeledBlock { label, block } => {
                 self.w("'");
@@ -2576,9 +2592,11 @@ impl Emitter {
                 // A closure is a function of its own.
                 let lazy = std::mem::take(&mut self.in_lazy);
                 let hidden = std::mem::take(&mut self.in_hidden_loop);
+                let main = std::mem::take(&mut self.script_main);
                 self.no_cond(|s| s.expr(body, Ctx::Value));
                 self.in_lazy = lazy;
                 self.in_hidden_loop = hidden;
+                self.script_main = main;
                 if needs_block {
                     self.w(" }");
                 }
@@ -2586,7 +2604,7 @@ impl Emitter {
             }
             ExprKind::Return(value) => {
                 self.check_lazy("`return`", e.span);
-                self.w("return");
+                self.w(if self.script_main && value.is_none() { "return Ok(())" } else { "return" });
                 if let Some(v) = value {
                     self.w(" ");
                     self.no_cond(|s| s.expr(v, Ctx::Value));
