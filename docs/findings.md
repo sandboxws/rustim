@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 7 | 19 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 8 | 18 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **54** | **37** |
+| **All** | **91** | **55** | **36** |
 
 ## S: wrong without a word, or loses files
 
@@ -674,7 +674,7 @@ works. Cause: `main.rs` around lines 488-494.
 
 ### T8. `--path` after an option of cargo is passed to cargo
 
-- [ ] open
+- [x] fixed: *Keep rim's --path when it comes after an option of cargo's*
 
 `rim test --lib --path x` looks for the project in the current directory;
 `rim publish --dry-run --path x` the same. Cause: the arguments that take

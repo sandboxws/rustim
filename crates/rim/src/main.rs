@@ -264,7 +264,8 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             let exe = pick_executable(&result, wanted, named.is_some())?;
             Ok(relay::run(Command::new(&exe).args(&args), &project, false)? as u8)
         }
-        Cmd::Test { scope, cargo, args } => {
+        Cmd::Test { mut scope, mut cargo, args } => {
+            take_path(&mut cargo, &mut scope.path);
             let Some(project) = generate(&scope.path)? else { return Ok(1) };
             // The build is a run of its own, so that rustc's messages are
             // shown in Rustim spelling. It takes cargo's options as given,
@@ -329,7 +330,10 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             Ok(relay::run_tests(Command::new("cargo").args(&cargo_args).current_dir(&project.cwd), &project)? as u8)
         }
         Cmd::Cargo { path, args } => any_cargo(&path, args),
-        Cmd::Publish { path, args } => publish(&path, "publish", &args),
+        Cmd::Publish { mut path, mut args } => {
+            take_path(&mut args, &mut path);
+            publish(&path, "publish", &args)
+        }
         Cmd::Import { path, out } => {
             let reports = import::run(&path, out.as_deref())?;
             let (mut items, mut kept, mut failed) = (0, 0, 0);
@@ -595,6 +599,24 @@ fn publish(path: &Path, command: &str, args: &[String]) -> Result<u8, String> {
 
 /// Choose the program to run: the one called `wanted` if there is one, and
 /// otherwise the only one. `strict` means `wanted` was asked for by name.
+/// Arguments that take cargo's options take everything after the first of
+/// them, rim's `--path` too (`rim test --lib --path x`). The command has no
+/// `--path` of its own for cargo, so it is rim's: take it back.
+fn take_path(args: &mut Vec<String>, path: &mut PathBuf) {
+    let mut i = 0;
+    while i < args.len() && args[i] != "--" {
+        if args[i] == "--path" && i + 1 < args.len() {
+            *path = PathBuf::from(args.remove(i + 1));
+            args.remove(i);
+        } else if let Some(p) = args[i].strip_prefix("--path=") {
+            *path = PathBuf::from(p);
+            args.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+}
+
 fn pick_executable(result: &cargo::BuildResult, wanted: Option<&str>, strict: bool) -> Result<PathBuf, String> {
     let named = wanted.and_then(|w| result.executables.iter().find(|(name, _)| name == w));
     match (named, result.executables.as_slice()) {

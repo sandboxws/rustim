@@ -122,6 +122,16 @@ fn the_tests_of_a_library_example_pass() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(stdout(&out).contains("34 passed; 0 failed"), "{}", stdout(&out));
     assert!(!stderr(&out).contains("warning"), "{}", stderr(&out));
+
+    // `--path` is rim's, also after an option of cargo's.
+    let joined = format!("--path={}", path_str(&dir));
+    for path in [vec!["--path", path_str(&dir)], vec![joined.as_str()]] {
+        let mut args = vec!["test", "--lib"];
+        args.extend(path);
+        let out = Command::new(env!("CARGO_BIN_EXE_rim")).args(&args).current_dir(std::env::temp_dir()).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        assert!(stdout(&out).contains("34 passed; 0 failed"), "{args:?}: {}", stdout(&out));
+    }
 }
 
 /// `rim test` takes what `cargo test` takes: a test name, cargo's options
