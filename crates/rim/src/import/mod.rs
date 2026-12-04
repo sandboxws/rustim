@@ -434,6 +434,31 @@ mod tests {
         imported.rim
     }
 
+    /// A guard written with a block is put in parentheses, so that `->`
+    /// can follow it. A pattern with generic arguments has no Rustim
+    /// spelling, and says so.
+    #[test]
+    fn a_guard_with_a_block_and_a_pattern_with_generics() {
+        let rim = rim("\
+pub fn f(x: Option<u8>) -> bool {
+    match x {
+        Some(n)
+            if {
+                let m = n * 2;
+                m > 4
+            } =>
+        {
+            true
+        }
+        _ => false,
+    }
+}
+");
+        assert_eq!(rim, "pub fn f(x: u8?) -> bool\n  match x\n    Some(n) if (do\n      let m = n * 2\n      m > 4\n    ) -> true\n    _ -> false\n");
+        let imported = import("pub fn g(x: Option<u8>) -> bool {\n    matches!(x, None::<u8>)\n}\n");
+        assert_eq!(imported.raw, vec![(1, "a pattern with generic arguments".to_string())], "{}", imported.rim);
+    }
+
     /// A file with CRLF line ends is read as rustc reads it: a string over
     /// two lines has no `\r` in it.
     #[test]

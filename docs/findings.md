@@ -23,11 +23,11 @@ order of importance.
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
-| [I: rim import](#i-rim-import) | 6 | 5 | 1 |
+| [I: rim import](#i-rim-import) | 6 | 6 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **78** | **13** |
+| **All** | **91** | **79** | **12** |
 
 ## S: wrong without a word, or loses files
 
@@ -858,7 +858,14 @@ In Markdown they are a line break, so the rendered documentation changes.
 
 ### I6. Printer gaps that the check catches
 
-- [ ] open
+- [x] fixed: *Put a match guard written with a block in parentheses in rim import*
+  (re-checked: the closure called where it is written, the binding inside
+  `move ||` and an imported `write` now import, and so do crossbeam's
+  `atomic_cell.rs` and paste's `tests/test_doc.rs`; async-trait's
+  `transform_sig` stays Rust for `None::<Token![mut]>`, which Rustim cannot
+  spell, and now says so. Left: `write` from a glob import, which the
+  printer cannot tell from the macro, and `Box<Fn(u8) -> u8>`, which syn
+  does not parse)
 
 These are kept as Rust, correctly, but each is Rust that could be written
 as Rustim: a closure called where it is written (`(|| -> R { .. })()`), a

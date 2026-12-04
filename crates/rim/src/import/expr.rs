@@ -368,8 +368,10 @@ impl Printer<'_> {
                 p.attrs(&arm.attrs)?;
                 p.pat(&arm.pat)?;
                 if let Some((_, guard)) = &arm.guard {
+                    // A guard written with a block is put in parentheses,
+                    // as the condition of `if` is: `->` follows it.
                     p.w(" if ");
-                    p.expr(guard)?;
+                    p.head(guard)?;
                 }
                 p.w(" ->");
                 p.arm_body(&arm.body, value)?;

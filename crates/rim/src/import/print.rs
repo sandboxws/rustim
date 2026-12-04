@@ -1716,6 +1716,15 @@ impl<'a> Printer<'a> {
 
     // ---- Patterns ---------------------------------------------------------
 
+    /// The path of a pattern, which has no generic arguments in Rustim:
+    /// `None::<u8>` is no pattern there.
+    fn pat_path(&mut self, qself: Option<&QSelf>, path: &syn::Path) -> R {
+        if path.segments.iter().any(|s| !s.arguments.is_none()) {
+            return no("a pattern with generic arguments");
+        }
+        self.type_path(qself, path)
+    }
+
     pub fn pat(&mut self, p: &Pat) -> R {
         match p {
             Pat::Ident(i) => {
@@ -1743,16 +1752,16 @@ impl<'a> Printer<'a> {
                 self.w("..");
                 Ok(())
             }
-            Pat::Path(path) => self.type_path(path.qself.as_ref(), &path.path),
+            Pat::Path(path) => self.pat_path(path.qself.as_ref(), &path.path),
             Pat::TupleStruct(t) => {
-                self.type_path(t.qself.as_ref(), &t.path)?;
+                self.pat_path(t.qself.as_ref(), &t.path)?;
                 self.w("(");
                 self.pat_list(t.elems.iter())?;
                 self.w(")");
                 Ok(())
             }
             Pat::Struct(s) => {
-                self.type_path(s.qself.as_ref(), &s.path)?;
+                self.pat_path(s.qself.as_ref(), &s.path)?;
                 self.w(" { ");
                 for (i, f) in s.fields.iter().enumerate() {
                     if i > 0 {
