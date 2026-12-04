@@ -1887,6 +1887,7 @@ impl Emitter {
         self.w("{");
         self.indent += 1;
         self.scopes.push();
+        self.scopes.declare_block_items(&b.stmts);
         let saved = std::mem::take(&mut self.cond_depth);
         // A last line `()` closes the block: what is before it are all
         // statements, and the block has no value. Nothing is written for

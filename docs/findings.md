@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 3 | 9 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 4 | 8 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 0 | 19 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 1 | 10 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **4** | **86** |
+| **All** | **90** | **5** | **85** |
 
 ## S: wrong without a word, or loses files
 
@@ -90,7 +90,11 @@ leave the explicit indices as written.
 
 ### S4. A builtin macro is not shadowed by every function the file defines
 
-- [ ] open
+- [x] fixed, the first two cases: *Let a function declared in a block or an extern block shadow a builtin macro*
+- [~] the third is left as it is: spec 9 says "defined in the file", and a
+  program that imports `geometry.*` and calls its `vec` compiles today
+  because of it. Reading the functions of a module only inside that module
+  would change what such a program means.
 
 ```
 fn main()

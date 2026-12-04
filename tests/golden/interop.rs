@@ -78,3 +78,18 @@ fn port(text: &str) -> Result<u16, Error> {
     };
     Ok(port)
 }
+fn scaled() -> i32 {
+    fn dbg(x: i32) -> i32 {
+        x * 100
+    }
+    dbg(2)
+}
+fn noisy(x: i32) -> i32 {
+    dbg!(x)
+}
+unsafe extern "C" {
+    fn write(fd: i32, buf: *const u8, n: usize) -> isize;
+}
+fn say(msg: &str) -> isize {
+    unsafe { write(1, msg.as_ptr(), msg.len()) }
+}

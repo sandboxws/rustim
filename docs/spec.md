@@ -854,9 +854,11 @@ let zeros = vec(0u8; 16)
 assert_eq(xs.len(), 3, "wrong length for {name}")
 ```
 
-A function with one of these names that is defined in the file, imported by
-name, or bound as a local variable takes priority (`matches` is the one
-exception and is always the macro). Glob imports do not take priority.
+A function with one of these names that is defined in the file (in an
+`extern` block too), imported by name, or bound as a local variable takes
+priority (`matches` is the one exception and is always the macro). A
+function declared, or imported, inside a block takes priority in that
+block, which is where Rust sees it. Glob imports do not take priority.
 
 ### Format strings
 

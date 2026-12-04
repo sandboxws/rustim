@@ -102,6 +102,9 @@ pub fn operator(name: &str, params: usize) -> Option<Operator> {
 #[derive(Default)]
 pub struct Scopes {
     locals: Vec<HashSet<String>>,
+    /// Functions declared, or imported by name, in each block that is open,
+    /// next to `locals`: they are seen in the whole of their block.
+    block_fns: Vec<HashSet<String>>,
     /// Functions defined in the file and names it imports explicitly. These
     /// shadow the builtin macros of the same name.
     file_names: HashSet<String>,
@@ -121,10 +124,34 @@ impl Scopes {
 
     pub fn push(&mut self) {
         self.locals.push(HashSet::new());
+        self.block_fns.push(HashSet::new());
     }
 
     pub fn pop(&mut self) {
         self.locals.pop();
+        self.block_fns.pop();
+    }
+
+    /// Note the functions that the statements of a block declare or import
+    /// by name, which shadow a builtin macro anywhere in the block.
+    pub fn declare_block_items(&mut self, stmts: &[Stmt]) {
+        let mut names = HashSet::new();
+        for stmt in stmts {
+            if let StmtKind::Item(item) = &stmt.kind {
+                match &item.kind {
+                    ItemKind::Fn(f) => {
+                        names.insert(f.name.clone());
+                    }
+                    ItemKind::Extern { items, .. } => names.extend(item_fn_names(items)),
+                    ItemKind::Use(tree) => collect_use(tree, None, &mut names),
+                    _ => {}
+                }
+            }
+        }
+        if self.block_fns.is_empty() {
+            self.push();
+        }
+        self.block_fns.last_mut().unwrap().extend(names);
     }
 
     pub fn declare(&mut self, name: &str) {
@@ -139,7 +166,10 @@ impl Scopes {
     }
 
     pub fn is_builtin_macro(&self, name: &str) -> bool {
-        BUILTINS.contains(&name) && !self.is_local(name) && !self.file_names.contains(name)
+        BUILTINS.contains(&name)
+            && !self.is_local(name)
+            && !self.file_names.contains(name)
+            && !self.block_fns.iter().any(|s| s.contains(name))
     }
 
     pub fn declare_pattern(&mut self, pat: &Pat) {
@@ -222,6 +252,8 @@ fn collect_names(items: &[Item], scopes: &mut Scopes) {
             }
             ItemKind::Use(tree) => collect_use(tree, None, &mut scopes.file_names),
             ItemKind::Mod { items: Some(items), .. } => collect_names(items, scopes),
+            // `unsafe extern "C" { fn write(..) }` declares functions too.
+            ItemKind::Extern { items, .. } => collect_names(items, scopes),
             ItemKind::Struct(s) => {
                 scopes.file_types.insert(s.name.clone());
             }
@@ -240,6 +272,19 @@ fn collect_names(items: &[Item], scopes: &mut Scopes) {
             _ => {}
         }
     }
+}
+
+/// The functions among `items`, those of `extern` blocks included.
+fn item_fn_names(items: &[Item]) -> Vec<String> {
+    let mut names = Vec::new();
+    for item in items {
+        match &item.kind {
+            ItemKind::Fn(f) => names.push(f.name.clone()),
+            ItemKind::Extern { items, .. } => names.extend(item_fn_names(items)),
+            _ => {}
+        }
+    }
+    names
 }
 
 fn collect_use(tree: &UseTree, parent: Option<&str>, names: &mut HashSet<String>) {
