@@ -678,7 +678,13 @@ impl VisitMut for Normalizer {
             && let Meta::NameValue(nv) = &mut a.meta
             && let Expr::Lit(ExprLit { lit: Lit::Str(text), .. }) = &mut nv.value
         {
-            let value: Vec<String> = text.value().split('\n').map(|l| l.trim_end().to_string()).collect();
+            // Spaces at the end of a line say nothing, except two or more,
+            // which are a line break in Markdown.
+            let value: Vec<String> = text
+                .value()
+                .split('\n')
+                .map(|l| if super::print::is_hard_break(l) { format!("{}  ", l.trim_end()) } else { l.trim_end().to_string() })
+                .collect();
             *text = LitStr::new(&value.join("\n"), text.span());
             return;
         }

@@ -23,11 +23,11 @@ order of importance.
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
-| [I: rim import](#i-rim-import) | 6 | 0 | 6 |
+| [I: rim import](#i-rim-import) | 6 | 2 | 4 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **73** | **18** |
+| **All** | **91** | **75** | **16** |
 
 ## S: wrong without a word, or loses files
 
@@ -822,7 +822,7 @@ E0601's label says "consider adding a `main` function to `src/main.rs`".
 
 ### I1. One doc comment with a trailing space inside a macro call leaves the whole file as Rust
 
-- [ ] open
+- [x] fixed: *Keep the spaces at the end of a doc comment where they count*
 
 The `rust` block that would keep the item trims line ends (`print.rs`
 around line 424), so the item cannot come back the same, and the file is
@@ -852,7 +852,7 @@ The `.rim` has LF ends but keeps a CR inside a string over several lines.
 
 ### I5. Two spaces at the end of a doc comment line are dropped
 
-- [ ] open
+- [x] fixed: *Keep the spaces at the end of a doc comment where they count*
 
 In Markdown they are a line break, so the rendered documentation changes.
 

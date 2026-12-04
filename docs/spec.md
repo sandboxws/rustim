@@ -1140,7 +1140,9 @@ the Rust it came from. Items inside a module written in the same file are
 checked one by one too, at any depth. The comparison is on tokens and allows only what
 cannot change a program: redundant parentheses, trailing commas outside
 macro calls, braces around a single expression, the `;` after a statement
-whose value is not used, and one spelling of the same thing for another
+whose value is not used, spaces at the end of a line of a doc comment outside
+macro calls (but not two or more, a line break in Markdown), and one
+spelling of the same thing for another
 (`S { a }` for `S { a: a }`, `Vec::<u8>` for `Vec<u8>` in a type, a string
 that continues with `\` on one line or on two). What does
 not come back the same, or has no Rustim spelling, stays as Rust in a `rust`

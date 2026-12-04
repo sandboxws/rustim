@@ -420,6 +420,43 @@ mod tests {
         imported.rim
     }
 
+    /// A doc comment keeps the spaces at the end of a line where they say
+    /// something: in a macro call, which sees them, and two or more, which
+    /// are a line break in Markdown.
+    #[test]
+    fn doc_comments_keep_the_spaces_that_count() {
+        let rust = "\
+macro_rules! opt {
+    ($(#[$m:meta])* $name:ident) => { $(#[$m])* pub struct $name; };
+}
+
+opt! {
+    /// Has a trailing space.\x20
+    Thing
+}
+
+/// First line,\x20\x20
+/// then the next.\x20
+pub fn f() -> u8 {
+    1
+}
+";
+        let rim = rim(rust);
+        assert!(rim.contains("\n  #[doc = \" Has a trailing space. \"]\n"), "{rim}");
+        assert!(rim.contains("\n@doc = \" First line,  \"\n/// then the next.\npub fn f"), "{rim}");
+    }
+
+    #[test]
+    fn a_doc_comment_in_a_rust_block_keeps_its_spaces() {
+        assert_eq!(print::rust_line("  /// text "), "  #[doc = \" text \"]");
+        assert_eq!(print::rust_line("//! inner\t"), "#![doc = \" inner\\t\"]");
+        assert_eq!(print::rust_line("/// no spaces"), "/// no spaces");
+        assert_eq!(print::rust_line("/// ends in a CR\r"), "/// ends in a CR");
+        // Not doc comments.
+        assert_eq!(print::rust_line("//// four slashes  "), "//// four slashes");
+        assert_eq!(print::rust_line("let a = 1;  "), "let a = 1;");
+    }
+
     #[test]
     fn items_are_written_in_rustim_spelling() {
         let rust = "\

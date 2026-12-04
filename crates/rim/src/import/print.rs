@@ -422,7 +422,7 @@ impl<'a> Printer<'a> {
                 for _ in 0..self.indent + 1 {
                     self.out.push_str("  ");
                 }
-                self.out.push_str(l[min.min(width(l))..].trim_end());
+                self.out.push_str(&rust_line(&l[min.min(width(l))..]));
             }
         }
         self.need_break = true;
@@ -582,7 +582,12 @@ impl<'a> Printer<'a> {
             let text = text.value();
             let pad = "  ".repeat(self.indent);
             let marker = if inner { "//!" } else { "///" };
-            let lines: Vec<String> = text.split('\n').map(|l| format!("{marker}{}", l.trim_end())).collect();
+            // Two spaces at the end of a line are a line break in Markdown.
+            // `///` does not keep them: the line is written as the attribute.
+            let lines: Vec<String> = text
+                .split('\n')
+                .map(|l| if is_hard_break(l) { format!("{}doc = {l:?}", if inner { "@!" } else { "@" }) } else { format!("{marker}{}", l.trim_end()) })
+                .collect();
             self.w(&lines.join(&format!("\n{pad}")));
             return Ok(());
         }
@@ -1858,5 +1863,30 @@ fn plain(t: &Type) -> bool {
         Type::Reference(r) => plain(&r.elem),
         Type::Ptr(p) => plain(&p.elem),
         _ => true,
+    }
+}
+
+/// Whether a line of a doc comment ends in a line break, in Markdown: two
+/// spaces or more after its text.
+pub(super) fn is_hard_break(line: &str) -> bool {
+    line.ends_with("  ") && !line.trim().is_empty()
+}
+
+/// A line of a `rust` block, without the spaces at its end, which a `rust`
+/// block does not keep. Those of a doc comment are part of its text, which
+/// a macro sees: it is written as the attribute it stands for,
+/// `#[doc = " text "]`.
+pub(super) fn rust_line(line: &str) -> String {
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    let trimmed = line.trim_end();
+    let indent = trimmed.len() - trimmed.trim_start().len();
+    let code = &line[indent..];
+    let doc = match code.strip_prefix("//!") {
+        Some(text) => Some(("#!", text)),
+        None => code.strip_prefix("///").filter(|text| !text.starts_with('/')).map(|text| ("#", text)),
+    };
+    match doc {
+        Some((mark, text)) if trimmed.len() < line.len() => format!("{}{mark}[doc = {text:?}]", &line[..indent]),
+        _ => trimmed.to_string(),
     }
 }
