@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 0 | 19 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 2 | 17 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 2 | 9 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **14** | **76** |
+| **All** | **90** | **16** | **74** |
 
 ## S: wrong without a word, or loses files
 
@@ -217,7 +217,7 @@ nested `impl` disappears without one. Cause: `parser/item.rs` around line
 
 ### C1. `@cfg` on a type or an extension trait is not given to the impls made from it
 
-- [ ] open
+- [x] fixed: *Give the impls made from a type, an extension trait or an impl block its cfg*
 
 ```
 @cfg(windows)
@@ -239,7 +239,7 @@ on the type only.
 
 ### C2. Attributes of a top-level `impl Type` are not given to the operator impls split out of it
 
-- [ ] open
+- [x] fixed: *Give the impls made from a type, an extension trait or an impl block its cfg*
 
 ```
 @cfg(unix)

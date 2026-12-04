@@ -187,3 +187,38 @@ struct Shown
   /// Prints the number alone.
   impl std.fmt.Display
     fn fmt(self, f: &mut std.fmt.Formatter) -> std.fmt.Result = write(f, "{self.n}")
+
+// A `cfg` on a type, an extension trait or an impl block is needed by every
+// impl made from it.
+@cfg(windows)
+@derive(Debug)
+enum Handle
+  Raw(u64)
+
+  fn raw(self) -> u64
+    match self
+      Handle.Raw(n) -> *n
+
+  fn ==(self, o: &Handle) -> bool = self.raw() == o.raw()
+
+  /// Shown.
+  impl std.fmt.Display
+    fn fmt(self, f: &mut std.fmt.Formatter) -> std.fmt.Result = write(f, "{self.raw()}")
+
+@cfg(windows)
+trait Bumped for u32
+  fn bump(own self) -> u32 = self + 1
+
+struct Mx(u8)
+
+@cfg(unix)
+impl Mx
+  fn +(own self, o: Mx) -> Mx = Mx(self.0 + o.0)
+  fn -(own self, o: Mx) -> Mx = Mx(self.0 - o.0)
+
+@cfg(not(unix))
+@allow(dead_code)
+impl Mx
+  fn get(self) -> u8 = self.0
+  fn +(own self, o: Mx) -> Mx = Mx(0)
+  fn -(own self, o: Mx) -> Mx = Mx(0)

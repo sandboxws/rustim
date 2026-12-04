@@ -339,6 +339,8 @@ enum Shape
 This becomes the type definition, one inherent `impl` block and one
 `impl Trait for Type` block per nested `impl`, each with the type's generic
 parameters repeated for you. Doc comments above a nested `impl` are its own.
+A `cfg` attribute on the type is given to each of these impls; its other
+attributes (`derive`, `repr`, docs) are the type's.
 
 Top-level `impl Type` and `impl Trait for Type` blocks work as in Rust and are
 needed for blanket impls, for impls with extra bounds, and for impls that
@@ -423,6 +425,8 @@ type and the method name read off the signature:
   `impl<S: Into<f64>> Mul<S> for Vec2`.
 - An operator function has no `pub`: it is as public as the types it works
   on.
+- In a top-level `impl Type` block, each operator function becomes an impl
+  of its own, which has the attributes of the block.
 - In an operator that takes `self`, write the type's name instead of
   `Self`, which there would mean the reference.
 - `==` also gives `!=`. Ordering (`<`, `<=`, ...) is not one function:
@@ -461,7 +465,8 @@ impl Shout for str { fn shout(&self) -> String { format!("{}!", self.to_uppercas
   and `impl<T: Hash + Eq> Tally<T> for Vec<T>`.
 - Supertraits come before `for`: `trait Longest[a]: Sized for &a [&a str]`.
 - Doc comments on a function go to the trait; other attributes (`@inline`)
-  go to the function in the impl.
+  go to the function in the impl. A `cfg` on the header goes to both
+  halves; its other attributes are the trait's.
 - The trait has its name like any other. Another file brings the methods
   into scope with `use crate.text.Shout`.
 

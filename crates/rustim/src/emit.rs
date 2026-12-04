@@ -167,6 +167,19 @@ fn plain_comment(text: &str) -> String {
     if doc_line || doc_block { format!("{}{}", &text[..2], &text[3..]) } else { text.to_string() }
 }
 
+/// The `cfg` attributes among these. A type's `cfg` is needed by the impls
+/// made from its body, and an extension trait's by its impl; its other
+/// attributes (`derive`, `repr`, docs) are the declaration's own.
+fn cfgs(meta: &[Meta]) -> Vec<Meta> {
+    meta.iter()
+        .filter(|m| {
+            matches!(m, Meta::Attr { inner: false, text }
+                if text.strip_prefix("cfg").is_some_and(|rest| rest.trim_start().starts_with('(')))
+        })
+        .cloned()
+        .collect()
+}
+
 fn is_plain_capture(s: &str) -> bool {
     s.chars().all(|c| c.is_ascii_digit()) || s.chars().all(|c| c == '_' || c.is_alphanumeric())
 }
@@ -527,6 +540,12 @@ impl Emitter {
         }
     }
 
+    /// Attributes over an `impl` made from something else, each on a line.
+    fn impl_attrs(&mut self, attrs: &[Meta]) {
+        self.metas(attrs);
+        self.fresh_line();
+    }
+
     /// Emit a list of sibling items, then a test module for any `test` blocks.
     fn items(&mut self, items: &[Item]) {
         let mut tests: Vec<(&String, &Block, &[Meta], Span, (usize, usize))> = Vec::new();
@@ -684,8 +703,8 @@ impl Emitter {
                 }
                 self.fn_decl(&vis, f)
             }
-            ItemKind::Struct(s) => self.struct_decl(&vis, s),
-            ItemKind::Enum(e) => self.enum_decl(&vis, e),
+            ItemKind::Struct(s) => self.struct_decl(&vis, s, &cfgs(&item.meta)),
+            ItemKind::Enum(e) => self.enum_decl(&vis, e, &cfgs(&item.meta)),
             ItemKind::Trait(t) => {
                 self.w(&vis);
                 self.w(&t.qualifiers);
@@ -699,7 +718,7 @@ impl Emitter {
                 self.where_clause(&t.generics.where_preds);
                 match &t.target {
                     None => self.item_body(&t.items),
-                    Some(target) => self.extension(t, target),
+                    Some(target) => self.extension(t, target, &cfgs(&item.meta)),
                 }
             }
             ItemKind::Impl(imp) => {
@@ -708,7 +727,9 @@ impl Emitter {
                 let inherent = imp.trait_.is_none();
                 let (operators, plain): (Vec<&Item>, Vec<&Item>) =
                     imp.items.iter().partition(|i| inherent && is_operator_fn(i));
+                let mut wrote = false;
                 if !plain.is_empty() || operators.is_empty() {
+                    wrote = true;
                     self.w(&imp.qualifiers);
                     self.w("impl");
                     self.generic_params(&imp.generics.params);
@@ -724,12 +745,17 @@ impl Emitter {
                     let plain: Vec<Item> = plain.into_iter().cloned().collect();
                     self.item_body(&plain);
                 }
+                // Each operator impl is a part of the block, and has its
+                // attributes; the first one written has them already.
                 if let Some(self_ty) = &imp.self_ty {
-                    for (i, item) in operators.iter().enumerate() {
-                        if i > 0 || self.out.len() > start {
+                    let attrs: Vec<Meta> = item.meta.iter().filter(|m| matches!(m, Meta::Attr { .. })).cloned().collect();
+                    for op in &operators {
+                        if wrote {
                             self.blank_line();
+                            self.impl_attrs(&attrs);
                         }
-                        self.operator_impl(item, &imp.generics, &|s| s.ty(self_ty));
+                        self.operator_impl(op, &imp.generics, &|s| s.ty(self_ty));
+                        wrote = true;
                     }
                 }
             }
@@ -790,7 +816,7 @@ impl Emitter {
 
     /// The rest of `trait Name for Type`: the trait's body, holding the
     /// signatures, and then the impl for the type, holding the functions.
-    fn extension(&mut self, t: &TraitDecl, target: &Type) {
+    fn extension(&mut self, t: &TraitDecl, target: &Type, cfgs: &[Meta]) {
         // Documentation belongs to the trait's functions. Other attributes
         // (`@inline`) act on the code, which is in the impl.
         let split = |want_docs: bool, with_body: bool| -> Vec<Item> {
@@ -810,6 +836,7 @@ impl Emitter {
         };
         self.item_body(&split(true, false));
         self.blank_line();
+        self.impl_attrs(cfgs);
         // An `unsafe trait` needs an `unsafe impl`.
         self.w(&t.qualifiers);
         self.w("impl");
@@ -1327,7 +1354,7 @@ impl Emitter {
         self.w(")");
     }
 
-    fn struct_decl(&mut self, vis: &str, s: &StructDecl) {
+    fn struct_decl(&mut self, vis: &str, s: &StructDecl, cfgs: &[Meta]) {
         self.w(vis);
         self.w(if s.union { "union " } else { "struct " });
         self.w(&s.name);
@@ -1347,10 +1374,10 @@ impl Emitter {
                 self.fields_named(fields, false);
             }
         }
-        self.members(&s.name, &s.generics, &s.members);
+        self.members(&s.name, &s.generics, &s.members, cfgs);
     }
 
-    fn enum_decl(&mut self, vis: &str, e: &EnumDecl) {
+    fn enum_decl(&mut self, vis: &str, e: &EnumDecl, cfgs: &[Meta]) {
         self.w(vis);
         self.w("enum ");
         self.w(&e.name);
@@ -1378,11 +1405,12 @@ impl Emitter {
         self.indent -= 1;
         self.nl();
         self.w("}");
-        self.members(&e.name, &e.generics, &e.members);
+        self.members(&e.name, &e.generics, &e.members, cfgs);
     }
 
     /// Methods and nested trait impls of a type become separate `impl` blocks.
-    fn members(&mut self, name: &str, generics: &Generics, members: &[Member]) {
+    /// `cfgs` are the type's `cfg` attributes, which they all need.
+    fn members(&mut self, name: &str, generics: &Generics, members: &[Member], cfgs: &[Meta]) {
         let (operators, inherent): (Vec<&Item>, Vec<&Item>) = members
             .iter()
             .filter_map(|m| match m {
@@ -1392,6 +1420,7 @@ impl Emitter {
             .partition(|i| is_operator_fn(i));
         for item in operators {
             self.blank_line();
+            self.impl_attrs(cfgs);
             self.operator_impl(item, generics, &|s| {
                 s.w(name);
                 s.params_as_args(&generics.params);
@@ -1399,6 +1428,7 @@ impl Emitter {
         }
         if !inherent.is_empty() {
             self.blank_line();
+            self.impl_attrs(cfgs);
             self.w("impl");
             self.generic_params(&generics.params);
             self.w(" ");
@@ -1426,7 +1456,7 @@ impl Emitter {
             self.blank_line();
             let start = self.out.len();
             self.metas(&imp.docs);
-            self.fresh_line();
+            self.impl_attrs(cfgs);
             // Lifetimes must come first in a Rust generics list.
             let mut params: Vec<GenericParam> = generics.params.clone();
             params.extend(imp.generics.params.iter().cloned());

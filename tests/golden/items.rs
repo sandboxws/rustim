@@ -269,6 +269,80 @@ impl std::fmt::Display for Shown {
         write!(f, "{}", self.n)
     }
 }
+#[cfg(windows)]
+#[derive(Debug)]
+enum Handle {
+    Raw(u64),
+}
+#[cfg(windows)]
+impl core::cmp::PartialEq<Handle> for Handle {
+    fn eq(&self, o: &Handle) -> bool {
+        self.raw() == o.raw()
+    }
+}
+#[cfg(windows)]
+impl Handle {
+    fn raw(&self) -> u64 {
+        match self {
+            Handle::Raw(n) => *n,
+        }
+    }
+}
+/// Shown.
+#[cfg(windows)]
+impl std::fmt::Display for Handle {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}", self.raw())
+    }
+}
+#[cfg(windows)]
+trait Bumped {
+    fn bump(self) -> u32;
+}
+#[cfg(windows)]
+impl Bumped for u32 {
+    fn bump(self) -> u32 {
+        self + 1
+    }
+}
+struct Mx(u8);
+#[cfg(unix)]
+impl core::ops::Add<Mx> for Mx {
+    type Output = Mx;
+    fn add(self, o: Mx) -> Mx {
+        Mx(self.0 + o.0)
+    }
+}
+#[cfg(unix)]
+impl core::ops::Sub<Mx> for Mx {
+    type Output = Mx;
+    fn sub(self, o: Mx) -> Mx {
+        Mx(self.0 - o.0)
+    }
+}
+#[cfg(not(unix))]
+#[allow(dead_code)]
+impl Mx {
+    fn get(&self) -> u8 {
+        self.0
+    }
+}
+#[cfg(not(unix))]
+#[allow(dead_code)]
+impl core::ops::Add<Mx> for Mx {
+    type Output = Mx;
+    fn add(self, o: Mx) -> Mx {
+        Mx(0)
+    }
+}
+#[cfg(not(unix))]
+#[allow(dead_code)]
+impl core::ops::Sub<Mx> for Mx {
+    type Output = Mx;
+    fn sub(self, o: Mx) -> Mx {
+        Mx(0)
+    }
+}
 #[cfg(test)]
 mod rim_tests {
     #[allow(unused_imports)]
