@@ -547,8 +547,11 @@ fn any_cargo(path: &Path, mut args: Vec<String>) -> Result<u8, String> {
     };
     let command = args[0].clone();
     let code = match command.as_str() {
-        // These report what rustc says: show it as the other commands do.
-        "build" | "b" | "check" | "c" | "clippy" | "doc" | "d" | "rustc" | "rustdoc" => {
+        // These report what rustc says: show it as the other commands do,
+        // unless the messages are asked for in a form of cargo's own.
+        "build" | "b" | "check" | "c" | "clippy" | "doc" | "d" | "rustc" | "rustdoc"
+            if !args.iter().any(|a| a == "--message-format" || a.starts_with("--message-format=")) =>
+        {
             if run_cargo(&project, &args)?.is_some() { 0 } else { 1 }
         }
         // These change the manifest. They change the generated one, and

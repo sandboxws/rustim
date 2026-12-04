@@ -997,3 +997,19 @@ fn rim_new_refuses_a_name_cargo_would_not_take() {
     let out = Command::new(env!("CARGO_BIN_EXE_rim")).args(["new", "fine-name"]).current_dir(&dir).output().unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+/// `rim cargo build --message-format=...` gives cargo's messages in the
+/// form asked for, with positions in the `.rim` files where they can be told.
+#[test]
+fn rim_cargo_build_takes_a_message_format() {
+    let dir = scratch("message-format");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"formats\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
+    fs::write(dir.join("src/lib.rim"), "pub fn add(a: u8, b: u8) -> u8\n  let unused = 5\n  a + b\n").unwrap();
+    let out = rim(&["cargo", "--path", path_str(&dir), "build", "--message-format=short"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stderr(&out).contains("src/lib.rim:2:7: warning: unused variable"), "{}", stderr(&out));
+    let out = rim(&["cargo", "--path", path_str(&dir), "check", "--message-format", "json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).starts_with("{\"reason\":"), "{}", stdout(&out));
+}
