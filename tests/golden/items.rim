@@ -173,3 +173,10 @@ pub struct Cursor[a]
   fn advance(&a mut self) -> &a str
     self.text = &self.text[1..]
     self.text
+
+// Attributes and docs of a test are the test function's.
+/// Takes too long for every run.
+@ignore
+@should_panic(expected = "slow")
+test "slow and failing"
+  panic("slow")

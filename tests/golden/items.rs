@@ -280,4 +280,11 @@ mod rim_tests {
     fn io_test() {
         assert!(io::stdout().flush().is_ok());
     }
+    /// Takes too long for every run.
+    #[ignore]
+    #[should_panic(expected = "slow")]
+    #[test]
+    fn slow_and_failing() {
+        panic!("slow");
+    }
 }
