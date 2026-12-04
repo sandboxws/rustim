@@ -177,10 +177,11 @@ imported from another file whose spelling misleads, such as a lowercase type:
 Enum variants are not imported automatically. Write `Shape.Circle`, or add
 `use Shape.*`.
 
-Rustim reserves five words that Rust does not: `then`, `and`, `or`, `not`
-and `do`. Something with one of those names is written as a raw identifier,
+Rustim reserves four words that Rust does not: `then`, `and`, `or` and
+`not`. Something with one of those names is written as a raw identifier,
 which Rust reads as the same name: `fn pick(r#then: u8)`. After a dot the
-plain name is enough: `a.cmp(b).then(c)`.
+plain name is enough: `a.cmp(b).then(c)`. Rustim also uses `do`, which Rust
+reserves without using: a name `do` is `r#do` in both, after a dot too.
 
 ## 4. Types
 

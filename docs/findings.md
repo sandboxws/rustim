@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 6 | 6 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 6 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 1 | 2 |
-| **All** | **91** | **89** | **2** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 2 | 1 |
+| **All** | **91** | **90** | **1** |
 
 ## S: wrong without a word, or loses files
 
@@ -957,7 +957,7 @@ Enter indents after `if` but not after `if let ...`, `while let ...`,
 
 ### E2. The spec says Rust does not reserve `do`
 
-- [ ] open
+- [x] fixed: *Say in the spec that Rust reserves do too*
 
 Spec 3: "Rustim reserves five words that Rust does not: `then`, `and`,
 `or`, `not` and `do`". Rust reserves `do`.
