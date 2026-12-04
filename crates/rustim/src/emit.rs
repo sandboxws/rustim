@@ -1497,6 +1497,13 @@ impl Emitter {
             let params = impl_params(generics.params.iter().chain(&imp.generics.params));
             let mut preds = generics.where_preds.clone();
             preds.extend(imp.generics.where_preds.iter().cloned());
+            // A const parameter of the impl is a value inside it: `M.max(1)`.
+            self.scopes.push();
+            for p in &imp.generics.params {
+                if let GenericParam::Const { name, .. } = p {
+                    self.scopes.declare(name);
+                }
+            }
             self.w(&imp.qualifiers);
             self.w("impl");
             self.generic_params(&params);
@@ -1509,6 +1516,7 @@ impl Emitter {
             self.params_as_args(&generics.params);
             self.where_clause(&preds);
             self.item_body(&imp.items);
+            self.scopes.pop();
             self.seg(start, imp.span);
         }
     }

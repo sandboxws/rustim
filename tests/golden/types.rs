@@ -112,3 +112,14 @@ pub fn sum_bytes() -> u8 {
     first_byte(&c.bytes4) + second_byte(&c) + byte_at(&c, 2) + two_bytes().0
         + make_twin(1u8).1 + call_slot([|| 1, || 2])
 }
+pub struct Measured {
+    len: usize,
+}
+impl<const M: usize> From<[u8; M]> for Measured {
+    fn from(a: [u8; M]) -> Self {
+        Measured { len: M.max(a.len()) }
+    }
+}
+pub fn measured_len() -> usize {
+    Measured::from([1u8, 2, 3]).len
+}
