@@ -79,6 +79,15 @@ fn a_single_file_runs_without_a_project() {
     fs::write(&file, "fn main()\n  println(\"plain\")\n").unwrap();
     let out = rim_with_cache(&cache, &["run", path_str(&file)]);
     assert_eq!(stdout(&out), "plain\n", "{}", stderr(&out));
+
+    // A name that cargo keeps for a directory of its own is a file's name
+    // like any other.
+    for name in ["build", "deps"] {
+        let file = dir.join(format!("{name}.rim"));
+        fs::write(&file, format!("println(\"{name}\")\n")).unwrap();
+        let out = rim_with_cache(&cache, &["run", path_str(&file)]);
+        assert_eq!(stdout(&out), format!("{name}\n"), "{}", stderr(&out));
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

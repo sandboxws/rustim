@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 9 | 17 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 10 | 16 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **56** | **35** |
+| **All** | **91** | **57** | **34** |
 
 ## S: wrong without a word, or loses files
 
@@ -690,7 +690,7 @@ around lines 99 and 145).
 
 ### T10. Some names of single-file programs cannot be run
 
-- [ ] open
+- [x] fixed: *Run a single-file program whose name cargo keeps for itself*
 
 `rim run build.rim` (and `deps.rim`, `examples.rim`, `incremental.rim`)
 fails with "the binary target name `build` is forbidden". The binary's

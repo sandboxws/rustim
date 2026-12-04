@@ -680,7 +680,13 @@ fn run_script(file: &Path, release: bool, args: &[String]) -> Result<u8, String>
     let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("script");
     let mut name: String =
         stem.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect();
-    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+    // cargo keeps directories of these names next to the programs it builds,
+    // and Windows makes no file of the others.
+    let lower = name.to_ascii_lowercase();
+    let cargo_dir = matches!(lower.as_str(), "build" | "deps" | "examples" | "incremental");
+    let device = matches!(lower.as_str(), "con" | "prn" | "aux" | "nul")
+        || (lower.len() == 4 && (lower.starts_with("com") || lower.starts_with("lpt")) && lower.ends_with(|c: char| c.is_ascii_digit()));
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || cargo_dir || device {
         name.insert_str(0, "script-");
     }
     let dir = script_dir(&rim_path, &name);
