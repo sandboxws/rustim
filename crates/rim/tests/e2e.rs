@@ -892,3 +892,18 @@ fn an_eject_names_a_path_dependency_from_where_it_is() {
     let run = Command::new("cargo").args(["run", "--quiet"]).current_dir(&out_dir).output().unwrap();
     assert_eq!(stdout(&run), "----\n", "{}", stderr(&run));
 }
+
+/// `rim run` runs the program that `cargo run` would: the package's
+/// `default-run`, when it names one and `--bin` does not.
+#[test]
+fn rim_run_runs_the_default_run_program() {
+    let dir = scratch("default-run");
+    fs::create_dir_all(dir.join("src/bin")).unwrap();
+    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"twice\"\nversion = \"0.1.0\"\nedition = \"2024\"\ndefault-run = \"tool\"\n").unwrap();
+    fs::write(dir.join("src/main.rim"), "fn main()\n  println(\"main\")\n").unwrap();
+    fs::write(dir.join("src/bin/tool.rim"), "fn main()\n  println(\"tool\")\n").unwrap();
+    let out = rim(&["run", "--path", path_str(&dir)]);
+    assert_eq!(stdout(&out), "tool\n", "{}", stderr(&out));
+    let out = rim(&["run", "--path", path_str(&dir), "--bin", "twice"]);
+    assert_eq!(stdout(&out), "main\n", "{}", stderr(&out));
+}

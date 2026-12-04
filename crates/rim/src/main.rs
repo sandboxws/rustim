@@ -258,8 +258,10 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             }
             let (project, result) = build(&path, "build", release, &extra)?;
             let Some(result) = result else { return Ok(1) };
-            let wanted = bin.as_deref().or(package.as_deref()).or(project.package.as_deref());
-            let exe = pick_executable(&result, wanted, bin.is_some())?;
+            let default = if bin.is_none() { project::default_run(&project, package.as_deref()) } else { None };
+            let named = bin.as_deref().or(default.as_deref());
+            let wanted = named.or(package.as_deref()).or(project.package.as_deref());
+            let exe = pick_executable(&result, wanted, named.is_some())?;
             Ok(relay::run(Command::new(&exe).args(&args), &project, false)? as u8)
         }
         Cmd::Test { scope, cargo, args } => {

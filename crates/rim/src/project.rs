@@ -174,6 +174,19 @@ fn frame_crate(line: &str) -> Option<String> {
     name.chars().all(|c| c.is_alphanumeric() || c == '_').then(|| name.to_string())
 }
 
+/// The program that `cargo run` runs in `package`, or in the package the
+/// command was started in, when none is named: its `default-run`.
+pub fn default_run(project: &Project, package: Option<&str>) -> Option<String> {
+    let dir = match package {
+        Some(p) if project.package.as_deref() != Some(p) => {
+            project.shadow.join(&project.files.iter().find(|g| g.package.as_deref() == Some(p))?.package_dir)
+        }
+        _ => project.cwd.clone(),
+    };
+    let doc: DocumentMut = fs::read_to_string(dir.join("Cargo.toml")).ok()?.parse().ok()?;
+    doc.get("package")?.get("default-run")?.as_str().map(str::to_string)
+}
+
 /// Parse `:line:column` at the start of `text`. Returns the position and
 /// how much text it took.
 fn position_after(text: &str) -> Option<((usize, usize), usize)> {
