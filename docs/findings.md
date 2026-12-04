@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 18 | 1 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 2 | 9 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **32** | **58** |
+| **All** | **90** | **33** | **57** |
 
 ## S: wrong without a word, or loses files
 
@@ -436,7 +436,7 @@ tokens. Cause: `capture_balanced` in `lexer.rs` (around line 554) calls
 
 ### C19. Things that are not Rustim are accepted and left to rustc
 
-- [ ] open
+- [x] fixed: *Report what is not Rustim in Rustim's words, before rustc sees it*
 
 `(let x = 1)` and `foo(let z = 2)` (a `let` is a condition only, A.7),
 `x.::name`, `S { 0 }`, `0x1.5`, `1ewidth`, `@a:b` as an attribute path,

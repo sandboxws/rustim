@@ -137,12 +137,17 @@ impl Parser {
             "struct" => Ok(ItemKind::Struct(self.struct_decl()?)),
             // `union` and `safe` are only keywords in these positions.
             "union" if matches!(self.peek_at(1), Tok::Ident(_)) && !self.at_n(1, "(") => {
+                let start_of_union = self.span();
                 self.bump();
                 self.lifetimes.push(Vec::new());
                 let result = self.struct_rest();
                 self.lifetimes.pop();
                 let mut decl = result?;
                 decl.union = true;
+                if !matches!(&decl.fields, Fields::Named(fields) if !fields.is_empty()) {
+                    return Err(Diag::new("a union needs named fields", start_of_union)
+                        .with_help("write its fields on the lines below it, as for a struct"));
+                }
                 Ok(ItemKind::Struct(decl))
             }
             "safe" if self.kw_at(1, "fn") => {

@@ -24,6 +24,11 @@ struct Emitter {
     /// Greater than zero while emitting an `if`/`while`/`match`/`for` head,
     /// where Rust needs struct literals wrapped in parentheses.
     cond_depth: usize,
+    /// Set for the expression about to be written when it may be a `let`:
+    /// the condition of `if` or `while`, or an operand of a `&&` that is.
+    let_ok: bool,
+    /// Set for a `&&` whose operands may be `let`s.
+    let_chain: bool,
     /// Set while emitting an operator function that is implemented for a
     /// reference to its type, where `Self` would not mean the type.
     self_is_reference: bool,
@@ -80,6 +85,8 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         segments: Vec::new(),
         scopes: Scopes::for_file(file),
         cond_depth: 0,
+        let_ok: false,
+        let_chain: false,
         self_is_reference: false,
         operator_method: false,
         in_lazy: false,
@@ -547,6 +554,13 @@ impl Emitter {
         self.cond_depth += 1;
         self.expr(e, Ctx::Value);
         self.cond_depth -= 1;
+    }
+
+    /// The condition of `if` or `while`, which may be a `let` or a chain of
+    /// them joined with `&&`.
+    fn let_cond(&mut self, e: &Expr) {
+        self.let_ok = true;
+        self.cond(e);
     }
 
     fn list(&mut self, items: &[Expr]) {
@@ -1174,7 +1188,7 @@ impl Emitter {
                 self.no_cond(|s| s.expr(cond, Ctx::Value));
                 self.w(")");
             } else {
-                self.cond(cond);
+                self.let_cond(cond);
             }
         }
     }
@@ -2099,6 +2113,16 @@ impl Emitter {
 
     fn expr(&mut self, e: &Expr, ctx: Ctx) {
         let start = self.out.len();
+        let let_ok = std::mem::take(&mut self.let_ok);
+        match &e.kind {
+            ExprKind::Let { .. } if !let_ok => self.errors.push(
+                Diag::new("`let` cannot be used as a value", e.span).with_help(
+                    "a `let` is a statement, or the condition of `if` or `while` (`if let Some(x) = y`)",
+                ),
+            ),
+            ExprKind::Binary { op, .. } if *op == "&&" => self.let_chain = let_ok,
+            _ => {}
+        }
         self.expr_inner(e, ctx);
         self.seg(start, e.span);
     }
@@ -2338,6 +2362,7 @@ impl Emitter {
                 self.expr(expr, Ctx::Value);
             }
             ExprKind::Binary { op, lhs, rhs } => {
+                let chain = std::mem::take(&mut self.let_chain);
                 // `x as T < y` and `a + x as T << 2` would start a generic
                 // argument list in Rust, and a leading block would end the
                 // statement early.
@@ -2349,6 +2374,7 @@ impl Emitter {
                 if wrap {
                     self.w("(");
                 }
+                self.let_ok = chain;
                 self.expr(lhs, Ctx::Value);
                 if wrap {
                     self.w(")");
@@ -2356,6 +2382,7 @@ impl Emitter {
                 self.w(" ");
                 self.w(op);
                 self.w(" ");
+                self.let_ok = chain;
                 self.expr(rhs, Ctx::Value);
             }
             ExprKind::Assign { op, lhs, rhs } => {
@@ -2474,7 +2501,7 @@ impl Emitter {
                 // The scope holds bindings made by `if let`.
                 self.scopes.push();
                 self.w("if ");
-                self.cond(cond);
+                self.let_cond(cond);
                 self.w(" ");
                 self.block(then, if else_.is_some() { ctx } else { Ctx::Unit });
                 self.scopes.pop();
@@ -2525,7 +2552,7 @@ impl Emitter {
                 self.label(label);
                 self.scopes.push();
                 self.w("while ");
-                self.cond(cond);
+                self.let_cond(cond);
                 self.w(" ");
                 self.own_loop(|s| s.block(body, Ctx::Unit));
                 self.scopes.pop();

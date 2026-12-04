@@ -192,6 +192,38 @@ if args.len() < 5
     assert!(rust.contains("if args.len() < 5 {\n        return Ok(());"), "{rust}");
 }
 
+/// Things that are not Rustim are errors in Rustim, and not Rust that
+/// rustc rejects in its own words, at the generated line.
+#[test]
+fn what_is_not_rustim_is_reported_by_rim() {
+    for (src, message, line) in [
+        ("fn f() -> i32 = (let x = 1)\n", "`let` cannot be used as a value", 1),
+        ("fn f()\n  foo(let z = 2)\n", "`let` cannot be used as a value", 2),
+        ("fn f(o: Option[u8]) -> bool = o.is_some() and (let Some(_) = o)\n", "`let` cannot be used as a value", 1),
+        ("fn f(x: u8) -> u8 = x.::name\n", "expected a name after `.`, found `::name`", 1),
+        ("struct S(u8)\nfn f() -> S = S { 0 }\n", "the field `0` needs a value", 2),
+        ("fn f() -> f64 = 0x1.5\n", "only a decimal number can have a fraction", 1),
+        ("fn f(width: u8) -> u8 = 1ewidth\n", "`ewidth` is not a suffix of a number", 1),
+        ("@a:b\nfn f() = ()\n", "the names of an attribute's path are joined with `.`", 1),
+        ("union Bits\n", "a union needs named fields", 1),
+    ] {
+        let (msg, at, _) = error(src);
+        assert!(msg.contains(message), "{src}: {msg}");
+        assert_eq!(at, line, "{src}");
+    }
+    // What is Rustim next to them.
+    let ok = "\
+fn f(o: Option[u8], t: ((u8, u8), u8)) -> u8
+  if let Some(x) = o and x > 1 and let true = x > 2
+    return x
+  while let Some(_) = o
+    break
+  let n = 1e10_f64 + 2.5f32 as f64 + 0xff_u32 as f64
+  t.0.1 + n as u8
+";
+    rustim::compile(ok).unwrap_or_else(|d| panic!("{}", d.message));
+}
+
 fn error(src: &str) -> (String, usize, usize) {
     match rustim::compile(src) {
         Ok(out) => panic!("expected an error, got:\n{}", out.rust),

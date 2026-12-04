@@ -852,6 +852,7 @@ impl<'a> Lexer<'a> {
 
         if c.is_ascii_digit() {
             let end = self.number_end(start);
+            self.check_number(start, end)?;
             self.push(Tok::Num(self.src[start..end].to_string()), start, end);
             self.pos = end;
             return Ok(());
@@ -999,6 +1000,42 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// A number's suffix is a number type, and only a decimal number has a
+    /// fraction: `1ewidth` and `0x1.5` are not numbers in Rust.
+    fn check_number(&self, start: usize, end: usize) -> Result<(), Diag> {
+        let text = &self.src[start..end];
+        let radix = text.len() > 1 && text.starts_with('0') && matches!(text.as_bytes()[1], b'x' | b'o' | b'b');
+        let suffix_at = if radix {
+            let digits = &text[2..];
+            let is_digit = |c: char| c == '_' || if text.as_bytes()[1] == b'x' { c.is_ascii_hexdigit() } else { c.is_ascii_digit() };
+            2 + digits.find(|c: char| !is_digit(c)).unwrap_or(digits.len())
+        } else {
+            let mut q = text.find(|c: char| !(c.is_ascii_digit() || c == '_')).unwrap_or(text.len());
+            if text[q..].starts_with('.') {
+                q += 1 + text[q + 1..].find(|c: char| !(c.is_ascii_digit() || c == '_')).unwrap_or(text.len() - q - 1);
+            }
+            let exponent = text[q..].strip_prefix(['e', 'E']).map(|r| r.strip_prefix(['+', '-']).unwrap_or(r));
+            if let Some(rest) = exponent
+                && rest.starts_with(|c: char| c.is_ascii_digit())
+            {
+                q = end - start - rest.len() + rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+            }
+            q
+        };
+        let suffix = text[suffix_at..].trim_start_matches('_');
+        const INTEGERS: &[&str] = &["u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize"];
+        const FLOATS: &[&str] = &["f16", "f32", "f64", "f128"];
+        if !suffix.is_empty() && !INTEGERS.contains(&suffix) && (radix || !FLOATS.contains(&suffix)) {
+            return Err(Diag::new(format!("`{suffix}` is not a suffix of a number"), Span::new(start + suffix_at, end))
+                .with_help("a number's suffix is its type, such as `1u8` or `2.5f32`; put a space or an operator before a name"));
+        }
+        if radix && self.b.get(end) == Some(&b'.') && self.b.get(end + 1).is_some_and(u8::is_ascii_digit) {
+            return Err(Diag::new("only a decimal number can have a fraction", Span::new(start, end + 2))
+                .with_help("write the number in decimal, such as `1.3125`"));
+        }
+        Ok(())
+    }
+
     fn number_end(&self, start: usize) -> usize {
         let b = self.b;
         let mut p = start;
@@ -1054,12 +1091,19 @@ impl<'a> Lexer<'a> {
             _ => return Ok(None),
         }
         let path_start = p;
+        if self.src[p..].starts_with("::") {
+            p += 2;
+        }
         for ch in self.src[p..].chars() {
-            if is_ident_char(ch) || ch == '.' || ch == ':' {
+            if is_ident_char(ch) || ch == '.' {
                 p += ch.len_utf8();
             } else {
                 break;
             }
+        }
+        if self.b.get(p) == Some(&b':') {
+            return Err(Diag::new("the names of an attribute's path are joined with `.`", Span::new(p, p + 1))
+                .with_help("write `@rustfmt.skip` for Rust's `#[rustfmt::skip]`"));
         }
         let mut text = self.src[path_start..p].replace('.', "::");
         if self.b.get(p) == Some(&b'(') {

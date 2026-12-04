@@ -377,6 +377,10 @@ impl Parser {
                             self.bump();
                             e = self.mk(ExprKind::Await(Box::new(e)), start);
                         }
+                        // `::name` starts a path; after `.` it is no member.
+                        Tok::Ident(n) if n.starts_with("::") => {
+                            return self.err(format!("expected a name after `.`, found `{n}`"));
+                        }
                         Tok::Ident(name) => {
                             self.bump();
                             e = self.mk(ExprKind::Field { base: Box::new(e), name }, start);
@@ -557,6 +561,7 @@ impl Parser {
                 break;
             }
             let meta = self.meta();
+            let numbered = matches!(self.peek(), Tok::Num(_));
             let name = match self.peek().clone() {
                 Tok::Num(n) => {
                     self.bump();
@@ -565,6 +570,12 @@ impl Parser {
                 _ => self.ident()?,
             };
             let value = if self.eat(":") { Some(self.expr()?) } else { None };
+            // A field may be named alone when a variable holds its value,
+            // and no variable is named `0`.
+            if numbered && value.is_none() {
+                return Err(Diag::new(format!("the field `{name}` needs a value"), self.prev_span())
+                    .with_help(format!("write `{name}: value`")));
+            }
             fields.push(FieldInit { meta, name, value });
             // A field whose value ended with an indented block needs no comma.
             if !self.eat(",") && !self.after_block() {
