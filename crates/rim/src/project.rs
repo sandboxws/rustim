@@ -873,21 +873,38 @@ fn is_special(name: &str, package: bool) -> bool {
 /// and build scripts find what they expect. A build links to the originals;
 /// an eject copies them.
 fn other_files(layout: &Layout, unit: &Unit, shadow: &Path, eject: bool, failures: &mut Vec<Failure>) {
-    let unit_shadow = shadow.join(&unit.shadow_rel);
+    let dest = shadow.join(&unit.shadow_rel);
+    carry_entries(layout, &unit.dir, &dest, unit.name.is_some(), shadow, eject, failures);
+}
+
+/// Carry over what is in `dir`, a package's directory (`package`) or one
+/// that holds packages, into `dest`.
+fn carry_entries(layout: &Layout, dir: &Path, dest: &Path, package: bool, shadow: &Path, eject: bool, failures: &mut Vec<Failure>) {
     let mut expected: HashSet<std::ffi::OsString> = HashSet::new();
-    let entries: Vec<PathBuf> = fs::read_dir(&unit.dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    let entries: Vec<PathBuf> = fs::read_dir(dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
     for path in entries {
         let Some(name) = path.file_name() else { continue };
-        if is_special(&name.to_string_lossy(), unit.name.is_some()) {
+        if is_special(&name.to_string_lossy(), package) || shadow.starts_with(&path) {
             continue;
         }
-        // Directories that hold other packages, or the output itself, are
-        // real directories in the shadow copy.
-        if layout.units.iter().any(|u| u.dir.starts_with(&path)) || shadow.starts_with(&path) {
+        // Another package is carried over on its own.
+        if layout.units.iter().any(|u| u.dir == path) {
             continue;
         }
-        let dest = unit_shadow.join(name);
-        let result = if eject { copy_all(&path, &dest) } else { link(&path, &dest) };
+        // A directory that holds packages is a real directory in the shadow
+        // copy, and what else it holds (`crates/data`, `crates/README.md`)
+        // is carried over too.
+        if layout.units.iter().any(|u| u.dir.starts_with(&path)) {
+            let inner = dest.join(name);
+            if let Err(e) = fs::create_dir_all(&inner) {
+                failures.push(format!("cannot create {}: {e}", inner.display()));
+                continue;
+            }
+            carry_entries(layout, &path, &inner, false, shadow, eject, failures);
+            continue;
+        }
+        let to = dest.join(name);
+        let result = if eject { copy_all(&path, &to) } else { link(&path, &to) };
         if let Err(e) = result {
             failures.push(format!("cannot carry over {}: {e}", path.display()));
         }
@@ -897,7 +914,7 @@ fn other_files(layout: &Layout, unit: &Unit, shadow: &Path, eject: bool, failure
         return;
     }
     // Remove links to things that are gone.
-    let Ok(existing) = fs::read_dir(&unit_shadow) else { return };
+    let Ok(existing) = fs::read_dir(dest) else { return };
     for entry in existing.flatten() {
         let is_link = entry.file_type().map(|t| t.is_symlink()).unwrap_or(false);
         if is_link && !expected.contains(&entry.file_name()) {

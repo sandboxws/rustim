@@ -831,3 +831,31 @@ fn rim_test_shows_a_warning_once() {
     let out = rim(&["test", "--path", path_str(&dir)]);
     assert!(stdout(&out).contains("test result: ok. 1 passed"), "{}", stdout(&out));
 }
+
+/// What is beside the members of a workspace, in the directory that holds
+/// them, is reachable from the build and carried into an eject.
+#[test]
+fn files_beside_the_members_of_a_workspace_are_carried_over() {
+    let dir = scratch("beside-members");
+    copy_dir(&root().join("examples/workspace"), &dir);
+    let _ = fs::remove_dir_all(dir.join("target"));
+    fs::create_dir_all(dir.join("crates/data")).unwrap();
+    fs::write(dir.join("crates/data/words.txt"), "apple pear\n").unwrap();
+    fs::write(dir.join("crates/README.md"), "# The crates\n").unwrap();
+    let lib = dir.join("crates/shapes/src/lib.rim");
+    let mut text = fs::read_to_string(&lib).unwrap();
+    text.push_str("\npub fn words() -> &static str = include_str!(\"../../data/words.txt\")\n");
+    fs::write(&lib, text).unwrap();
+
+    let out = rim(&["build", "--path", path_str(&dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    let ejected = dir.with_file_name(format!("{}-ejected", dir.file_name().unwrap().to_string_lossy()));
+    let _ = fs::remove_dir_all(&ejected);
+    let out = rim(&["eject", path_str(&ejected), "--path", path_str(&dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(fs::read_to_string(ejected.join("crates/data/words.txt")).unwrap(), "apple pear\n");
+    assert!(ejected.join("crates/README.md").is_file());
+    let build = Command::new("cargo").args(["build", "--quiet"]).current_dir(&ejected).output().unwrap();
+    assert!(build.status.success(), "{}", stderr(&build));
+}

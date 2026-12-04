@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 2 | 24 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 3 | 23 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **49** | **42** |
+| **All** | **91** | **50** | **41** |
 
 ## S: wrong without a word, or loses files
 
@@ -626,7 +626,7 @@ resolves `./` against rim's directory, and cargo runs test binaries from
 
 ### T3. Files beside the members of a workspace are missing from the shadow copy and from `rim eject`
 
-- [ ] open
+- [x] fixed: *Carry over what is beside the members of a workspace*
 
 With `members = ["crates/*"]` and `crates/data/words.txt`, a member's
 `include_str!("../../data/words.txt")` fails: `couldn't read`. Neither
