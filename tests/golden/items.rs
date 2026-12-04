@@ -420,6 +420,9 @@ impl core::ops::Sub<Vv> for Vv {
         Vv(self.0 - o.0)
     }
 }
+static SQUARES: std::sync::LazyLock<Vec<u32>> = std::sync::LazyLock::new(|| {
+    (0..10).map(|n| n * n).collect::<Vec<_>>()
+});
 #[cfg(test)]
 mod rim_tests {
     #[allow(unused_imports)]

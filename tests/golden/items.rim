@@ -291,3 +291,8 @@ impl Vv
   fn +(own self, o: Vv) -> Vv = Vv(self.0 + o.0)
   @inline
   fn -(own self, o: Vv) -> Vv = Vv(self.0 - o.0)
+
+// The value of a `static` or `const` is a body, where `_` is a type to infer.
+static SQUARES: std.sync.LazyLock[Vec[u32]] = std.sync.LazyLock.new(
+  () => (0..10).map(n => n * n).collect[Vec[_]]()
+)

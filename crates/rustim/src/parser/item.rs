@@ -61,6 +61,18 @@ impl Parser {
         Ok(Item { meta, vis, kind, span: start.to(self.prev_span()) })
     }
 
+    /// `= value` of a `const` or `static`. It is a body, where `_` is a type
+    /// to infer, as in `collect[Vec[_]]()`.
+    fn item_value(&mut self) -> PResult<Option<Expr>> {
+        if !self.eat("=") {
+            return Ok(None);
+        }
+        self.body_depth += 1;
+        let value = self.expr();
+        self.body_depth -= 1;
+        value.map(Some)
+    }
+
     /// `const`, `async`, `unsafe`, `extern "C"` in front of `fn`, `impl` or `trait`.
     fn qualifiers(&mut self) -> String {
         let mut q = String::new();
@@ -154,7 +166,7 @@ impl Parser {
                 let name = self.ident()?;
                 self.expect(":")?;
                 let ty = self.ty()?;
-                let value = if self.eat("=") { Some(self.expr()?) } else { None };
+                let value = self.item_value()?;
                 Ok(ItemKind::Static { mutable, name, ty, value })
             }
             "test" if matches!(self.peek_at(1), Tok::Str { .. }) => {
@@ -194,7 +206,7 @@ impl Parser {
                     let name = self.ident_any()?;
                     self.expect(":")?;
                     let ty = self.ty()?;
-                    let value = if self.eat("=") { Some(self.expr()?) } else { None };
+                    let value = self.item_value()?;
                     Ok(ItemKind::Const { name, ty, value })
                 } else {
                     self.err(format!("expected `fn`, found {}", self.describe()))
