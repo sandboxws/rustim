@@ -23,11 +23,11 @@ order of importance.
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
-| [I: rim import](#i-rim-import) | 6 | 2 | 4 |
+| [I: rim import](#i-rim-import) | 6 | 3 | 3 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **75** | **16** |
+| **All** | **91** | **76** | **15** |
 
 ## S: wrong without a word, or loses files
 
@@ -830,7 +830,7 @@ left as Rust. nix's `src/sys/socket/sockopt.rs` is left whole for this.
 
 ### I2. A shebang line is dropped
 
-- [ ] open
+- [x] fixed: *Leave a file with a #! line as Rust in rim import*
 
 `#!/usr/bin/env rust-script` is gone from the `.rim`. Rustim cannot spell
 one, so such a file should be left as Rust; `syn::File::shebang` is never

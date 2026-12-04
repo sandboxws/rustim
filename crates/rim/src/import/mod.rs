@@ -190,6 +190,11 @@ pub fn import_source(src: &str) -> Result<Imported, String> {
         let at = e.span().start();
         format!("{}:{}: {e}", at.line, at.column + 1)
     })?;
+    // `#!/usr/bin/env rust-script` has no Rustim spelling: `#!` is not a
+    // comment in Rustim, and the line would be lost.
+    if file.shebang.is_some() {
+        return Err("a `#!` line at the top of the file has no Rustim spelling".to_string());
+    }
     let comments = comments::scan(src);
     let original_attrs = normalize::attrs(&file.attrs);
     let mut raw: BTreeMap<Key, String> = BTreeMap::new();
@@ -418,6 +423,15 @@ mod tests {
         let imported = import(rust);
         assert!(imported.raw.is_empty(), "kept as Rust: {:?}\n{}", imported.raw, imported.rim);
         imported.rim
+    }
+
+    /// A script's `#!` line has no Rustim spelling: the file stays Rust.
+    #[test]
+    fn a_file_with_a_shebang_line_stays_rust() {
+        let why = import_source("#!/usr/bin/env rust-script\nfn main() {\n    println!(\"hi\");\n}\n").err();
+        assert_eq!(why.as_deref(), Some("a `#!` line at the top of the file has no Rustim spelling"));
+        // An inner attribute is no `#!` line.
+        rim("#![allow(dead_code)]\nfn main() {}\n");
     }
 
     /// A doc comment keeps the spaces at the end of a line where they say
