@@ -129,7 +129,10 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         em.w("fn main() -> Result<(), Box<dyn std::error::Error>> ");
         let body = Block { stmts: file.script.clone(), span: first.span.to(last.span) };
         em.script_main = true;
-        em.block_then(&body, Ctx::Unit, Some("Ok(())"));
+        // After a last statement that never ends, `Ok(())` could never be
+        // reached, and rustc would say so of code the author did not write.
+        let tail = if never_ends(last, &file.items) { None } else { Some("Ok(())") };
+        em.block_then(&body, Ctx::Unit, tail);
         em.script_main = false;
     }
     em.comments_before(usize::MAX);
@@ -318,6 +321,45 @@ fn const_params(kind: &ItemKind) -> Vec<&str> {
             _ => None,
         })
         .collect()
+}
+
+/// Whether a statement is known never to end: a call of `panic`, `todo`,
+/// `unimplemented` or `unreachable`, of `process.exit` or `process.abort`,
+/// or of a function of `items` that returns `!`; or a `loop` with no
+/// `break` in it.
+fn never_ends(stmt: &Stmt, items: &[Item]) -> bool {
+    fn path(e: &Expr) -> Vec<&str> {
+        match &e.kind {
+            ExprKind::Ident(name) => vec![name.as_str()],
+            ExprKind::Field { base, name } | ExprKind::PathSeg { base, name } => {
+                let mut p = path(base);
+                p.push(name.as_str());
+                p
+            }
+            _ => Vec::new(),
+        }
+    }
+    let defined = |name: &str| items.iter().find_map(|i| match &i.kind {
+        ItemKind::Fn(f) if f.name == name => Some(f),
+        _ => None,
+    });
+    let panics = |name: &str| matches!(name, "panic" | "todo" | "unimplemented" | "unreachable") && defined(name).is_none();
+    let StmtKind::Expr(e) = &stmt.kind else { return false };
+    if !stmt.attrs.is_empty() {
+        return false;
+    }
+    match &e.kind {
+        ExprKind::Call { callee, .. } => match path(callee).as_slice() {
+            [.., "process", "exit" | "abort"] => true,
+            [name] if panics(name) => true,
+            [name] => defined(name).is_some_and(|f| matches!(f.ret, Some(Type { kind: TypeKind::Never, .. }))),
+            _ => false,
+        },
+        ExprKind::MacroCall { path: callee, .. } => matches!(path(callee).as_slice(), [name] if panics(name)),
+        // Read whole: a `break` anywhere in it may leave it.
+        ExprKind::Loop { body, .. } => !format!("{body:?}").contains("Break {"),
+        _ => false,
+    }
 }
 
 fn is_operator_fn(item: &Item) -> bool {

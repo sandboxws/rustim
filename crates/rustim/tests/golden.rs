@@ -299,6 +299,27 @@ fn a_comment_after_an_attribute_value_is_a_comment() {
     assert!(rust.contains("// said twice"), "{rust}");
 }
 
+/// A single-file program's `main` ends in `Ok(())`, except after a last
+/// statement that never ends, where rustc would call it unreachable.
+#[test]
+fn a_script_that_never_ends_has_no_ok_at_the_end() {
+    for (src, ok) in [
+        ("println(\"bye\")\nstd.process.exit(42)\n", false),
+        ("use std.process\nprocess.abort()\n", false),
+        ("panic(\"stop\")\n", false),
+        ("fn fail() -> !\n  panic(\"x\")\n\nfail()\n", false),
+        ("loop\n  std.process.exit(1)\n", false),
+        ("loop\n  break\n", true),
+        ("println(\"plain\")\n", true),
+        // A function of the program's own called `panic` may return.
+        ("fn panic(s: &str) = println(\"{s}\")\n\npanic(\"x\")\n", true),
+    ] {
+        let rust = rustim::compile_script(src).unwrap_or_else(|d| panic!("{src}: {}", d.message)).rust;
+        assert_eq!(rust.contains("Ok(())"), ok, "{src}\n{rust}");
+        syn::parse_file(&rust).unwrap_or_else(|e| panic!("{src}: {e}\n{rust}"));
+    }
+}
+
 fn error(src: &str) -> (String, usize, usize) {
     match rustim::compile(src) {
         Ok(out) => panic!("expected an error, got:\n{}", out.rust),

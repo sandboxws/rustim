@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 16 | 10 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 17 | 9 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **63** | **28** |
+| **All** | **91** | **64** | **27** |
 
 ## S: wrong without a word, or loses files
 
@@ -743,7 +743,7 @@ Cause: `in_path` in `project.rs` (around line 90) excludes `' '`.
 
 ### T17. A single-file program whose last statement never returns gets a warning about generated code *(not re-checked)*
 
-- [ ] open
+- [x] fixed: *Leave Ok(()) out of a single-file program whose last statement never ends*
 
 After `std.process.exit(42)` or `panic(...)`, rustc warns "unreachable
 expression" at the `Ok(())` that rim added, in Rust spelling.
