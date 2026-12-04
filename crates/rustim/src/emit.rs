@@ -856,6 +856,19 @@ impl Emitter {
                         && !with_body
                     {
                         f.body = None;
+                        // A declaration takes no patterns: a name stays,
+                        // without `mut`, and any other pattern is `_`.
+                        for param in &mut f.params {
+                            match param {
+                                Param::Receiver { own: true, mutable, .. } => *mutable = false,
+                                Param::Typed { pat, .. } => match &mut pat.kind {
+                                    PatKind::Binding { by_ref: false, mutable, sub: None, .. } => *mutable = false,
+                                    PatKind::Wild => {}
+                                    kind => *kind = PatKind::Wild,
+                                },
+                                _ => {}
+                            }
+                        }
                     }
                     item
                 })

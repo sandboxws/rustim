@@ -255,3 +255,19 @@ test "pick"
   assert_eq(pick_test(), 2)
 test "pick_test"
   assert_eq(pick(), 1)
+
+// The trait half of an extension trait declares its functions without
+// patterns.
+pub trait Grow for u32
+  fn bump(own mut self, mut by: u32) -> u32
+    by += 0
+    self += by
+    self
+  fn shift(mut self, (a, b): (u32, u32)) = *self += a + b
+  fn add_ref(self, ref other: u32) -> u32 = self + other
+
+test "grows"
+  let mut n = 1u32
+  n.shift((1, 2))
+  assert_eq(n.bump(2), 6)
+  assert_eq(n.add_ref(1), 5)

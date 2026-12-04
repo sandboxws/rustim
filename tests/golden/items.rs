@@ -365,6 +365,24 @@ fn pick() -> u8 {
 fn pick_test() -> u8 {
     2
 }
+pub trait Grow {
+    fn bump(self, by: u32) -> u32;
+    fn shift(&mut self, _: (u32, u32));
+    fn add_ref(&self, _: u32) -> u32;
+}
+impl Grow for u32 {
+    fn bump(mut self, mut by: u32) -> u32 {
+        by += 0;
+        self += by;
+        self
+    }
+    fn shift(&mut self, (a, b): (u32, u32)) {
+        *self += a + b;
+    }
+    fn add_ref(&self, ref other: u32) -> u32 {
+        self + other
+    }
+}
 #[cfg(test)]
 mod rim_tests {
     #[allow(unused_imports)]
@@ -423,5 +441,12 @@ mod rim_tests {
     #[test]
     fn pick_test_test() {
         assert_eq!(pick(), 1);
+    }
+    #[test]
+    fn grows() {
+        let mut n = 1u32;
+        n.shift((1, 2));
+        assert_eq!(n.bump(2), 6);
+        assert_eq!(n.add_ref(1), 5);
     }
 }
