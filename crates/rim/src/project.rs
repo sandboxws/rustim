@@ -151,10 +151,27 @@ impl Project {
                     at -= prefix.len();
                 } else if !prefix.is_empty() {
                     // Part of a longer path, which may be another file.
-                    if !prefix.ends_with(['/', '\\']) || !leads_to_shadow(prefix) {
+                    if !prefix.ends_with(['/', '\\']) {
                         continue;
                     }
-                    at -= prefix.len();
+                    // The path may have spaces in it (`/home/me/my project/`):
+                    // look back over each space on the line for where it starts.
+                    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+                    let mut start = at - prefix.len();
+                    let found = loop {
+                        if leads_to_shadow(&out[start..at]) {
+                            break Some(start);
+                        }
+                        let back = &out[line_start..start];
+                        let spaced = back.trim_end_matches(' ');
+                        let word = spaced.trim_end_matches(in_path).len();
+                        if spaced.len() == back.len() || word == spaced.len() {
+                            break None;
+                        }
+                        start = line_start + word;
+                    };
+                    let Some(start) = found else { continue };
+                    at = start;
                 }
                 let Some((start, len)) = position_after(&out[end..]) else { continue };
                 let mut replacement = format!("{}:{}", g.display_path, g.source_position(start, false));
@@ -1310,6 +1327,28 @@ mod tests {
         let one = project(vec![generated("", "t", src)]);
         assert_eq!(one.relocate(&frame("t")).lines().nth(1).unwrap().trim(), "at src/lib.rim:2:3");
         assert_eq!(one.relocate(&format!("panicked at src/lib.rs:{line}:{column}:")), "panicked at src/lib.rim:2:3:");
+    }
+
+    /// A program run by `rim run` names its file in full in a backtrace,
+    /// and the path to the project may have a space in it.
+    #[test]
+    fn a_path_with_a_space_leads_to_the_shadow_copy() {
+        let src = "pub fn f() -> u8\n  panic(\"x\")\n";
+        let mut g = generated("", "t", src);
+        let line = g.rust.lines().position(|l| l.contains("panic!")).unwrap() + 1;
+        let column = g.rust.lines().nth(line - 1).unwrap().find("panic!").unwrap() + 1;
+        let root = std::env::temp_dir().join(format!("rim relocate {}", std::process::id())).join("my project");
+        let shadow = root.join("target/rim");
+        fs::create_dir_all(shadow.join("src")).unwrap();
+        g.display_path = "src/lib.rim".into();
+        let mut project = project(vec![g]);
+        project.shadow = shadow.clone();
+        let text = format!("   2: t::f\n             at {}/src/lib.rs:{line}:{column}\n", shadow.display());
+        assert_eq!(project.relocate(&text), "   2: t::f\n             at src/lib.rim:2:3\n");
+        // Another file of the same name elsewhere is left alone.
+        let other = format!("at /some where/else/src/lib.rs:{line}:{column}");
+        assert_eq!(project.relocate(&other), other);
+        let _ = fs::remove_dir_all(root.parent().unwrap());
     }
 
     #[cfg(unix)]
