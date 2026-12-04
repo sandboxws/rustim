@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 1 | 25 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **47** | **44** |
+| **All** | **91** | **48** | **43** |
 
 ## S: wrong without a word, or loses files
 
@@ -606,7 +606,7 @@ output is right and the exit is 0. `rim emit file | (exit 0)` panics with
 
 ### T1. `rim test` and `rim bench` print each diagnostic two or three times
 
-- [ ] open
+- [x] fixed: *Show each of rustc's messages once in rim test and rim bench*
 
 A warning in a library with tests is printed twice in Rustim spelling (once
 for the library and once for its test build, where cargo prints it once

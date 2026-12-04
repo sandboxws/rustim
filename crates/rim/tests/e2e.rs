@@ -810,3 +810,24 @@ fn a_caught_panic_in_the_formatter_is_not_printed() {
     assert!(stdout(&out).contains("safe static ANSWER: i32;"), "{}", stdout(&out));
     assert_eq!(stderr(&out), "");
 }
+
+/// A warning in a library with tests is built twice by cargo, once for the
+/// library and once for its tests, and shown again by the run of the tests:
+/// rim shows it once, in Rustim spelling.
+#[test]
+fn rim_test_shows_a_warning_once() {
+    let dir = scratch("warning-once");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"warns\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
+    fs::write(dir.join("src/lib.rim"), "pub fn add(a: u8, b: u8) -> u8\n  let unused = 5\n  a + b\n\ntest \"adds\"\n  assert_eq(add(1, 2), 3)\n").unwrap();
+    for command in ["test", "bench"] {
+        let out = rim(&[command, "--path", path_str(&dir)]);
+        let all = format!("{}{}", stdout(&out), stderr(&out));
+        assert!(out.status.success(), "{command}: {all}");
+        assert_eq!(all.matches("unused variable: `unused`").count(), 1, "{command}: {all}");
+        assert!(all.contains("src/lib.rim:2:7"), "{command}: {all}");
+        assert!(!all.contains("let unused = 5;"), "{command}: {all}");
+    }
+    let out = rim(&["test", "--path", path_str(&dir)]);
+    assert!(stdout(&out).contains("test result: ok. 1 passed"), "{}", stdout(&out));
+}

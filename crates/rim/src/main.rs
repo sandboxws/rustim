@@ -275,7 +275,7 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             if !ok || cargo.iter().any(|a| a == "--no-run") {
                 return Ok(if ok { 0 } else { 1 });
             }
-            let mut cargo_args = vec!["test".to_string()];
+            let mut cargo_args = vec!["test".to_string(), "--message-format=json".to_string()];
             if !cargo.iter().any(|a| a == "-v" || a == "--verbose" || a.starts_with("-vv")) {
                 cargo_args.push("--quiet".into());
             }
@@ -291,7 +291,7 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
                 cargo_args.push("--color=always".into());
             }
             cargo_args.extend(args);
-            Ok(relay::run(Command::new("cargo").args(&cargo_args).current_dir(&project.cwd), &project, true)? as u8)
+            Ok(relay::run_tests(Command::new("cargo").args(&cargo_args).current_dir(&project.cwd), &project)? as u8)
         }
         Cmd::Clippy { scope, args } => {
             let mut extra = scope.cargo_args();
@@ -318,13 +318,13 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             if !ok {
                 return Ok(1);
             }
-            let mut cargo_args = vec!["bench".to_string(), "--quiet".to_string()];
+            let mut cargo_args = vec!["bench".to_string(), "--message-format=json".to_string(), "--quiet".to_string()];
             cargo_args.extend(scope.cargo_args());
             if !args.is_empty() {
                 cargo_args.push("--".into());
                 cargo_args.extend(args);
             }
-            Ok(relay::run(Command::new("cargo").args(&cargo_args).current_dir(&project.cwd), &project, true)? as u8)
+            Ok(relay::run_tests(Command::new("cargo").args(&cargo_args).current_dir(&project.cwd), &project)? as u8)
         }
         Cmd::Cargo { path, args } => any_cargo(&path, args),
         Cmd::Publish { path, args } => publish(&path, "publish", &args),
@@ -462,8 +462,11 @@ fn generate(path: &Path) -> Result<Option<Project>, String> {
 /// `.rim` sources as they arrive. Returns `None` if the build failed.
 fn run_cargo(project: &Project, args: &[String]) -> Result<Option<cargo::BuildResult>, String> {
     let mut errors = 0;
+    // A library and its tests are built apart, and say the same of the same
+    // line: it is shown once.
+    let mut shown = std::collections::HashSet::new();
     let result = cargo::run(&project.cwd, args, &mut |msg| {
-        if report::rustc_message(project, msg) {
+        if shown.insert(msg.to_string()) && report::rustc_message(project, msg) {
             errors += 1;
         }
     })?;
