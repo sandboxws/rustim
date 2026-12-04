@@ -530,6 +530,9 @@ struct Doc {
     /// rust-analyzer was last given something other than what the text
     /// compiles to: the text as it was made to compile for a completion.
     stale: bool,
+    /// A file in no package, which `rim run` runs as a single-file program:
+    /// its statements are the body of `main`.
+    script: bool,
 }
 
 impl Doc {
@@ -564,7 +567,7 @@ impl Doc {
     /// where in it the marker was.
     fn sync_at_cursor(&mut self, at: usize) -> Option<(String, usize)> {
         let marked = format!("{}{CURSOR}{}", &self.text[..at], &self.text[at..]);
-        let out = rustim::compile(&marked).ok()?;
+        let out = if self.script { rustim::compile_script(&marked) } else { rustim::compile(&marked) }.ok()?;
         let target = out.rust.find(CURSOR)?;
         let rust = out.rust.replace(CURSOR, "");
         self.sync(&rust);
@@ -597,7 +600,7 @@ type Asked = (String, Arc<Compiled>, Arc<Analyzer>, PathBuf);
 impl Server {
     fn compile(&mut self, uri: &str) {
         let Some(doc) = self.docs.get_mut(uri) else { return };
-        match rustim::compile(&doc.text) {
+        match if doc.script { rustim::compile_script(&doc.text) } else { rustim::compile(&doc.text) } {
             Ok(out) => {
                 doc.sync(&out.rust);
                 doc.stale = false;
@@ -645,7 +648,18 @@ impl Server {
         let path = fs::canonicalize(&path).unwrap_or(path);
         self.shared.diagnostics.lock().unwrap_or_else(PoisonError::into_inner).uris.insert(path.clone(), uri.to_string());
         let (analyzer, shadow_file) = self.analyzer(&path).unzip();
-        let doc = Doc { uri: uri.to_string(), path: path.clone(), text: text.to_string(), compiled: None, analyzer, shadow_file, sent: 0, stale: false };
+        let script = !path.ancestors().skip(1).any(|dir| dir.join("Cargo.toml").is_file());
+        let doc = Doc {
+            uri: uri.to_string(),
+            path: path.clone(),
+            text: text.to_string(),
+            compiled: None,
+            analyzer,
+            shadow_file,
+            sent: 0,
+            stale: false,
+            script,
+        };
         self.docs.insert(uri.to_string(), doc);
         self.compile(uri);
         let _ = self.checks.send(path);
@@ -946,7 +960,12 @@ impl Server {
         let Some(doc) = params["textDocument"]["uri"].as_str().and_then(|uri| self.docs.get(uri)) else {
             return Value::Null;
         };
-        match rustim::parser::parse(&doc.text) {
+        let parsed = if doc.script {
+            rustim::parser::parse_script_with_comments(&doc.text).map(|(file, _)| file)
+        } else {
+            rustim::parser::parse(&doc.text)
+        };
+        match parsed {
             Ok(file) => json!(item_symbols(&doc.text, &file.items, false)),
             Err(_) => Value::Null,
         }
@@ -1132,7 +1151,8 @@ fn inlay_hint(compiled: &Compiled, hint: &Value) -> Option<Value> {
 /// zero) and its indentation. It follows the last `use` of the module that
 /// `at` is in, or comes before that module's first item.
 fn import_place(src: &str, at: usize) -> Option<(usize, String)> {
-    let file = rustim::parser::parse(src).ok()?;
+    // A single-file program's statements are no items.
+    let file = rustim::parser::parse(src).or_else(|_| rustim::parser::parse_script_with_comments(src).map(|(f, _)| f)).ok()?;
     let mut items: &[ast::Item] = &file.items;
     // Into the inline modules around the position.
     while let Some(inner) = items.iter().find_map(|item| match &item.kind {

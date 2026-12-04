@@ -466,3 +466,25 @@ fn rename_hints_signatures_imports_and_a_changed_manifest() {
     editor.stop();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A file in no package is a single-file program, as `rim run` takes it:
+/// its statements are no error, and its functions are in the outline.
+#[test]
+fn a_single_file_program_is_read_as_one() {
+    let dir = std::env::temp_dir().join(format!("rim-lsp-{}-script", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("hello.rim");
+    fs::write(&file, "fn double(n: i32) -> i32 = n * 2\n\nprintln(\"{}\", double(21))\n").unwrap();
+    let mut editor = Editor::start(&["--no-rust-analyzer"]);
+    let (file_uri, text) = editor.open(&file);
+    assert!(editor.diagnostics(&file_uri, |d| d.is_empty()).is_empty());
+    let outline = editor.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": file_uri } }));
+    assert_eq!(outline[0]["name"], "double", "{outline}");
+    // A mistake in it is still one.
+    editor.replace(&file_uri, &text.replace("double(21))", "double(21)"));
+    let found = editor.diagnostics(&file_uri, |d| !d.is_empty());
+    assert_eq!(found[0]["source"], "rim", "{found:?}");
+    editor.stop();
+    let _ = fs::remove_dir_all(&dir);
+}
