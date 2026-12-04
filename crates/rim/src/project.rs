@@ -775,11 +775,15 @@ pub fn generate(
         }
     }
 
-    let lock = layout.root.join("Cargo.lock");
-    if lock.is_file()
-        && let Ok(bytes) = fs::read(&lock)
-    {
-        let _ = write_if_changed(&shadow.join("Cargo.lock"), &bytes);
+    // Without a lock the dependencies are resolved again, as cargo does:
+    // the copy's old one would be used, and written back.
+    match fs::read(layout.root.join("Cargo.lock")) {
+        Ok(bytes) => {
+            let _ = write_if_changed(&shadow.join("Cargo.lock"), &bytes);
+        }
+        Err(_) => {
+            let _ = fs::remove_file(shadow.join("Cargo.lock"));
+        }
     }
 
     if failures.is_empty() {

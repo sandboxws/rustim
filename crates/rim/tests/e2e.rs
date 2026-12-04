@@ -1046,3 +1046,22 @@ fn the_build_commands_take_cargo_options() {
         assert!(out.status.success(), "{args:?}: {}", stderr(&out));
     }
 }
+
+/// A deleted `Cargo.lock` is not brought back from the shadow copy: the
+/// dependencies are resolved again, as cargo does.
+#[test]
+fn a_deleted_lock_is_resolved_again() {
+    let dir = scratch("deleted-lock");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"locked\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
+    fs::write(dir.join("src/main.rim"), "fn main()\n  println(\"hi\")\n").unwrap();
+    let out = rim(&["build", "--path", path_str(&dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(dir.join("Cargo.lock").is_file());
+    fs::remove_file(dir.join("Cargo.lock")).unwrap();
+    // A command that resolves nothing leaves it deleted.
+    let out = rim(&["cargo", "--path", path_str(&dir), "locate-project"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!dir.join("Cargo.lock").exists());
+    assert!(!dir.join("target/rim/Cargo.lock").exists());
+}
