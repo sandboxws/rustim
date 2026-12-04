@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 2 | 9 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 3 | 8 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **33** | **57** |
+| **All** | **90** | **34** | **56** |
 
 ## S: wrong without a word, or loses files
 
@@ -448,7 +448,7 @@ would name the mistake. Low priority.
 
 ### R1. `union` inside a function body or a single-file program
 
-- [ ] open
+- [x] fixed: *Read a union inside a body or a single-file program*
 
 `union Bits` with fields inside `fn main()`, or at the top of a script,
 gives "expected the end of the line, found `Bits`". At the top of a file it

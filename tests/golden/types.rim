@@ -134,3 +134,12 @@ pub fn commented_one() -> u8 = same! { /* a /* nested ) */ comment */ 1 }
 
 @doc(alias = r"a\")
 pub fn raw_alias() = ()
+
+// A union inside a body; `union` is a name where no name follows it.
+pub fn local_union() -> u32
+  union Bits
+    i: u32
+    f: f32
+  let union = 2
+  let b = Bits { f: 1.0 }
+  (unsafe b.i) + union

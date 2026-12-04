@@ -174,3 +174,12 @@ pub fn commented_one() -> u8 {
 pub fn raw_alias() {
     ();
 }
+pub fn local_union() -> u32 {
+    union Bits {
+        i: u32,
+        f: f32,
+    }
+    let union = 2;
+    let b = Bits { f: 1.0 };
+    (unsafe { b.i }) + union
+}
