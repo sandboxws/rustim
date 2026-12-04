@@ -772,12 +772,42 @@ fn explain(code: &str) -> Result<u8, String> {
     Err(format!("`{code}` is not an error code: Rustim's are {first} to {last}, and rustc's are like E0382"))
 }
 
+/// Why cargo would not take `name` as the name of a package, if it would not.
+fn refused_package_name(name: &str) -> Option<String> {
+    const KEYWORDS: &[&str] = &[
+        "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn",
+        "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self",
+        "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while", "abstract", "become",
+        "box", "do", "final", "gen", "macro", "override", "priv", "try", "typeof", "unsized", "virtual", "yield",
+    ];
+    let Some(first) = name.chars().next() else { return Some("the name is empty".into()) };
+    if let Some(c) = name.chars().find(|c| !(c.is_alphanumeric() || *c == '-' || *c == '_')) {
+        return Some(format!("it has {c:?}, and a name is made of letters, digits, `-` and `_`"));
+    }
+    if first.is_ascii_digit() {
+        return Some("it cannot start with a digit".into());
+    }
+    if KEYWORDS.contains(&name) {
+        return Some("it is a Rust keyword".into());
+    }
+    if name == "test" {
+        return Some("it is the name of Rust's built-in test library".into());
+    }
+    if matches!(name, "build" | "deps" | "examples" | "incremental") {
+        return Some("cargo keeps a directory of that name next to what it builds".into());
+    }
+    None
+}
+
 fn new_project(name: &str, lib: bool) -> Result<u8, String> {
     let dir = PathBuf::from(name);
     if dir.exists() {
         return Err(format!("{name} already exists"));
     }
     let package = dir.file_name().and_then(|n| n.to_str()).unwrap_or(name).replace('-', "_");
+    if let Some(why) = refused_package_name(&package) {
+        return Err(format!("cannot make a package called `{package}`: {why}"));
+    }
     let write = |rel: &str, text: String| -> Result<(), String> {
         let path = dir.join(rel);
         fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;

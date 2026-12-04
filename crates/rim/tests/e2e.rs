@@ -976,3 +976,24 @@ fn rim_test_runs_the_doc_tests_alone() {
     assert_eq!(text.matches("test result: ok. 1 passed").count(), 1, "{text}");
     assert!(text.contains("doctests"), "{text}");
 }
+
+/// `rim new` refuses the names that cargo refuses, and makes nothing.
+#[test]
+fn rim_new_refuses_a_name_cargo_would_not_take() {
+    let dir = scratch("new-names");
+    for (name, why) in [
+        ("a b", "it has ' '"),
+        ("my.app", "it has '.'"),
+        ("1abc", "it cannot start with a digit"),
+        ("fn", "it is a Rust keyword"),
+        ("test", "built-in test library"),
+        ("build", "cargo keeps a directory"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_rim")).args(["new", name]).current_dir(&dir).output().unwrap();
+        assert!(!out.status.success(), "{name}");
+        assert!(stderr(&out).contains(why), "{name}: {}", stderr(&out));
+        assert!(!dir.join(name).exists(), "{name}");
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_rim")).args(["new", "fine-name"]).current_dir(&dir).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
