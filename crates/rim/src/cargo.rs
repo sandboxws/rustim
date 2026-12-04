@@ -60,5 +60,5 @@ pub fn passthrough(shadow: &Path, args: &[String]) -> Result<i32, String> {
         .current_dir(shadow)
         .status()
         .map_err(|e| format!("cannot run cargo: {e}"))?;
-    Ok(status.code().unwrap_or(1))
+    Ok(crate::relay::exit_code(status, "cargo"))
 }

@@ -3,6 +3,7 @@
 //! files: the `src/main.rs:3:13` of a panic message or of a backtrace.
 
 use std::io::{Read, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::project::Project;
@@ -108,7 +109,56 @@ fn run_with(command: &mut Command, project: &Project, stdout: bool, messages: bo
         }
     });
     let status = child.wait().map_err(|e| format!("{name} did not finish: {e}"))?;
-    Ok(status.code().unwrap_or(1))
+    Ok(exit_code(status, &name))
+}
+
+/// The code to exit with after a program ended with `status`. A program
+/// stopped by a signal has no code: a shell gives 128 and the signal's
+/// number, and says what happened, which it cannot do for a program that
+/// rim ran. Ctrl-C and a closed pipe are left unsaid, as a shell does.
+pub fn exit_code(status: std::process::ExitStatus, program: &str) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            if signal != 2 && signal != 13 {
+                let name = Path::new(program).file_name().map_or(program.into(), |n| n.to_string_lossy());
+                let what = signal_name(signal).map(|s| format!(" ({s})")).unwrap_or_default();
+                let core = if status.core_dumped() { ", and its core was dumped" } else { "" };
+                let _ = writeln!(std::io::stderr(), "error: {name} was stopped by signal {signal}{what}{core}");
+            }
+            return 128 + signal;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = program;
+    1
+}
+
+#[cfg(unix)]
+fn signal_name(signal: i32) -> Option<&'static str> {
+    Some(match signal {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        3 => "SIGQUIT",
+        4 => "SIGILL",
+        5 => "SIGTRAP",
+        6 => "SIGABRT",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        11 => "SIGSEGV",
+        13 => "SIGPIPE",
+        14 => "SIGALRM",
+        15 => "SIGTERM",
+        #[cfg(target_os = "linux")]
+        7 => "SIGBUS",
+        #[cfg(not(target_os = "linux"))]
+        10 => "SIGBUS",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

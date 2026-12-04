@@ -1102,3 +1102,17 @@ fn an_empty_cache_variable_counts_as_unset() {
     run("", &xdg);
     assert!(xdg.join("rim/scripts").is_dir());
 }
+
+/// A program stopped by a signal ends `rim run` as a shell would end: with
+/// 128 and the signal's number, and a word on what happened.
+#[cfg(unix)]
+#[test]
+fn a_program_stopped_by_a_signal_says_so() {
+    let dir = scratch("signal");
+    let file = dir.join("aborts.rim");
+    fs::write(&file, "println(\"before\")\nstd.process.abort()\n").unwrap();
+    let out = rim_with_cache(&dir.join("cache"), &["run", path_str(&file)]);
+    assert_eq!(out.status.code(), Some(134), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "before\n");
+    assert!(stderr(&out).contains("error: aborts was stopped by signal 6 (SIGABRT)"), "{}", stderr(&out));
+}
