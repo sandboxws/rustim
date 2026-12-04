@@ -886,7 +886,8 @@ impl<'a> Lexer<'a> {
                 self.pos = close;
                 return Ok(());
             }
-            '@' => {
+            // Right after a name, `@` binds it to a pattern: `e@Err(_)`.
+            '@' if !matches!(self.toks.last(), Some(Token { tok: Tok::Ident(_), span }) if span.end == start) => {
                 if let Some(end) = self.attribute(start)? {
                     self.pos = end;
                     return Ok(());

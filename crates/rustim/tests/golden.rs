@@ -240,6 +240,15 @@ unsafe extern \"C\"
     }
 }
 
+/// Right after a name, `@` binds it to a pattern, and starts no attribute.
+#[test]
+fn an_at_sign_after_a_name_is_a_binding() {
+    let src = "pub fn f(r: Result[u8, u8]) -> u8\n  match r\n    e@Err(_) -> e.unwrap_or(1)\n    n @ Ok(_) -> n.unwrap()\n";
+    let rust = rustim::compile(src).unwrap().rust;
+    assert!(rust.contains("e @ Err(_) =>"), "{rust}");
+    assert_eq!(rustim::fmt::format(src).unwrap(), src.replace("e@Err", "e @ Err"));
+}
+
 fn error(src: &str) -> (String, usize, usize) {
     match rustim::compile(src) {
         Ok(out) => panic!("expected an error, got:\n{}", out.rust),

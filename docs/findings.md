@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 4 | 7 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 5 | 6 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **35** | **55** |
+| **All** | **90** | **36** | **54** |
 
 ## S: wrong without a word, or loses files
 
@@ -465,7 +465,7 @@ found `static`". A.4 allows `[function_modifiers] "static"`. Cause:
 
 ### R3. `e@Err(_)` without spaces is read as an attribute
 
-- [ ] open
+- [x] fixed: *Read `@` right after a name as a binding*
 
 In a match arm, `e@Err(_) -> 1` gives "expected `->`, found an attribute".
 Patterns are Rust's (spec 8). Cause: `lexer.rs` around line 826; `@` right
