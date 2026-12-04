@@ -574,13 +574,35 @@ impl<'a> Lexer<'a> {
                     p = self.string_end(p, false, 0)?;
                     continue;
                 }
+                // In `r"C:\temp\"` and `r#"a "b"#` a backslash escapes
+                // nothing, and the string ends at its own hashes.
+                'r' | 'b' | 'c' if self.raw_string_at(p).is_some() => {
+                    let (quote, hashes) = self.raw_string_at(p).unwrap();
+                    p = self.string_end(quote, true, hashes)?;
+                    continue;
+                }
                 // A comment may hold any text, brackets and quotes included.
                 '/' if rest.starts_with("//") => {
                     p = self.eol(p);
                     continue;
                 }
+                // Block comments nest.
                 '/' if rest.starts_with("/*") => {
-                    p += rest[2..].find("*/").map_or(rest.len(), |i| i + 4);
+                    let mut depth = 0usize;
+                    while p < self.b.len() {
+                        if self.b[p..].starts_with(b"/*") {
+                            depth += 1;
+                            p += 2;
+                        } else if self.b[p..].starts_with(b"*/") {
+                            depth -= 1;
+                            p += 2;
+                            if depth == 0 {
+                                break;
+                            }
+                        } else {
+                            p += 1;
+                        }
+                    }
                     continue;
                 }
                 '\'' => {
@@ -604,6 +626,24 @@ impl<'a> Lexer<'a> {
             p += c.len_utf8();
         }
         Err(Diag::new("unclosed delimiter", Span::new(open, open + 1)))
+    }
+
+    /// At the start of `r"`, `r#"`, `br"`, `cr#"` and so on, not inside a
+    /// word: the position of the opening quote and the number of hashes.
+    fn raw_string_at(&self, p: usize) -> Option<(usize, usize)> {
+        if self.src[..p].chars().next_back().is_some_and(is_ident_char) {
+            return None;
+        }
+        let mut q = p;
+        if matches!(self.b.get(q), Some(b'b' | b'c')) {
+            q += 1;
+        }
+        if self.b.get(q) != Some(&b'r') {
+            return None;
+        }
+        q += 1;
+        let hashes = self.b[q..].iter().take_while(|&&c| c == b'#').count();
+        (self.b.get(q + hashes) == Some(&b'"')).then_some((q + hashes, hashes))
     }
 
     /// `quote` is the position of the opening `"`. Returns the position after the literal.

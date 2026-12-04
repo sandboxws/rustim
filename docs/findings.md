@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 17 | 2 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 18 | 1 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 2 | 9 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **31** | **59** |
+| **All** | **90** | **32** | **58** |
 
 ## S: wrong without a word, or loses files
 
@@ -421,7 +421,7 @@ gives `return;` in a `main` that returns a `Result`: E0069. It should be
 
 ### C18. Raw strings inside a macro's `{...}` body or an attribute's arguments are read as plain strings
 
-- [ ] open
+- [x] fixed: *Read raw strings and nested comments in a macro body or an attribute as Rust does*
 
 ```
 fn dir() -> &static str = id! { r"C:\temp\" }
@@ -497,7 +497,8 @@ RIM0002 "expected indented match arms"; outside brackets it works. Cause:
 
 ### R7. Nested block comments in macro bodies and `rust` blocks
 
-- [ ] open
+- [x] fixed in macro bodies: *Read raw strings and nested comments in a macro body or an attribute as Rust does*
+- [ ] open in `rust` blocks
 
 `capture_balanced` does not nest `/* */`, so a `)` in an inner comment
 closes the macro body (RIM0004); A.2 says these comments nest. In a `rust`

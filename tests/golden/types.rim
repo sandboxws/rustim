@@ -122,3 +122,15 @@ fn reserved_names()
   let m = Generator { gen: 1, yield: 2 }
   let box = add_reserved(m.gen, m.yield)
   println("{box} {m.gen + 1} {}", box)
+
+// Raw strings and nested comments inside a macro's body or an attribute's
+// arguments are Rust tokens.
+macro_rules! same
+  ($e:expr) => { $e }
+
+pub fn windows_dir() -> &static str = same! { r"C:\temp\" }
+pub fn quoted() -> &static str = same! { r#"a "b"# }
+pub fn commented_one() -> u8 = same! { /* a /* nested ) */ comment */ 1 }
+
+@doc(alias = r"a\")
+pub fn raw_alias() = ()

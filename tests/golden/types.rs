@@ -150,3 +150,27 @@ fn reserved_names() {
     let r#box = add_reserved(m.r#gen, m.r#yield);
     println!("{box} {} {}", m.r#gen + 1, r#box);
 }
+macro_rules! same {
+    ($e:expr) => {
+        $e
+    };
+}
+pub fn windows_dir() -> &'static str {
+    same! {
+        r"C:\temp\"
+    }
+}
+pub fn quoted() -> &'static str {
+    same! {
+        r#"a "b"#
+    }
+}
+pub fn commented_one() -> u8 {
+    same! {
+        1
+    }
+}
+#[doc(alias = r"a\")]
+pub fn raw_alias() {
+    ();
+}
