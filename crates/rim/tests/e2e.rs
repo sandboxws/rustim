@@ -907,3 +907,35 @@ fn rim_run_runs_the_default_run_program() {
     let out = rim(&["run", "--path", path_str(&dir), "--bin", "twice"]);
     assert_eq!(stdout(&out), "main\n", "{}", stderr(&out));
 }
+
+/// `rim cargo add --path` to a Rustim package points cargo at its copy in
+/// Rust, whether it is a member of the workspace or outside it, and writes
+/// the path from the package that depends on it.
+#[test]
+fn rim_cargo_add_takes_a_path_to_a_rustim_package() {
+    let dir = scratch("add-rustim-path");
+    let ws = dir.join("ws");
+    copy_dir(&root().join("examples/workspace"), &ws);
+    let _ = fs::remove_dir_all(ws.join("target"));
+    for (at, manifest) in [
+        (ws.join("crates/geo"), "[package]\nname = \"geo\"\nversion.workspace = true\nedition.workspace = true\n"),
+        (dir.join("ext"), "[package]\nname = \"ext\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+    ] {
+        fs::create_dir_all(at.join("src")).unwrap();
+        fs::write(at.join("Cargo.toml"), manifest).unwrap();
+        fs::write(at.join("src/lib.rim"), "pub fn one() -> u8 = 1\n").unwrap();
+    }
+    for (name, path) in [("geo", "crates/geo"), ("ext", "../ext")] {
+        let out = Command::new(env!("CARGO_BIN_EXE_rim"))
+            .args(["cargo", "add", "-p", "app", name, "--path", path])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{name}: {}", stderr(&out));
+    }
+    let manifest = fs::read_to_string(ws.join("crates/app/Cargo.toml")).unwrap();
+    assert!(manifest.contains("geo = { version = \"0.1.0\", path = \"../geo\" }"), "{manifest}");
+    assert!(manifest.contains("ext = { version = \"0.1.0\", path = \"../../../ext\" }"), "{manifest}");
+    let out = rim(&["build", "--path", path_str(&ws)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

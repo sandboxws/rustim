@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 6 | 20 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 7 | 19 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **53** | **38** |
+| **All** | **91** | **54** | **37** |
 
 ## S: wrong without a word, or loses files
 
@@ -665,7 +665,7 @@ package's own binary; `cargo run` runs `tool`. Cause: `main.rs` around line
 
 ### T7. `rim cargo add <name> --path <dir>` fails when `<dir>` is a Rustim package
 
-- [ ] open
+- [x] fixed: *Point cargo add at the Rust copy of a Rustim package*
 
 `rim cargo add -p app geo --path crates/geo` fails: "no targets specified
 in the manifest", because cargo is pointed at the real directory, which has

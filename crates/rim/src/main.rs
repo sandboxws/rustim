@@ -506,8 +506,29 @@ fn any_cargo(path: &Path, mut args: Vec<String>) -> Result<u8, String> {
     if matches!(args[0].as_str(), "publish" | "package") {
         return publish(path, &args[0], &args[1..]);
     }
-    let layout = project::layout(path)?;
+    let mut layout = project::layout(path)?;
     let shadow = layout.root.join("target").join("rim");
+    let here = std::env::current_dir().map_err(|e| e.to_string())?;
+    if matches!(args[0].as_str(), "add" | "remove" | "rm") {
+        // cargo runs in another directory than the one a path was written
+        // for, and it reads a Rustim package from its copy in Rust.
+        for i in 1..args.len() {
+            let (given, flag) = if args[i - 1] == "--path" {
+                (args[i].clone(), "")
+            } else if let Some(p) = args[i].strip_prefix("--path=") {
+                (p.to_string(), "--path=")
+            } else {
+                continue;
+            };
+            let full = here.join(&given);
+            let full = fs::canonicalize(&full).unwrap_or(full);
+            let target = match layout.place_of(&full) {
+                Some(place) => shadow.join(place),
+                None => full,
+            };
+            args[i] = format!("{flag}{}", target.display());
+        }
+    }
     let project = match project::generate(&layout, &shadow, false, &mut print_syntax_error) {
         Ok(project) => project,
         Err(failures) => {
@@ -524,15 +545,6 @@ fn any_cargo(path: &Path, mut args: Vec<String>) -> Result<u8, String> {
         // These change the manifest. They change the generated one, and
         // what they changed is then carried over to the one that was written.
         "add" | "remove" | "rm" => {
-            // cargo runs in another directory than the one a path was written for.
-            let here = std::env::current_dir().map_err(|e| e.to_string())?;
-            for i in 1..args.len() {
-                if args[i - 1] == "--path" {
-                    args[i] = here.join(&args[i]).display().to_string();
-                } else if let Some(p) = args[i].strip_prefix("--path=") {
-                    args[i] = format!("--path={}", here.join(p).display());
-                }
-            }
             let before = project::manifests(&layout, &shadow);
             let code = cargo::passthrough(&project.cwd, &args)?;
             for file in project::carry_back(&layout, &shadow, &before)? {

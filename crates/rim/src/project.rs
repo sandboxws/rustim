@@ -558,18 +558,43 @@ pub fn layout(start: &Path) -> Result<Layout, Failure> {
             if units.iter().any(|u| u.dir == dep) || !dep.join("Cargo.toml").is_file() || !has_rim_sources(&dep) {
                 continue;
             }
-            let base = dep.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "package".into());
-            let mut slot = Path::new(EXTERNAL_DIR).join(&base);
-            let mut n = 2;
-            while units.iter().any(|u| u.shadow_rel == slot) {
-                slot = Path::new(EXTERNAL_DIR).join(format!("{base}-{n}"));
-                n += 1;
-            }
+            let slot = external_slot(&units, &dep);
             let name = package_name(&load(&dep)?);
             units.push(Unit { dir: dep, shadow_rel: slot, name });
         }
     }
     Ok(Layout { root, units, start })
+}
+
+/// Where a Rustim package outside the root goes in the shadow copy.
+fn external_slot(units: &[Unit], dir: &Path) -> PathBuf {
+    let base = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "package".into());
+    let mut slot = Path::new(EXTERNAL_DIR).join(&base);
+    let mut n = 2;
+    while units.iter().any(|u| u.shadow_rel == slot) {
+        slot = Path::new(EXTERNAL_DIR).join(format!("{base}-{n}"));
+        n += 1;
+    }
+    slot
+}
+
+impl Layout {
+    /// Where the Rustim package at `dir` is in the shadow copy, relative to
+    /// its root. A Rustim package that is not built with the project yet,
+    /// which is about to be a dependency, is added as one outside the root.
+    /// `None` for a directory that is not a Rustim package.
+    pub fn place_of(&mut self, dir: &Path) -> Option<PathBuf> {
+        if let Some(unit) = self.units.iter().find(|u| u.dir == dir) {
+            return Some(unit.shadow_rel.clone());
+        }
+        if !dir.join("Cargo.toml").is_file() || !has_rim_sources(dir) {
+            return None;
+        }
+        let name = package_name(&load(dir).ok()?)?;
+        let slot = external_slot(&self.units, dir);
+        self.units.push(Unit { dir: dir.to_path_buf(), shadow_rel: slot.clone(), name: Some(name) });
+        Some(slot)
+    }
 }
 
 fn write_if_changed(path: &Path, contents: &[u8]) -> Result<(), Failure> {
