@@ -154,6 +154,18 @@ impl Scopes {
         self.block_fns.last_mut().unwrap().extend(names);
     }
 
+    /// Set aside the locals of the bodies around, for an item inside one,
+    /// which does not see them; the items of those blocks it does see.
+    /// `restore_locals` puts them back.
+    pub fn hide_locals(&mut self) -> Vec<HashSet<String>> {
+        let open = self.locals.len();
+        std::mem::replace(&mut self.locals, vec![HashSet::new(); open])
+    }
+
+    pub fn restore_locals(&mut self, locals: Vec<HashSet<String>>) {
+        self.locals = locals;
+    }
+
     pub fn declare(&mut self, name: &str) {
         if self.locals.is_empty() {
             self.locals.push(HashSet::new());

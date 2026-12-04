@@ -423,6 +423,18 @@ impl core::ops::Sub<Vv> for Vv {
 static SQUARES: std::sync::LazyLock<Vec<u32>> = std::sync::LazyLock::new(|| {
     (0..10).map(|n| n * n).collect::<Vec<_>>()
 });
+mod helpers {
+    pub fn hello() -> u8 {
+        7
+    }
+}
+pub fn local_and_module() -> u8 {
+    let helpers = 5;
+    fn inner() -> u8 {
+        helpers::hello()
+    }
+    helpers + inner()
+}
 #[cfg(test)]
 mod rim_tests {
     #[allow(unused_imports)]

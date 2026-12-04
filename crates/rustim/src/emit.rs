@@ -2064,7 +2064,11 @@ impl Emitter {
                     }
                 }
             }
-            StmtKind::Item(item) => self.item(item),
+            StmtKind::Item(item) => {
+                let outer = self.scopes.hide_locals();
+                self.item(item);
+                self.scopes.restore_locals(outer);
+            }
         }
         self.seg(start, s.span);
     }

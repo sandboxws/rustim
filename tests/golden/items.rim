@@ -296,3 +296,12 @@ impl Vv
 static SQUARES: std.sync.LazyLock[Vec[u32]] = std.sync.LazyLock.new(
   () => (0..10).map(n => n * n).collect[Vec[_]]()
 )
+
+// An item inside a body does not see the locals around it.
+mod helpers
+  pub fn hello() -> u8 = 7
+
+pub fn local_and_module() -> u8
+  let helpers = 5
+  fn inner() -> u8 = helpers.hello()
+  helpers + inner()
