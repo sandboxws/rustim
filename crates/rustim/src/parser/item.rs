@@ -61,6 +61,18 @@ impl Parser {
         Ok(Item { meta, vis, kind, span: start.to(self.prev_span()) })
     }
 
+    /// `static [mut] NAME: Type [= value]`, after `safe` or `unsafe` in an
+    /// `unsafe extern` block.
+    fn static_item(&mut self, qualifiers: String) -> PResult<ItemKind> {
+        self.expect_kw("static")?;
+        let mutable = self.eat_kw("mut");
+        let name = self.ident()?;
+        self.expect(":")?;
+        let ty = self.ty()?;
+        let value = self.item_value()?;
+        Ok(ItemKind::Static { qualifiers, mutable, name, ty, value })
+    }
+
     /// `= value` of a `const` or `static`. It is a body, where `_` is a type
     /// to infer, as in `collect[Vec[_]]()`.
     fn item_value(&mut self) -> PResult<Option<Expr>> {
@@ -165,14 +177,10 @@ impl Parser {
             "trait" => Ok(ItemKind::Trait(self.trait_decl(String::new())?)),
             "impl" => Ok(ItemKind::Impl(self.impl_decl(String::new(), false)?)),
             "type" => self.type_alias(),
-            "static" => {
+            "static" => self.static_item(String::new()),
+            "safe" if self.kw_at(1, "static") => {
                 self.bump();
-                let mutable = self.eat_kw("mut");
-                let name = self.ident()?;
-                self.expect(":")?;
-                let ty = self.ty()?;
-                let value = self.item_value()?;
-                Ok(ItemKind::Static { mutable, name, ty, value })
+                self.static_item("safe ".into())
             }
             "test" if matches!(self.peek_at(1), Tok::Str { .. }) => {
                 self.bump();
@@ -207,6 +215,8 @@ impl Parser {
                         self.bump();
                     }
                     Ok(ItemKind::Extern { header: q, items })
+                } else if q == "unsafe " && self.at_kw("static") {
+                    self.static_item(q)
                 } else if q.is_empty() && self.eat_kw("const") {
                     let name = self.ident_any()?;
                     self.expect(":")?;

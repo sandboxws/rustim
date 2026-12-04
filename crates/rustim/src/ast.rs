@@ -44,7 +44,8 @@ pub enum ItemKind {
     Impl(ImplDecl),
     TypeAlias { name: String, generics: Generics, bounds: Vec<Bound>, ty: Option<Type> },
     Const { name: String, ty: Type, value: Option<Expr> },
-    Static { mutable: bool, name: String, ty: Type, value: Option<Expr> },
+    /// `qualifiers` is `safe ` or `unsafe ` in an `unsafe extern` block, or empty.
+    Static { qualifiers: String, mutable: bool, name: String, ty: Type, value: Option<Expr> },
     Test { name: String, body: Block },
     RawRust(String),
     /// An item-position macro call such as `thread_local! { ... }`.

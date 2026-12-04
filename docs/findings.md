@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 3 | 8 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 4 | 7 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **34** | **56** |
+| **All** | **90** | **35** | **55** |
 
 ## S: wrong without a word, or loses files
 
@@ -457,7 +457,7 @@ works. Cause: `at_item_keyword` in `parser/expr.rs` (around line 92) has no
 
 ### R2. `safe static` and `unsafe static` in an `unsafe extern` block
 
-- [ ] open
+- [x] fixed: *Read safe and unsafe statics in an unsafe extern block*
 
 `safe static X: i32` gives RIM0008, `unsafe static` gives "expected `fn`,
 found `static`". A.4 allows `[function_modifiers] "static"`. Cause:

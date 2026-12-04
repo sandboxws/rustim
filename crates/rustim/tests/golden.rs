@@ -224,6 +224,22 @@ fn f(o: Option[u8], t: ((u8, u8), u8)) -> u8
     rustim::compile(ok).unwrap_or_else(|d| panic!("{}", d.message));
 }
 
+/// The statics of an `unsafe extern` block may say `safe` or `unsafe`.
+/// (prettyplease does not print them, so this is not a golden file.)
+#[test]
+fn statics_in_an_extern_block_keep_their_safety() {
+    let src = "\
+unsafe extern \"C\"
+  safe static errno_like: i32
+  unsafe static environ: *const *const u8
+  safe fn abs(x: i32) -> i32
+";
+    let rust = rustim::compile(src).unwrap().rust;
+    for line in ["safe static errno_like: i32;", "unsafe static environ: *const *const u8;", "safe fn abs(x: i32) -> i32;"] {
+        assert!(rust.contains(line), "missing {line:?} in:\n{rust}");
+    }
+}
+
 fn error(src: &str) -> (String, usize, usize) {
     match rustim::compile(src) {
         Ok(out) => panic!("expected an error, got:\n{}", out.rust),

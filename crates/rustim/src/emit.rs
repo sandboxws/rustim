@@ -852,8 +852,9 @@ impl Emitter {
                 }
                 self.w(";");
             }
-            ItemKind::Static { mutable, name, ty, value } => {
+            ItemKind::Static { qualifiers, mutable, name, ty, value } => {
                 self.w(&vis);
+                self.w(qualifiers);
                 self.w(if *mutable { "static mut " } else { "static " });
                 self.w(name);
                 self.w(": ");
