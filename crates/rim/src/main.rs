@@ -363,9 +363,9 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             for file in &files {
                 let name = file.display().to_string();
                 let source = fs::read_to_string(file).map_err(|e| format!("cannot read {name}: {e}"))?;
-                match rustim::fmt::format(&source) {
-                    Ok(formatted) if formatted == source => {}
-                    Ok(formatted) => {
+                match report::guarded(|| rustim::fmt::format(&source)) {
+                    Ok(Ok(formatted)) if formatted == source => {}
+                    Ok(Ok(formatted)) => {
                         changed += 1;
                         if check {
                             println!("would reformat {name}");
@@ -374,9 +374,14 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
                             println!("formatted {name}");
                         }
                     }
-                    Err(diag) => {
+                    Ok(Err(diag)) => {
                         failed += 1;
                         report::syntax_error(&name, &source, &diag);
+                    }
+                    // The file is left as it was, and the others are formatted.
+                    Err(why) => {
+                        failed += 1;
+                        eprintln!("error: {name}: {why}");
                     }
                 }
             }

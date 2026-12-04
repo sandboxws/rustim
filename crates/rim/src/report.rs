@@ -8,6 +8,20 @@ use serde_json::Value;
 
 use crate::project::Project;
 
+/// Run part of the compiler so that a panic in it, which is a bug, is an
+/// error with the panic's message instead of the end of the process: the
+/// language server keeps serving, and `rim fmt` goes on to the next file.
+pub fn guarded<T>(work: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).map_err(|panic| {
+        let why = panic
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "no message".to_string());
+        format!("Rustim stopped on an internal error, which is a bug: {why}")
+    })
+}
+
 struct Style {
     color: bool,
 }
@@ -198,4 +212,25 @@ pub fn rustc_message(project: &Project, msg: &Value) -> bool {
     }
     eprintln!();
     is_error
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_in_guarded_work_is_an_error() {
+        assert_eq!(guarded(|| 1), Ok(1));
+        let why = guarded(|| -> u8 { panic!("lost at {}", 3) }).unwrap_err();
+        assert!(why.ends_with("which is a bug: lost at 3"), "{why}");
+        let why = guarded(|| -> u8 { panic!("plain") }).unwrap_err();
+        assert!(why.ends_with(": plain"), "{why}");
+        // The nesting held when the panic came is given back, on this
+        // thread, which goes on to compile the next file.
+        let _ = guarded(|| -> u8 {
+            let _held = rustim::depth::hold(rustim::depth::LIMIT / 2);
+            panic!("deep")
+        });
+        assert!(rustim::depth::hold(rustim::depth::LIMIT).is_some());
+    }
 }

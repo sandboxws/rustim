@@ -130,7 +130,7 @@ function showError(e) {
   error.replaceChildren();
   const head = document.createElement("div");
   head.className = "head";
-  head.textContent = `error[${e.code}]: ${e.message}`;
+  head.textContent = e.code ? `error[${e.code}]: ${e.message}` : `error: ${e.message}`;
   const where = document.createElement("div");
   where.className = "where";
   const go = document.createElement("button");
@@ -144,7 +144,7 @@ function showError(e) {
     help.textContent = `help: ${e.help}`;
     error.append(help);
   }
-  const page = rustim.explain(e.code);
+  const page = e.code ? rustim.explain(e.code) : { ok: false };
   if (page.ok) {
     const more = document.createElement("details");
     const summary = document.createElement("summary");

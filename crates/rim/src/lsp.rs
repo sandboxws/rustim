@@ -17,7 +17,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -70,7 +70,7 @@ pub struct Client(Arc<Mutex<Box<dyn Write + Send>>>);
 
 impl Client {
     fn send(&self, message: Value) {
-        let mut out = self.0.lock().unwrap();
+        let mut out = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = write_message(&mut *out, &message);
     }
 
@@ -198,14 +198,14 @@ struct Shared {
 
 impl Shared {
     fn uri(&self, path: &Path) -> String {
-        self.diagnostics.lock().unwrap().uris.get(path).cloned().unwrap_or_else(|| path_to_uri(path))
+        self.diagnostics.lock().unwrap_or_else(PoisonError::into_inner).uris.get(path).cloned().unwrap_or_else(|| path_to_uri(path))
     }
 
     /// Tell the editor what is currently known about a file. A syntax error
     /// hides rustc's messages, which were about an earlier version.
     fn publish(&self, path: &Path) {
         let (uri, list) = {
-            let d = self.diagnostics.lock().unwrap();
+            let d = self.diagnostics.lock().unwrap_or_else(PoisonError::into_inner);
             let uri = d.uris.get(path).cloned().unwrap_or_else(|| path_to_uri(path));
             let list = match d.syntax.get(path).filter(|s| !s.is_empty()) {
                 Some(syntax) => syntax.clone(),
@@ -217,14 +217,14 @@ impl Shared {
     }
 
     fn set_syntax(&self, path: &Path, error: Option<Value>) {
-        self.diagnostics.lock().unwrap().syntax.insert(path.to_path_buf(), error.into_iter().collect());
+        self.diagnostics.lock().unwrap_or_else(PoisonError::into_inner).syntax.insert(path.to_path_buf(), error.into_iter().collect());
         self.publish(path);
     }
 
     /// Replace the results of checking the project at `root`.
     fn set_checked(&self, root: &Path, found: HashMap<PathBuf, Vec<Value>>) {
         let mut touched: Vec<PathBuf> = found.keys().cloned().collect();
-        let old = self.diagnostics.lock().unwrap().checked.insert(root.to_path_buf(), found);
+        let old = self.diagnostics.lock().unwrap_or_else(PoisonError::into_inner).checked.insert(root.to_path_buf(), found);
         touched.extend(old.into_iter().flat_map(|files| files.into_keys()));
         touched.sort();
         touched.dedup();
@@ -383,7 +383,9 @@ fn check_loop(shared: Arc<Shared>, requests: Receiver<PathBuf>) {
                 && !roots.contains(&root)
             {
                 roots.push(root);
-                check(&shared, &file);
+                if let Err(why) = report::guarded(|| check(&shared, &file)) {
+                    shared.client.log(&why);
+                }
             }
         }
     }
@@ -641,7 +643,7 @@ impl Server {
         let (Some(uri), Some(text)) = (document["uri"].as_str(), document["text"].as_str()) else { return };
         let Some(path) = uri_to_path(uri) else { return };
         let path = fs::canonicalize(&path).unwrap_or(path);
-        self.shared.diagnostics.lock().unwrap().uris.insert(path.clone(), uri.to_string());
+        self.shared.diagnostics.lock().unwrap_or_else(PoisonError::into_inner).uris.insert(path.clone(), uri.to_string());
         let (analyzer, shadow_file) = self.analyzer(&path).unzip();
         let doc = Doc { uri: uri.to_string(), path: path.clone(), text: text.to_string(), compiled: None, analyzer, shadow_file, sent: 0, stale: false };
         self.docs.insert(uri.to_string(), doc);
@@ -671,9 +673,9 @@ impl Server {
             analyzer.notify("textDocument/didClose", json!({ "textDocument": { "uri": path_to_uri(file) } }));
         }
         // Without the buffer, what is on disk counts again.
-        self.shared.diagnostics.lock().unwrap().syntax.remove(&doc.path);
+        self.shared.diagnostics.lock().unwrap_or_else(PoisonError::into_inner).syntax.remove(&doc.path);
         self.shared.publish(&doc.path);
-        self.shared.diagnostics.lock().unwrap().uris.remove(&doc.path);
+        self.shared.diagnostics.lock().unwrap_or_else(PoisonError::into_inner).uris.remove(&doc.path);
     }
 
     fn open_files(&self) -> OpenFiles {
@@ -1211,11 +1213,20 @@ pub fn run(analyzer_command: Option<String>) -> Result<u8, String> {
     let mut input = BufReader::new(io::stdin().lock());
     loop {
         match read_message(&mut input) {
-            Ok(Some(message)) => {
-                if !server.handle(&message) {
-                    break;
+            Ok(Some(message)) => match report::guarded(|| server.handle(&message)) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(why) => {
+                    // A request is answered all the same, so that the
+                    // editor does not wait for it.
+                    if let Some(id) = message.get("id").filter(|id| !id.is_null())
+                        && message.get("method").is_some()
+                    {
+                        server.shared.client.error(id, -32603, &why);
+                    }
+                    server.shared.client.log(&why);
                 }
-            }
+            },
             Ok(None) => break,
             Err(e) => return Err(format!("cannot read from the editor: {e}")),
         }
