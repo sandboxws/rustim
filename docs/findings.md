@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 8 | 11 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 10 | 9 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 2 | 9 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **22** | **68** |
+| **All** | **90** | **24** | **66** |
 
 ## S: wrong without a word, or loses files
 
@@ -323,7 +323,7 @@ inference (spec 5). Cause: `parser/ty.rs` around line 259 tests
 
 ### C9. After a name the file declares as a lowercase type, `x[...]` is generics even for a local or a field
 
-- [ ] open
+- [x] fixed: *Read brackets after a declared lowercase type, or holding a constant, as generics only when they hold types*
 
 ```
 type buf = [u8; 4]
@@ -336,7 +336,7 @@ rule 1), and after a dot it is a field. Cause: `try_generic_args` in
 
 ### C10. A declared constant inside `[...]` makes it generics
 
-- [ ] open
+- [x] fixed: *Read brackets after a declared lowercase type, or holding a constant, as generics only when they hold types*
 
 With `const N: usize = 1`, `fs[N]()` gives `fs::<N>()`. Spec 3: a `const`,
 a `static` or a const parameter is a value whatever its spelling, and spec

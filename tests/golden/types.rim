@@ -67,3 +67,29 @@ fn locals()
   let d: u8 ! String = Ok(1)
   let e = 5 as u64 as f64
   let f = (Vec[u8] as Default).default()
+
+// After a lowercase name the file declares as a type, brackets hold generic
+// arguments only when they hold types; a constant in them is a value.
+type bytes4 = [u8; 4]
+type twin[T] = (T, T)
+
+struct Holder
+  bytes4: bytes4
+
+const SLOT: usize = 1
+
+fn first_byte(bytes4: &bytes4) -> u8 = bytes4[0]
+fn second_byte(c: &Holder) -> u8 = c.bytes4[1]
+fn byte_at(c: &Holder, i: usize) -> u8 = c.bytes4[i]
+fn two_bytes() -> twin[u8] = (1, 2)
+fn make_twin[T: Copy](x: T) -> twin[T] = twin[T].from((x, x))
+fn call_slot(fs: [fn() -> u8; 2]) -> u8 = fs[SLOT]()
+
+pub fn sum_bytes() -> u8
+  let c = Holder { bytes4: [1, 2, 3, 4] }
+  first_byte(&c.bytes4) +
+    second_byte(&c) +
+    byte_at(&c, 2) +
+    two_bytes().0 +
+    make_twin(1u8).1 +
+    call_slot([() => 1, () => 2])

@@ -506,17 +506,26 @@ impl Parser {
         if matches!(base.kind, ExprKind::Ident(_)) && self.declared_values.contains(name) {
             return Ok(None);
         }
-        if self.names_type(name) || name == "Self" {
+        if is_type_name(name) || name == "Self" {
             return Ok(Some(self.generic_args()?));
         }
-        if is_all_caps(name) {
+        // A name the file declares as a type (`type buf = [u8; 4]`) takes
+        // generic arguments, but a local or a field may have that name too:
+        // `buf[0]` and `c.buf[i]` are elements.
+        let declared = self.declared_types.contains(name);
+        if is_all_caps(name) && !declared {
             return Ok(None);
         }
         let save = self.pos;
+        // A constant is a value whatever its spelling: `fs[N]()` is an
+        // element, called.
+        let type_named = |p: &Self, n: &str| p.names_type(n) && !p.declared_values.contains(n);
         if let Ok(args) = self.generic_args()
-            && self.at("(") && args.iter().all(|a| arg_type_like(a, &|n| self.names_type(n))) {
-                return Ok(Some(args));
-            }
+            && (declared || self.at("("))
+            && args.iter().all(|a| arg_type_like(a, &|n| type_named(self, n)))
+        {
+            return Ok(Some(args));
+        }
         self.pos = save;
         Ok(None)
     }
