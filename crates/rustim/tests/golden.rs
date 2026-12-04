@@ -320,6 +320,23 @@ fn a_script_that_never_ends_has_no_ok_at_the_end() {
     }
 }
 
+/// `@path` names the `.rim` file a module is in, and Rust reads the `.rs`
+/// generated next to it.
+#[test]
+fn a_module_path_names_the_generated_file() {
+    for (src, rust) in [
+        ("@path = \"other/q.rim\"\nmod q\n", "#[path = \"other/q.rs\"]"),
+        ("@cfg_attr(unix,path=\"other/q.rim\")\nmod q\n", "path=\"other/q.rs\""),
+        ("@path = \"other/q.rs\"\nmod q\n", "#[path = \"other/q.rs\"]"),
+        // Not a path: words in a string, another key.
+        ("@doc = \"see path = \\\"x.rim\\\"\"\nfn f()\n  ()\n", "x.rim"),
+        ("@cfg_attr(unix, mypath = \"x.rim\")\nfn f()\n  ()\n", "x.rim"),
+    ] {
+        let out = rustim::compile(src).unwrap_or_else(|d| panic!("{src}: {}", d.message)).rust;
+        assert!(out.contains(rust), "{src}\n{out}");
+    }
+}
+
 fn error(src: &str) -> (String, usize, usize) {
     match rustim::compile(src) {
         Ok(out) => panic!("expected an error, got:\n{}", out.rust),

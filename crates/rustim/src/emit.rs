@@ -323,6 +323,51 @@ fn const_params(kind: &ItemKind) -> Vec<&str> {
         .collect()
 }
 
+/// `@path = "other/q.rim"` names the file a module is written in, and
+/// Rust reads the `.rs` made of it, next to it: `path = "other/q.rs"`.
+fn rim_paths_to_rs(text: &str) -> String {
+    let b = text.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'"' {
+            // A string not after `path =`: passed over whole.
+            i += 1;
+            while i < b.len() && b[i] != b'"' {
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            }
+            i += 1;
+            continue;
+        }
+        if text[i..].starts_with("path") && (i == 0 || !ident(b[i - 1])) {
+            let mut j = i + 4;
+            let skip = |j: &mut usize| while *j < b.len() && b[*j].is_ascii_whitespace() { *j += 1 };
+            skip(&mut j);
+            if b.get(j) == Some(&b'=') {
+                j += 1;
+                skip(&mut j);
+                if b.get(j) == Some(&b'"') {
+                    let open = j + 1;
+                    let close = text[open..].find('"').map_or(b.len(), |n| open + n);
+                    if let Some(stem) = text[open..close].strip_suffix(".rim") {
+                        out.push_str(&text[copied..open]);
+                        out.push_str(stem);
+                        out.push_str(".rs");
+                        copied = close;
+                    }
+                    i = close + 1;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&text[copied.min(text.len())..]);
+    out
+}
+
 /// Whether a statement is known never to end: a call of `panic`, `todo`,
 /// `unimplemented` or `unreachable`, of `process.exit` or `process.abort`,
 /// or of a function of `items` that returns `!`; or a `loop` with no
@@ -629,7 +674,7 @@ impl Emitter {
             }
             Meta::Attr { inner, text } => {
                 self.w(if *inner { "#![" } else { "#[" });
-                self.w(text);
+                self.w(&rim_paths_to_rs(text));
                 self.w("]");
             }
         }
