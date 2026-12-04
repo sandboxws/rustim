@@ -170,6 +170,8 @@ impl Parser {
         };
         if let Some(op) = op {
             self.bump();
+            // `a = b = c` nests to the right.
+            let _held = self.deeper()?;
             let rhs = self.expr()?;
             return Ok(self.mk(ExprKind::Assign { op, lhs: Box::new(lhs), rhs: Box::new(rhs) }, start));
         }
@@ -179,7 +181,9 @@ impl Parser {
     /// `value |> f |> g(x)?`: each stage is a function name or a call of
     /// one, and receives the value so far as its first argument.
     pub(super) fn pipes(&mut self, mut value: Expr, start: Span) -> PResult<Expr> {
+        let mut chain = self.chain();
         while !self.after_block() && self.at("|>") {
+            self.link(&mut chain)?;
             self.bump();
             let target = self.unary()?;
             let call = Self::pipe_into(value, target)?;

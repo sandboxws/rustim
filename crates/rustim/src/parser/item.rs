@@ -248,6 +248,7 @@ impl Parser {
                 return Ok(UseTree::Glob { segments });
             }
             if self.eat("{") {
+                let _held = self.deeper()?;
                 let mut children = Vec::new();
                 while !self.at("}") {
                     children.push(self.use_tree()?);

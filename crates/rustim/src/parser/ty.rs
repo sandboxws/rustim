@@ -19,7 +19,9 @@ impl Parser {
 
     fn ty_opt(&mut self) -> PResult<Type> {
         let mut t = self.ty_prefix()?;
+        let mut chain = self.chain();
         while self.at("?") {
+            self.link(&mut chain)?;
             let end = self.bump().span;
             let span = t.span.to(end);
             t = Type { kind: TypeKind::Option(Box::new(t)), span };
@@ -401,6 +403,7 @@ impl Parser {
 
     fn bound(&mut self) -> PResult<Bound> {
         if self.eat("(") {
+            let _held = self.deeper()?;
             let b = self.bound()?;
             self.expect(")")?;
             return Ok(b);

@@ -21,13 +21,13 @@ order of importance.
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
-| [B: robustness](#b-robustness) | 5 | 0 | 5 |
+| [B: robustness](#b-robustness) | 5 | 1 | 4 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **42** | **49** |
+| **All** | **91** | **43** | **48** |
 
 ## S: wrong without a word, or loses files
 
@@ -555,7 +555,7 @@ Either the parser takes them or the grammar loses them.
 
 ### B1. The nesting limit (RIM0019) is not applied everywhere
 
-- [ ] open
+- [x] fixed: *Count use groups, bounds in parentheses, `?` types, pipes and assignments toward the nesting limit*
 
 `use a.{a.{...}}`, bounds in parentheses `T: ((...Clone...))`, `u8???...`,
 `x |> g |> g ...` and `a = a = ...` are not counted: a thousand `?` are

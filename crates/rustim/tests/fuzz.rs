@@ -397,7 +397,7 @@ fn the_respeller_takes_any_depth_on_a_small_stack() {
 #[test]
 fn nesting_past_the_limit_is_an_error() {
     with_room(|| {
-        let deep: [(&str, String); 8] = [
+        let deep: [(&str, String); 13] = [
             ("parentheses", format!("fn f()\n  let x = {}1{}\n", "(".repeat(5000), ")".repeat(5000))),
             ("calls", format!("fn f()\n  let x = {}{}\n", "a.b(".repeat(5000), ")".repeat(5000))),
             ("negations", format!("fn f()\n  let x = {}1\n", "-".repeat(5000))),
@@ -405,6 +405,11 @@ fn nesting_past_the_limit_is_an_error() {
             ("patterns", format!("fn f()\n  let {}x{} = y\n", "(".repeat(5000), ")".repeat(5000))),
             ("a sum", format!("fn f()\n  let x = {}1\n", "1 + ".repeat(5000))),
             ("a chain of calls", format!("fn f()\n  let x = a{}\n", ".b()".repeat(5000))),
+            ("use groups", format!("use a.{}b{}\n", "{a.".repeat(5000), "}".repeat(5000))),
+            ("bounds in parentheses", format!("fn f[T: {}Clone{}](t: T) = ()\n", "(".repeat(5000), ")".repeat(5000))),
+            ("optional types", format!("type T = u8{}\n", "?".repeat(5000))),
+            ("pipes", format!("fn f()\n  let x = 1{}\n", " |> g".repeat(5000))),
+            ("assignments", format!("fn f()\n  {}1\n", "a = ".repeat(5000))),
             ("blocks", {
                 let mut text = String::from("fn f()\n");
                 for depth in 0..600 {
@@ -427,5 +432,9 @@ fn nesting_past_the_limit_is_an_error() {
         assert!(rustim::compile(&fine).is_ok());
         let sum = format!("fn f() -> i32\n  {}1\n", "1 + ".repeat(700));
         assert!(rustim::compile(&sum).is_ok());
+        let pipes = format!("fn g(x: i32) -> i32 = x\nfn f() -> i32 = 1{}\n", " |> g".repeat(700));
+        assert!(rustim::compile(&pipes).is_ok());
+        let options = format!("type T = u8{}\n", "?".repeat(700));
+        assert!(rustim::compile(&options).is_ok());
     });
 }
