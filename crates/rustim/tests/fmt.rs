@@ -384,3 +384,21 @@ fn deeply_nested_calls_are_wrapped_in_one_go() {
     assert!(once.lines().all(|l| l.len() <= 100), "{once}");
     assert_eq!(rustim::fmt::format(&once).unwrap(), once);
 }
+
+/// A wrapped `where` clause keeps its alignment: the bounds of a long
+/// predicate continue to the right of it, and the next predicate stays
+/// where it was, lined up with the one before.
+#[test]
+fn a_wrapped_where_clause_keeps_its_alignment() {
+    let long = "std.fmt.Debug + std.fmt.Display + Clone + Send + Sync + std.hash.Hash + Eq + Ord + Default + Copy + PartialOrd";
+    let src = format!("impl[T, U, V] Tr[T] for S[(T, U, V)]\n  where T: Clone,\n        U: {long},\n        V: Copy\n  fn f(self) -> u8 = 1\n");
+    let out = format(&src).unwrap();
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[2], "        U: std.fmt.Debug +", "{out}");
+    assert!(lines[3..lines.len() - 2].iter().all(|l| l.starts_with("          ") && !l.starts_with("           ")), "{out}");
+    assert_eq!(lines[lines.len() - 2], "        V: Copy", "{out}");
+    assert_eq!(format(&out).unwrap(), out);
+    // An alignment of the author's own is kept as it is.
+    let own = "fn g[T, U](a: T, b: U)\n  where T: Clone,\n    U: Copy\n  ()\n";
+    assert_eq!(format(own).unwrap(), own);
+}

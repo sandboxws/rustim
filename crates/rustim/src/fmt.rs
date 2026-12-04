@@ -49,6 +49,12 @@ struct LineInfo {
     /// A line continuing a comma-separated list outside brackets (a `where`
     /// clause): it keeps its alignment with the line above.
     aligned: bool,
+    /// Inside a `where` clause, the line where the predicate before this
+    /// line starts: a predicate lines up with that one, and a line that
+    /// continues a predicate stays to the right of it.
+    anchor: Option<usize>,
+    /// The line starts with `where`.
+    where_head: bool,
     /// True when the line begins a statement rather than continuing one.
     starts_stmt: bool,
 }
@@ -370,6 +376,8 @@ impl<'a> Formatter<'a> {
         // parameters of `impl[..]` or `for[..]`?
         let mut braces: Vec<(bool, bool)> = Vec::new();
         let mut after_ref = false;
+        // Inside a `where` clause, the line where its last predicate starts.
+        let mut where_pred: Option<usize> = None;
         for (index, t) in lexed.toks.iter().enumerate() {
             match &t.tok {
                 Tok::Newline => {
@@ -432,7 +440,24 @@ impl<'a> Formatter<'a> {
                         let aligned = !starts_stmt
                             && matches!(ctx.last(), Some(Ctx::Block(_)))
                             && matches!(prev_real, Some(Tok::Punct(",")));
-                        f.lines.insert(line, LineInfo { orig_indent: f.orig_indent(line), level, aligned, starts_stmt });
+                        let where_head = matches!(tok, Tok::Ident(k) if k == "where");
+                        let mut anchor = None;
+                        if starts_stmt {
+                            where_pred = None;
+                        }
+                        if where_head {
+                            where_pred = Some(line);
+                        } else if let Some(pred) = where_pred {
+                            anchor = Some(pred);
+                            if aligned {
+                                where_pred = Some(line);
+                            }
+                        }
+                        f.lines.insert(line, LineInfo { orig_indent: f.orig_indent(line), level, aligned, anchor, where_head, starts_stmt });
+                    } else if matches!(tok, Tok::Ident(k) if k == "where") {
+                        // A `where` after the start of a line: where its
+                        // predicates start is not known here.
+                        where_pred = None;
                     }
                     match tok {
                         Tok::Punct("(" | "[" | "{") => ctx.push(Ctx::Bracket(cur_level)),
@@ -573,6 +598,8 @@ impl<'a> Formatter<'a> {
         let mut out: Vec<OutLine> = Vec::new();
         // New indentation of each header line, for shifting raw bodies.
         let mut new_indent: HashMap<usize, usize> = HashMap::new();
+        // Where the predicate on a line of a `where` clause starts.
+        let mut predicate_column: HashMap<usize, usize> = HashMap::new();
         let mut cur = String::new();
         let mut cur_line: Option<usize> = None;
         let mut cur_verbatim = false;
@@ -623,11 +650,28 @@ impl<'a> Formatter<'a> {
                     _ => self.lines.get(&line).map(|l| l.level).unwrap_or(0),
                 };
                 let mut indent = level * INDENT;
-                if let (Some(info), Some(prev)) = (self.lines.get(&line), cur_line)
-                    && info.aligned
-                    && let Some(&above) = new_indent.get(&prev)
-                {
-                    indent = (above + info.orig_indent).saturating_sub(self.orig_indent(prev)).max(indent);
+                if let (Some(info), Some(prev)) = (self.lines.get(&line), cur_line) {
+                    // In a `where` clause a predicate lines up with the one
+                    // before it, not with a line that continues that one.
+                    let from = info.anchor.unwrap_or(prev);
+                    if info.aligned
+                        && let Some(&above) = new_indent.get(&from)
+                    {
+                        indent = (above + info.orig_indent).saturating_sub(self.orig_indent(from)).max(indent);
+                    } else if let Some(anchor) = info.anchor
+                        && let Some(&column) = predicate_column.get(&anchor)
+                    {
+                        // A predicate continued on more lines: its bounds
+                        // stay to the right of where it starts.
+                        indent = indent.max(column + INDENT);
+                    }
+                }
+                if let Some(info) = self.lines.get(&line) {
+                    if info.where_head {
+                        predicate_column.insert(line, indent + "where ".len());
+                    } else if info.aligned && info.anchor.is_some() {
+                        predicate_column.insert(line, indent);
+                    }
                 }
                 new_indent.insert(line, indent);
                 cur.push_str(&" ".repeat(indent));

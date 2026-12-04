@@ -25,9 +25,9 @@ order of importance.
 | [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
 | [I: rim import](#i-rim-import) | 6 | 6 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 6 | 0 |
-| [F: rim fmt](#f-rim-fmt) | 3 | 1 | 2 |
+| [F: rim fmt](#f-rim-fmt) | 3 | 2 | 1 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **86** | **5** |
+| **All** | **91** | **87** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -929,7 +929,7 @@ of wrapping stop at 12 (`fmt.rs` around line 766).
 
 ### F2. A wrapped `where` clause loses its alignment
 
-- [ ] open
+- [x] fixed: *Keep the alignment of a where clause that rim fmt wraps*
 
 Wrapped bounds continue left of the predicate they belong to, and a later
 predicate moves from column 8 to column 2. Spec 12: the alignment of a
