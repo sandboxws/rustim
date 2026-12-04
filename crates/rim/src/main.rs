@@ -634,8 +634,9 @@ fn run_script(file: &Path, release: bool, args: &[String]) -> Result<u8, String>
     Ok(relay::run(Command::new(&exe).args(args), &project, false)? as u8)
 }
 
-/// The files that were named, and for a directory every `.rim` file in it,
-/// not counting what is built (`target`).
+/// The `.rim` files that were named, and for a directory every `.rim` file
+/// in it, not counting what is built (`target`). Another file that was
+/// named (`rim fmt src/*` names them all) is left as it is, with a note.
 fn listed(named: Vec<PathBuf>) -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(dir) else { return };
@@ -653,7 +654,13 @@ fn listed(named: Vec<PathBuf>) -> Vec<PathBuf> {
     }
     let mut out = Vec::new();
     for path in named {
-        if path.is_dir() { walk(&path, &mut out) } else { out.push(path) }
+        if path.is_dir() {
+            walk(&path, &mut out)
+        } else if path.extension().is_some_and(|e| e == "rim") || !path.exists() {
+            out.push(path)
+        } else {
+            eprintln!("note: {} is not a .rim file; it was left as it is", path.display());
+        }
     }
     out
 }

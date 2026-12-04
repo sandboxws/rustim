@@ -611,6 +611,16 @@ fn fmt_cleans_a_file_without_changing_what_it_does() {
     assert_eq!(fs::read_to_string(dir.join("src/main.rim")).unwrap(), clean);
     assert!(rim(&["fmt", "--check", "--path", path_str(&dir)]).status.success());
 
+    // Only `.rim` files are formatted, also among files named one by one,
+    // as a shell glob names them.
+    let rust = "fn f() {\n        let x = 1;\n}\n";
+    fs::write(dir.join("src/other.rs"), rust).unwrap();
+    let named = rim(&["fmt", path_str(&dir.join("src/other.rs")), path_str(&dir.join("src/main.rim"))]);
+    assert!(named.status.success(), "{}", stderr(&named));
+    assert!(stderr(&named).contains("not a .rim file"), "{}", stderr(&named));
+    assert_eq!(fs::read_to_string(dir.join("src/other.rs")).unwrap(), rust);
+    fs::remove_file(dir.join("src/other.rs")).unwrap();
+
     let run = rim(&["run", "--path", path_str(&dir)]);
     assert!(run.status.success(), "{}", stderr(&run));
     assert_eq!(stdout(&run), "4\n");
