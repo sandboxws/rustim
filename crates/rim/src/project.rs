@@ -1129,6 +1129,11 @@ fn manifest(layout: &Layout, index: usize, shadow: &Path, eject: bool) -> Result
         let real = normalize(&unit.dir.join(written));
         let target = match layout.units.iter().find(|u| u.dir == real) {
             Some(u) => path_text(&relative(&unit_shadow, &shadow.join(&u.shadow_rel))),
+            // Rust that is not built with the project stays where it is. A
+            // build names it in full; what is kept, an eject or a package
+            // to publish, names it from where it is put, which moves with
+            // the project and names no one's home directory.
+            None if eject => path_text(&relative(&unit_shadow, &real)),
             None => path_text(&real),
         };
         if target != written {

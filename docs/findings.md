@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 3 | 23 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 4 | 22 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **50** | **41** |
+| **All** | **91** | **51** | **40** |
 
 ## S: wrong without a word, or loses files
 
@@ -637,7 +637,7 @@ directory and does not carry its other entries.
 
 ### T4. `rim eject` and `rim publish` write absolute paths for path dependencies
 
-- [ ] open
+- [x] fixed: *Name a path dependency from where an eject or a package to publish is*
 
 `hr = { path = "../hr" }` (a plain Rust package) becomes
 `hr = { path = "/Users/.../hr" }` in the ejected manifest and in

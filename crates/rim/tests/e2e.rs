@@ -859,3 +859,23 @@ fn files_beside_the_members_of_a_workspace_are_carried_over() {
     let build = Command::new("cargo").args(["build", "--quiet"]).current_dir(&ejected).output().unwrap();
     assert!(build.status.success(), "{}", stderr(&build));
 }
+
+/// A path dependency on Rust that is not part of the project is named from
+/// where the ejected package is, not by its full path.
+#[test]
+fn an_eject_names_a_path_dependency_from_where_it_is() {
+    let dir = scratch("eject-path-dependency");
+    fs::create_dir_all(dir.join("hr/src")).unwrap();
+    fs::create_dir_all(dir.join("app/src")).unwrap();
+    fs::write(dir.join("hr/Cargo.toml"), "[package]\nname = \"hr\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
+    fs::write(dir.join("hr/src/lib.rs"), "pub fn rule() -> &'static str { \"----\" }\n").unwrap();
+    fs::write(dir.join("app/Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nhr = { path = \"../hr\" }\n").unwrap();
+    fs::write(dir.join("app/src/main.rim"), "fn main()\n  println(\"{}\", hr.rule())\n").unwrap();
+    let out_dir = dir.join("out");
+    let out = rim(&["eject", path_str(&out_dir), "--path", path_str(&dir.join("app"))]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let manifest = fs::read_to_string(out_dir.join("Cargo.toml")).unwrap();
+    assert!(manifest.contains("hr = { path = \"../hr\" }"), "{manifest}");
+    let run = Command::new("cargo").args(["run", "--quiet"]).current_dir(&out_dir).output().unwrap();
+    assert_eq!(stdout(&run), "----\n", "{}", stderr(&run));
+}
