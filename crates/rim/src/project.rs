@@ -317,6 +317,18 @@ fn unknown_edition(doc: &DocumentMut) -> Option<String> {
     (asked != EDITION).then_some(asked)
 }
 
+/// Stop if `file` is in a package of an edition this rim does not read.
+pub fn check_file_edition(file: &Path) -> Result<(), Failure> {
+    let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    for dir in file.ancestors().skip(1) {
+        if dir.join("Cargo.toml").is_file() {
+            let doc = load(dir)?;
+            return if doc.contains_key("package") { check_edition(dir, &doc) } else { Ok(()) };
+        }
+    }
+    Ok(())
+}
+
 fn check_edition(dir: &Path, doc: &DocumentMut) -> Result<(), Failure> {
     match unknown_edition(doc) {
         Some(asked) => Err(format!(
@@ -526,7 +538,10 @@ pub fn layout(start: &Path) -> Result<Layout, Failure> {
     while next < units.len() {
         let unit_dir = units[next].dir.clone();
         next += 1;
-        for dep in path_dependencies(&unit_dir, &load(&unit_dir)?) {
+        let doc = load(&unit_dir)?;
+        // Before anything is read by the wrong rules.
+        check_edition(&unit_dir, &doc)?;
+        for dep in path_dependencies(&unit_dir, &doc) {
             if units.iter().any(|u| u.dir == dep) || !dep.join("Cargo.toml").is_file() || !has_rim_sources(&dep) {
                 continue;
             }
@@ -1111,7 +1126,6 @@ fn manifest(layout: &Layout, index: usize, shadow: &Path, eject: bool) -> Result
     let unit = &layout.units[index];
     let unit_shadow = shadow.join(&unit.shadow_rel);
     let mut doc = load(&unit.dir)?;
-    check_edition(&unit.dir, &doc)?;
     if eject {
         // What is ejected is plain Rust, with nothing of Rustim in it.
         if let Some(metadata) = doc.get_mut("package").and_then(|p| p.get_mut("metadata")).and_then(|m| m.as_table_like_mut()) {

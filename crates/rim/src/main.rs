@@ -385,6 +385,11 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
         }
         Cmd::Fmt { files, check, path } => {
             let files = if files.is_empty() { project::rim_files(&project::layout(&path)?) } else { listed(files) };
+            // A file of an edition this rim does not read is not rewritten
+            // by its rules, and then none is.
+            for file in &files {
+                project::check_file_edition(file)?;
+            }
             let (mut changed, mut failed) = (0, 0);
             for file in &files {
                 let name = file.display().to_string();

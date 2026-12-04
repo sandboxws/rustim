@@ -927,6 +927,10 @@ impl Server {
         let Some(doc) = params["textDocument"]["uri"].as_str().and_then(|uri| self.docs.get(uri)) else {
             return Value::Null;
         };
+        // Not by the rules of the wrong edition; the check says why.
+        if project::check_file_edition(&doc.path).is_err() {
+            return Value::Null;
+        }
         match rustim::fmt::format(&doc.text) {
             Ok(formatted) if formatted != doc.text => {
                 let whole = Span::new(0, doc.text.len());

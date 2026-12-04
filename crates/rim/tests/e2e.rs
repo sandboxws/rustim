@@ -687,6 +687,19 @@ fn a_package_names_its_edition_of_the_language() {
     let err = stderr(&out);
     assert!(err.contains("is written in edition 2 of Rustim"), "{err}");
     assert!(err.contains("this rim reads edition 1"), "{err}");
+
+    // Nothing is read by the rules of edition 1 first: no syntax error is
+    // reported, and `rim fmt` rewrites nothing.
+    let main = demo.join("src/main.rim");
+    fs::write(&main, "fn  main()\n  let x = (\n").unwrap();
+    let out = rim(&["check", "--path", path_str(&demo)]);
+    assert!(!stderr(&out).contains("main.rim"), "{}", stderr(&out));
+    for args in [vec!["fmt", "--path", path_str(&demo)], vec!["fmt", path_str(&main)]] {
+        let out = rim(&args);
+        assert!(!out.status.success(), "{args:?}");
+        assert!(stderr(&out).contains("is written in edition 2 of Rustim"), "{args:?}: {}", stderr(&out));
+    }
+    assert_eq!(fs::read_to_string(&main).unwrap(), "fn  main()\n  let x = (\n");
     let _ = fs::remove_dir_all(&dir);
 }
 
