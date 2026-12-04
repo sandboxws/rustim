@@ -61,3 +61,13 @@ fn statements_after_blocks(xs: &mut Vec[i32])
     *x += 1
   -1
   (0..3).for_each(i => xs.push(i))
+
+// `rust` alone on its line opens a raw block when deeper lines follow it,
+// and is a name when none do. A comment after the header is kept.
+fn named(rust: i32) -> i32
+  let doubled = rust * 2
+  rust
+
+fn commented()
+  rust  // the old way
+    let x = 1;

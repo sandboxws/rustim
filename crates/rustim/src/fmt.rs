@@ -503,7 +503,14 @@ impl<'a> Formatter<'a> {
                 }
             }
         }
+        // A comment on the header line of a macro's raw body is printed
+        // with the header, which keeps the rest of its line.
+        let headers: Vec<(usize, usize)> =
+            entries.iter().filter(|(p, _)| matches!(p.kind, Kind::RawBody)).map(|(p, _)| (p.start, p.end)).collect();
         for c in &lexed.comments {
+            if headers.iter().any(|&(start, end)| c.span.start >= start && c.span.start < end) {
+                continue;
+            }
             let line = c.text.starts_with("//");
             entries.push((Piece { start: c.span.start, end: c.span.start + c.text.len(), kind: Kind::Comment { line } }, Flags::default()));
         }

@@ -18,16 +18,16 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 4 | 8 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 5 | 7 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 0 | 19 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 1 | 10 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 2 | 9 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **5** | **85** |
+| **All** | **90** | **7** | **83** |
 
 ## S: wrong without a word, or loses files
 
@@ -119,7 +119,7 @@ the functions of every inline module in one set for the whole file.
 
 ### S5. A line that is only `rust` always opens a raw block
 
-- [ ] open
+- [x] fixed: *Read `rust` as a name unless deeper lines follow, and keep comments on raw headers*
 
 ```
 fn f() -> i32
@@ -480,7 +480,7 @@ accepts it in a `.rs` file, and some editors on Windows write it.
 
 ### R5. A comment after a `rust` or `macro_rules!` header
 
-- [ ] open
+- [x] fixed: *Read `rust` as a name unless deeper lines follow, and keep comments on raw headers*
 
 `rust // c` and `macro_rules! one // c` give RIM0008; `m! // c` works. A.2:
 comments may stand between any two tokens. Cause: `lexer.rs` around line

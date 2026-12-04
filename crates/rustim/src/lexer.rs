@@ -361,12 +361,24 @@ impl<'a> Lexer<'a> {
             self.pos = p;
             self.line_indent = indent;
             self.layout(indent, rest, p)?;
-            if self.src[p..eol].trim_end() == "rust" {
+            // `rust`, maybe with a comment after it, opens a raw block of the
+            // lines deeper than it. With no such lines it is the name `rust`.
+            let line = self.src[p..eol].trim_end();
+            let comment = line.strip_prefix("rust").and_then(|after| {
+                let text = after.trim_start_matches(' ');
+                (text.len() < after.len() && text.starts_with("//")).then(|| p + 4 + (after.len() - text.len()))
+            });
+            if line == "rust" || comment.is_some() {
                 let (text, next) = self.capture_indented(eol, indent);
-                self.raw_blocks.push(((eol + 1).min(self.src.len()), next));
-                self.push(Tok::RawRust(text), p, p + 4);
-                self.pos = next;
-                continue;
+                if !text.is_empty() {
+                    self.raw_blocks.push(((eol + 1).min(self.src.len()), next));
+                    self.push(Tok::RawRust(text), p, p + 4);
+                    if let Some(at) = comment {
+                        self.comment(at, eol);
+                    }
+                    self.pos = next;
+                    continue;
+                }
             }
             return Ok(true);
         }
@@ -1055,12 +1067,16 @@ impl<'a> Lexer<'a> {
                 self.pos = end;
                 return Ok(true);
             }
-            if !name.is_empty() && tail.trim().is_empty() {
+            let comment = tail.trim_start().starts_with("//").then(|| name_end + (tail.len() - tail.trim_start().len()));
+            if !name.is_empty() && (tail.trim().is_empty() || comment.is_some()) {
                 let (text, next) = self.capture_indented(eol, self.line_indent);
                 if !text.is_empty() {
                     self.raw_blocks.push(((eol + 1).min(self.src.len()), next));
                     self.push(Tok::MacroBang, start, start + 1);
                     self.push(Tok::RawGroup(format!("{name} {{\n{text}\n}}")), start + 1 + gap, next);
+                    if let Some(at) = comment {
+                        self.comment(at, eol);
+                    }
                     self.pos = next.saturating_sub(1).max(eol);
                     if self.b.get(self.pos) != Some(&b'\n') {
                         self.pos = next;
@@ -1076,6 +1092,10 @@ impl<'a> Lexer<'a> {
                 self.raw_blocks.push(((eol + 1).min(self.src.len()), next));
                 self.push(Tok::MacroBang, start, start + 1);
                 self.push(Tok::RawGroup(format!("{{\n{text}\n}}")), start + 1, next);
+                // A comment after the `!` is kept, as anywhere else.
+                if trimmed.starts_with("//") {
+                    self.comment(start + 1 + gap, eol);
+                }
                 // Leave the position at the end of the captured text so the main
                 // loop sees the newline and handles layout for the next line.
                 self.pos = next.saturating_sub(1).max(eol);

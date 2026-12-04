@@ -53,3 +53,10 @@ fn statements_after_blocks(xs: &mut Vec<i32>) {
     -1;
     (0..3).for_each(|i| xs.push(i));
 }
+fn named(rust: i32) -> i32 {
+    let doubled = rust * 2;
+    rust
+}
+fn commented() {
+    let x = 1;
+}

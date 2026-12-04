@@ -322,8 +322,10 @@ static bool soft_keyword(TSLexer *lexer, const bool *valid, int32_t read) {
       }
       found = TEST_KW;
       break;
-    case 'r':
-      // `rust` alone on its line.
+    case 'r': {
+      // `rust` alone on its line, maybe with a comment, and followed by
+      // lines deeper than it: otherwise it is the name `rust`.
+      uint32_t column = lexer->get_column(lexer) - (read ? 1 : 0);
       if (!valid[RUST_KW] || !starts_with_word(lexer, read ? "ust" : "rust")) {
         return false;
       }
@@ -332,8 +334,32 @@ static bool soft_keyword(TSLexer *lexer, const bool *valid, int32_t read) {
       if (lexer->lookahead != '\n' && lexer->lookahead != '\r' && lexer->lookahead != '/' && !lexer->eof(lexer)) {
         return false;
       }
+      while (lexer->lookahead != '\n' && !lexer->eof(lexer)) {
+        advance(lexer);
+      }
+      uint32_t deeper = 0;
+      while (!lexer->eof(lexer)) {
+        advance(lexer);  // the '\n'
+        uint32_t indent = 0;
+        while (lexer->lookahead == ' ') {
+          indent++;
+          advance(lexer);
+        }
+        if (lexer->lookahead == '\r') {
+          advance(lexer);
+        }
+        if (lexer->lookahead == '\n') {
+          continue;
+        }
+        deeper = !lexer->eof(lexer) && indent > column;
+        break;
+      }
+      if (!deeper) {
+        return false;
+      }
       found = RUST_KW;
       break;
+    }
     case 'u':
       // `union Name`.
       if (!valid[UNION_KW] || !starts_with_word(lexer, "union")) {
