@@ -249,6 +249,17 @@ fn an_at_sign_after_a_name_is_a_binding() {
     assert_eq!(rustim::fmt::format(src).unwrap(), src.replace("e@Err", "e @ Err"));
 }
 
+/// A line of a `rust` block that starts inside a block comment is part of
+/// the block wherever it starts, as a line inside a string is.
+#[test]
+fn a_comment_in_a_rust_block_does_not_end_it() {
+    let src = "rust\n  /* A comment over several lines,\nwhose lines start anywhere. */\n  pub fn kept() -> u8 {\n      1\n  }\n\npub fn after() -> u8 = kept()\n";
+    let rust = rustim::compile(src).unwrap().rust;
+    assert!(rust.contains("/* A comment over several lines,\nwhose lines start anywhere. */\npub fn kept() -> u8 {"), "{rust}");
+    let formatted = rustim::fmt::format(src).unwrap();
+    assert_eq!(rustim::compile(&formatted).unwrap().rust, rust, "{formatted}");
+}
+
 fn error(src: &str) -> (String, usize, usize) {
     match rustim::compile(src) {
         Ok(out) => panic!("expected an error, got:\n{}", out.rust),

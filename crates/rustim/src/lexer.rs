@@ -105,7 +105,8 @@ pub struct Lexed {
 }
 
 /// Follows Rust text line by line, and says whether the next line starts
-/// inside a string that began on a line before it.
+/// inside a string or a block comment that began on a line before it: such
+/// a line is kept as it is, wherever it starts.
 #[derive(Default)]
 pub struct StringLines {
     /// How many `/* ... */` comments are open.
@@ -116,7 +117,7 @@ pub struct StringLines {
 
 impl StringLines {
     pub fn inside(&self) -> bool {
-        self.string.is_some()
+        self.string.is_some() || self.comments > 0
     }
 
     /// Take one line, without its line break.

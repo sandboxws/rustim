@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 7 | 4 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 8 | 3 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **38** | **52** |
+| **All** | **90** | **39** | **51** |
 
 ## S: wrong without a word, or loses files
 
@@ -498,7 +498,7 @@ RIM0002 "expected indented match arms"; outside brackets it works. Cause:
 ### R7. Nested block comments in macro bodies and `rust` blocks
 
 - [x] fixed in macro bodies: *Read raw strings and nested comments in a macro body or an attribute as Rust does*
-- [ ] open in `rust` blocks
+- [x] fixed in `rust` blocks: *Keep a rust block going through the lines of a block comment*
 
 `capture_balanced` does not nest `/* */`, so a `)` in an inner comment
 closes the macro body (RIM0004); A.2 says these comments nest. In a `rust`
