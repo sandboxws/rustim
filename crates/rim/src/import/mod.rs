@@ -812,6 +812,72 @@ fn time() -> libc.timeval = libc.timeval { tv_sec: 0, @cfg(unix) tv_usec: 0 }
     }
 
     #[test]
+    fn comments_among_attributes_keep_their_places() {
+        let rust = "\
+/// Doc line.
+// Between a doc comment and an attribute.
+#[allow(unused_macros)]
+macro_rules! m {
+    () => {};
+}
+
+#[cfg(unix)] // At the end of an attribute's line.
+macro_rules! n {
+    () => {};
+}
+
+#[inline]
+// Between an attribute and its item.
+fn f() {}
+
+struct S;
+impl S {
+    /// Doc.
+    // Before an attribute over several lines.
+    #[cfg_attr(
+        unix, // inside it
+        doc = \"x\"
+    )]
+    pub fn f(&self) {}
+}
+
+thread_local! {
+    static N: u8 = 0;
+} // After a body.
+";
+        let want = "\
+/// Doc line.
+// Between a doc comment and an attribute.
+@allow(unused_macros)
+macro_rules! m
+  () => {};
+
+@cfg(unix)  // At the end of an attribute's line.
+macro_rules! n
+  () => {};
+
+@inline
+// Between an attribute and its item.
+fn f() = ()
+
+struct S
+impl S
+  /// Doc.
+  // Before an attribute over several lines.
+  @cfg_attr(
+      unix, // inside it
+      doc = \"x\"
+  )
+  pub fn f(self) = ()
+
+thread_local!
+  static N: u8 = 0;
+// After a body.
+";
+        assert_eq!(rim(rust), want);
+    }
+
+    #[test]
     fn what_has_no_rustim_spelling_stays_as_rust() {
         let rust = "\
 fn first() -> u8 {

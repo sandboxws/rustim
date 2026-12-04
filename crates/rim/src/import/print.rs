@@ -375,13 +375,14 @@ impl<'a> Printer<'a> {
         self.last_line = end;
     }
 
-    /// Pass over the comments inside a span that is copied as it is.
+    /// Pass over the comments inside a span that is copied as it is. One
+    /// after its end, on its last line, is not in the copy and is kept.
     pub fn skip_comments(&mut self, span: Span) {
-        let end = span.end().line;
-        while self.comments.get(self.next_comment).is_some_and(|c| c.line <= end) {
+        let end = self.offset(span.end());
+        while self.comments.get(self.next_comment).is_some_and(|c| c.at < end) {
             self.next_comment += 1;
         }
-        self.last_line = end;
+        self.last_line = span.end().line;
     }
 
     /// Source text as a block of raw lines, one level deeper than here.
@@ -483,16 +484,82 @@ impl<'a> Printer<'a> {
     // ---- Attributes -------------------------------------------------------
 
     /// Attributes and doc comments, each on its own line, ending on a new one.
+    /// The comments among them keep their places: on the lines between
+    /// them and before what they are attached to, or at the end of the line
+    /// of an attribute.
     pub fn attrs(&mut self, attrs: &[Attribute]) -> R {
         for a in attrs {
             // `#![...]` belongs to what it is inside of: a file or a module.
             if matches!(a.style, AttrStyle::Inner(_)) {
                 return no("an inner attribute inside an item");
             }
+            self.comments_on_lines_before(a.span().start().line);
             self.attr(a)?;
+            let end = self.offset(a.span().end());
+            if let Some(c) = self.comments.get(self.next_comment)
+                && !c.own_line
+                && c.text.starts_with("//")
+                && self.src.get(end..c.at).is_some_and(|between| between.trim().is_empty())
+            {
+                self.next_comment += 1;
+                self.out.push_str("  ");
+                self.out.push_str(&c.text);
+            }
             self.newline();
         }
+        if let Some(last) = attrs.last() {
+            let next = self.code_line_after(self.offset(last.span().end()));
+            self.comments_on_lines_before(next);
+        }
         Ok(())
+    }
+
+    /// Write, each on a line of its own, the comments not written yet that
+    /// stand on lines before `line`. A line is started already.
+    fn comments_on_lines_before(&mut self, line: usize) {
+        while let Some(c) = self.comments.get(self.next_comment)
+            && c.line < line
+        {
+            self.next_comment += 1;
+            let pad = "  ".repeat(self.indent);
+            let text = c.text.lines().map(str::trim).collect::<Vec<_>>().join(&format!("\n{pad}"));
+            self.out.push_str(&text);
+            self.newline();
+            self.last_line = c.end_line;
+        }
+    }
+
+    /// The line of the first thing after `at` that is neither space nor a
+    /// comment.
+    fn code_line_after(&self, at: usize) -> usize {
+        let b = self.src.as_bytes();
+        let mut i = at;
+        while i < b.len() {
+            if b[i].is_ascii_whitespace() {
+                i += 1;
+            } else if b[i..].starts_with(b"//") {
+                i = self.src[i..].find('\n').map_or(b.len(), |n| i + n);
+            } else if b[i..].starts_with(b"/*") {
+                let mut depth = 0usize;
+                while i < b.len() {
+                    if b[i..].starts_with(b"/*") {
+                        depth += 1;
+                        i += 2;
+                    } else if b[i..].starts_with(b"*/") {
+                        depth -= 1;
+                        i += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+            } else {
+                break;
+            }
+        }
+        self.line_starts.partition_point(|&s| s <= i)
     }
 
     /// Attributes of a parameter or a field written on one line.

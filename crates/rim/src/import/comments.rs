@@ -8,6 +8,8 @@ pub struct Comment {
     pub text: String,
     /// True when nothing but whitespace precedes it on its line.
     pub own_line: bool,
+    /// Where it starts in the source.
+    pub at: usize,
 }
 
 /// Every `//` and `/* */` comment that is not a doc comment.
@@ -30,7 +32,7 @@ pub fn scan(src: &str) -> Vec<Comment> {
                 let doc = (text.starts_with("///") && !text.starts_with("////")) || text.starts_with("//!");
                 if !doc {
                     let own_line = src[line_start..i].trim().is_empty();
-                    out.push(Comment { line, end_line: line, text: text.to_string(), own_line });
+                    out.push(Comment { line, end_line: line, text: text.to_string(), own_line, at: i });
                 }
                 i = end;
             }
@@ -60,7 +62,7 @@ pub fn scan(src: &str) -> Vec<Comment> {
                 let text = &src[start..i];
                 let doc = (text.starts_with("/**") && !text.starts_with("/***") && text != "/**/") || text.starts_with("/*!");
                 if !doc {
-                    out.push(Comment { line: start_line, end_line: line, text: text.to_string(), own_line });
+                    out.push(Comment { line: start_line, end_line: line, text: text.to_string(), own_line, at: start });
                 }
             }
             b'"' => i = skip_string(b, i, &mut line, &mut line_start),
