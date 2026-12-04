@@ -170,11 +170,11 @@ impl Project {
         let in_path = |c: char| c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | '.' | '\\' | ':');
         // A backtrace names a file in full, or from the directory the
         // program runs in (`./target/rim/src/main.rs`).
-        let shadow = fs::canonicalize(&self.shadow).ok();
+        let shadow = canonical(&self.shadow).ok();
         let leads_to_shadow = |prefix: &str| {
             let dir = Path::new(prefix);
             let dir = if dir.is_absolute() { dir.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(dir) };
-            shadow.is_some() && fs::canonicalize(dir).ok() == shadow
+            shadow.is_some() && canonical(dir).ok() == shadow
         };
         for (name, g, in_package) in &files {
             let (name, g) = (name.as_str(), *g);
@@ -349,7 +349,7 @@ impl Layout {
 
 /// Walk up from `start` to the nearest directory holding a `Cargo.toml`.
 pub fn find_root(start: &Path) -> Result<PathBuf, Failure> {
-    let start = fs::canonicalize(start).map_err(|e| format!("cannot open {}: {e}", start.display()))?;
+    let start = canonical(start).map_err(|e| format!("cannot open {}: {e}", start.display()))?;
     let mut dir: &Path = &start;
     loop {
         if dir.join("Cargo.toml").is_file() {
@@ -397,6 +397,26 @@ fn relative(from: &Path, to: &Path) -> PathBuf {
     out
 }
 
+/// A path as Windows gives it from `canonicalize`, `\\?\C:\work\app`, in
+/// the form that people and other programs take: `C:\work\app`. A UNC
+/// path, `\\?\UNC\server\share`, is `\\server\share`. None for other text.
+pub fn strip_verbatim(text: &str) -> Option<String> {
+    let rest = text.strip_prefix(r"\\?\")?;
+    if let Some(unc) = rest.strip_prefix(r"UNC\") {
+        return Some(format!(r"\\{unc}"));
+    }
+    let b = rest.as_bytes();
+    (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':').then(|| rest.to_string())
+}
+
+/// `fs::canonicalize`, without the `\\?\` it puts before a path on
+/// Windows: as text with `/`, that is `//?/C:/...`, which is no path to
+/// cargo in a manifest, nor in a URI to an editor or to rust-analyzer.
+pub fn canonical(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    let full = fs::canonicalize(path)?;
+    Ok(full.to_str().and_then(strip_verbatim).map(PathBuf::from).unwrap_or(full))
+}
+
 fn path_text(path: &Path) -> String {
     let text = path.display().to_string().replace('\\', "/");
     if text.is_empty() { ".".to_string() } else { text }
@@ -433,7 +453,7 @@ fn unknown_edition(doc: &DocumentMut) -> Option<String> {
 
 /// Stop if `file` is in a package of an edition this rim does not read.
 pub fn check_file_edition(file: &Path) -> Result<(), Failure> {
-    let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let file = canonical(file).unwrap_or_else(|_| file.to_path_buf());
     for dir in file.ancestors().skip(1) {
         if dir.join("Cargo.toml").is_file() {
             let doc = load(dir)?;
@@ -1039,20 +1059,25 @@ fn other_files(layout: &Layout, unit: &Unit, shadow: &Path, eject: bool, failure
 /// that holds packages, into `dest`.
 fn carry_entries(layout: &Layout, dir: &Path, dest: &Path, package: bool, shadow: &Path, eject: bool, failures: &mut Vec<Failure>) {
     let mut expected: HashSet<std::ffi::OsString> = HashSet::new();
+    // What is in `dest` that is not carried over here, and stays.
+    let mut kept: HashSet<std::ffi::OsString> = HashSet::new();
     let entries: Vec<PathBuf> = fs::read_dir(dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
     for path in entries {
         let Some(name) = path.file_name() else { continue };
         if is_special(&name.to_string_lossy(), package) || shadow.starts_with(&path) {
+            kept.insert(name.to_os_string());
             continue;
         }
         // Another package is carried over on its own.
         if layout.units.iter().any(|u| u.dir == path) {
+            kept.insert(name.to_os_string());
             continue;
         }
         // A directory that holds packages is a real directory in the shadow
         // copy, and what else it holds (`crates/data`, `crates/README.md`)
         // is carried over too.
         if layout.units.iter().any(|u| u.dir.starts_with(&path)) {
+            kept.insert(name.to_os_string());
             let inner = dest.join(name);
             if let Err(e) = fs::create_dir_all(&inner) {
                 failures.push(format!("cannot create {}: {e}", inner.display()));
@@ -1071,14 +1096,40 @@ fn carry_entries(layout: &Layout, dir: &Path, dest: &Path, package: bool, shadow
     if eject {
         return;
     }
-    // Remove links to things that are gone.
-    let Ok(existing) = fs::read_dir(dest) else { return };
-    for entry in existing.flatten() {
-        let is_link = entry.file_type().map(|t| t.is_symlink()).unwrap_or(false);
-        if is_link && !expected.contains(&entry.file_name()) {
-            let _ = fs::remove_file(entry.path());
+    forget_gone(dest, &expected, &kept, cfg!(unix));
+}
+
+/// Where there are no links, the names of what was copied into a directory
+/// of the shadow copy, one to a line.
+const CARRIED: &str = ".rim-carried";
+
+/// Remove from `dest` what was carried over to it and is gone from the
+/// project. A link is known by being one. A copy, where there are no
+/// links, is known from the list of what was copied, so that nothing else
+/// is removed: cargo's `target` is there too, and the generated packages.
+fn forget_gone(dest: &Path, expected: &HashSet<std::ffi::OsString>, kept: &HashSet<std::ffi::OsString>, links: bool) {
+    if links {
+        let Ok(existing) = fs::read_dir(dest) else { return };
+        for entry in existing.flatten() {
+            let is_link = entry.file_type().map(|t| t.is_symlink()).unwrap_or(false);
+            if is_link && !expected.contains(&entry.file_name()) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+        return;
+    }
+    let record = dest.join(CARRIED);
+    for name in fs::read_to_string(&record).unwrap_or_default().lines() {
+        let plain = !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\']);
+        let name = std::ffi::OsStr::new(name);
+        if plain && !expected.contains(name) && !kept.contains(name) {
+            let gone = dest.join(name);
+            let _ = if gone.is_dir() { fs::remove_dir_all(&gone) } else { fs::remove_file(&gone) };
         }
     }
+    let mut names: Vec<String> = expected.iter().map(|n| n.to_string_lossy().into_owned()).collect();
+    names.sort();
+    let _ = write_if_changed(&record, names.join("\n").as_bytes());
 }
 
 fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -1115,7 +1166,52 @@ fn link(from: &Path, to: &Path) -> std::io::Result<()> {
 
 #[cfg(not(unix))]
 fn link(from: &Path, to: &Path) -> std::io::Result<()> {
-    copy_all(from, to)
+    mirror(from, to)
+}
+
+/// Make `to` a copy of `from`, copying only what changed and removing what
+/// is gone from `from`: where there are no links, what a link would show.
+#[cfg_attr(unix, allow(dead_code))]
+fn mirror(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !from.is_dir() {
+        if to.is_dir() {
+            fs::remove_dir_all(to)?;
+        }
+        let (old, new) = (fs::metadata(to), fs::metadata(from)?);
+        if old.is_ok_and(|old| old.len() == new.len() && old.modified().ok() == new.modified().ok()) {
+            return Ok(());
+        }
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(from, to)?;
+        // So that the next time it is seen to be the same.
+        if let Ok(time) = new.modified() {
+            fs::File::options().write(true).open(to)?.set_modified(time)?;
+        }
+        return Ok(());
+    }
+    if to.exists() && !to.is_dir() {
+        fs::remove_file(to)?;
+    }
+    fs::create_dir_all(to)?;
+    let mut names = HashSet::new();
+    for entry in fs::read_dir(from)?.flatten() {
+        let name = entry.file_name();
+        if name == "target" || name == ".git" {
+            continue;
+        }
+        mirror(&entry.path(), &to.join(&name))?;
+        names.insert(name);
+    }
+    for entry in fs::read_dir(to)?.flatten() {
+        let name = entry.file_name();
+        if !names.contains(&name) && name != "target" && name != ".git" {
+            let path = entry.path();
+            if path.is_dir() { fs::remove_dir_all(&path)? } else { fs::remove_file(&path)? }
+        }
+    }
+    Ok(())
 }
 
 /// Copy the lock file cargo wrote in the shadow package back to the project.
@@ -1352,7 +1448,6 @@ fn manifest(layout: &Layout, index: usize, shadow: &Path, eject: bool) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
     fn generated(package_dir: &str, package: &str, src: &str) -> Generated {
         let out = rustim::compile(src).unwrap();
@@ -1398,6 +1493,50 @@ mod tests {
         let one = project(vec![generated("", "t", src)]);
         assert_eq!(one.relocate(&frame("t")).lines().nth(1).unwrap().trim(), "at src/lib.rim:2:3");
         assert_eq!(one.relocate(&format!("panicked at src/lib.rs:{line}:{column}:")), "panicked at src/lib.rim:2:3:");
+    }
+
+    /// Windows gives a canonical path as `\\?\C:\...`, which as text with
+    /// `/` is no path to cargo, an editor or rust-analyzer.
+    #[test]
+    fn a_verbatim_path_is_made_plain() {
+        assert_eq!(strip_verbatim(r"\\?\C:\work\app").as_deref(), Some(r"C:\work\app"));
+        assert_eq!(strip_verbatim(r"\\?\UNC\server\share\app").as_deref(), Some(r"\\server\share\app"));
+        assert_eq!(strip_verbatim(r"\\?\Volume{1}\app"), None);
+        assert_eq!(strip_verbatim("/home/me/app"), None);
+    }
+
+    /// Where there are no links, what is carried over is copied, and what
+    /// is gone from the project is removed from the copy, inside a
+    /// directory too. Nothing else in the shadow copy is touched.
+    #[test]
+    fn copies_follow_the_project_where_there_are_no_links() {
+        let dir = std::env::temp_dir().join(format!("rim-mirror-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (project, dest) = (dir.join("project"), dir.join("shadow"));
+        fs::create_dir_all(project.join("data")).unwrap();
+        fs::create_dir_all(dest.join("target")).unwrap();
+        fs::create_dir_all(dest.join("src")).unwrap();
+        fs::write(project.join("README.md"), "read me").unwrap();
+        fs::write(project.join("data/x.txt"), "x").unwrap();
+        fs::write(project.join("data/y.txt"), "y").unwrap();
+        let names = |list: &[&str]| list.iter().map(std::ffi::OsString::from).collect::<HashSet<_>>();
+        let carry = |list: &[&str]| {
+            for name in list {
+                mirror(&project.join(name), &dest.join(name)).unwrap();
+            }
+            forget_gone(&dest, &names(list), &names(&["target", "src"]), false);
+        };
+        carry(&["README.md", "data"]);
+        assert_eq!(fs::read_to_string(dest.join("data/y.txt")).unwrap(), "y");
+        fs::write(project.join("data/x.txt"), "changed").unwrap();
+        fs::remove_file(project.join("data/y.txt")).unwrap();
+        fs::remove_file(project.join("README.md")).unwrap();
+        carry(&["data"]);
+        assert_eq!(fs::read_to_string(dest.join("data/x.txt")).unwrap(), "changed");
+        assert!(!dest.join("data/y.txt").exists());
+        assert!(!dest.join("README.md").exists());
+        assert!(dest.join("target").is_dir() && dest.join("src").is_dir());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// A file named in a message's words is named as its `.rim` file, and
@@ -1469,6 +1608,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_formatter_that_takes_too_long_is_stopped() {
+        use std::time::{Duration, Instant};
         let mut slow = std::process::Command::new("sh");
         slow.args(["-c", "cat >/dev/null; sleep 30"]);
         let start = Instant::now();

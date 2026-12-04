@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 25 | 1 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **72** | **19** |
+| **All** | **91** | **73** | **18** |
 
 ## S: wrong without a word, or loses files
 
@@ -807,7 +807,8 @@ E0601's label says "consider adding a `main` function to `src/main.rs`".
 
 ### T26. Paths on Windows *(suspected, from reading the code)*
 
-- [ ] open
+- [x] fixed: *Make Windows paths plain, follow deletions in copies, and keep whole exit codes* (checked
+  with a Windows type-check and unit tests of each path; not run on Windows)
 
 - `fs::canonicalize` gives `\\?\C:\...`, and turning `\` into `/` gives
   `//?/C:/...` (`project.rs` around lines 242 and 1040, `lsp.rs` around

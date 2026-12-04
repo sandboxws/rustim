@@ -3,7 +3,6 @@
 //! files: the `src/main.rs:3:13` of a panic message or of a backtrace.
 
 use std::io::{Read, Write};
-use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::project::Project;
@@ -125,7 +124,7 @@ pub fn exit_code(status: std::process::ExitStatus, program: &str) -> i32 {
         use std::os::unix::process::ExitStatusExt;
         if let Some(signal) = status.signal() {
             if signal != 2 && signal != 13 {
-                let name = Path::new(program).file_name().map_or(program.into(), |n| n.to_string_lossy());
+                let name = std::path::Path::new(program).file_name().map_or(program.into(), |n| n.to_string_lossy());
                 let what = signal_name(signal).map(|s| format!(" ({s})")).unwrap_or_default();
                 let core = if status.core_dumped() { ", and its core was dumped" } else { "" };
                 let _ = writeln!(std::io::stderr(), "error: {name} was stopped by signal {signal}{what}{core}");

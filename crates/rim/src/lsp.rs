@@ -13,7 +13,6 @@
 //! Without rust-analyzer everything else still works.
 
 use std::collections::HashMap;
-use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -165,7 +164,8 @@ pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
 }
 
 pub fn path_to_uri(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
+    let text = path.to_string_lossy();
+    let text = project::strip_verbatim(&text).unwrap_or(text.into_owned()).replace('\\', "/");
     let mut uri = String::from("file://");
     if !text.starts_with('/') {
         uri.push('/');
@@ -647,7 +647,7 @@ impl Server {
         let document = &params["textDocument"];
         let (Some(uri), Some(text)) = (document["uri"].as_str(), document["text"].as_str()) else { return };
         let Some(path) = uri_to_path(uri) else { return };
-        let path = fs::canonicalize(&path).unwrap_or(path);
+        let path = project::canonical(&path).unwrap_or(path);
         self.shared.diagnostics.lock().unwrap_or_else(PoisonError::into_inner).uris.insert(path.clone(), uri.to_string());
         let (analyzer, shadow_file) = self.analyzer(&path).unzip();
         let script = !path.ancestors().skip(1).any(|dir| dir.join("Cargo.toml").is_file());
@@ -844,7 +844,7 @@ impl Server {
             .into_iter()
             .flatten()
             .filter_map(|c| c["uri"].as_str().and_then(uri_to_path))
-            .map(|p| fs::canonicalize(&p).unwrap_or(p))
+            .map(|p| project::canonical(&p).unwrap_or(p))
             .collect();
         let roots: Vec<PathBuf> =
             self.analyzers.keys().filter(|root| changed.iter().any(|c| c.starts_with(root))).cloned().collect();
@@ -1221,7 +1221,7 @@ fn completion_item(item: &Value) -> Value {
 }
 
 /// Run the server until the editor closes the connection.
-pub fn run(analyzer_command: Option<String>) -> Result<u8, String> {
+pub fn run(analyzer_command: Option<String>) -> Result<i32, String> {
     let client = Client(Arc::new(Mutex::new(Box::new(io::stdout()))));
     let shared = Arc::new(Shared { client, diagnostics: Mutex::default() });
     let (checks, requests) = mpsc::channel();
@@ -1274,4 +1274,16 @@ pub fn run(analyzer_command: Option<String>) -> Result<u8, String> {
         analyzer.stop();
     }
     Ok(if server.shutdown { 0 } else { 1 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A canonical path on Windows, `\\?\C:\...`, is a plain `file:///C:/...`.
+    #[test]
+    fn a_verbatim_path_is_a_plain_uri() {
+        assert_eq!(path_to_uri(Path::new(r"\\?\C:\work\my app\src\main.rim")), "file:///C:/work/my%20app/src/main.rim");
+        assert_eq!(path_to_uri(Path::new("/home/me/app/src/main.rim")), "file:///home/me/app/src/main.rim");
+    }
 }

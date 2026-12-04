@@ -261,7 +261,17 @@ fn main() -> ExitCode {
     // where there is room for that limit, also in a build without
     // optimization, where every call takes far more of the stack.
     match rustim::depth::with_room(move || dispatch(cli.command)) {
-        Ok(code) => ExitCode::from(code),
+        Ok(code) => match u8::try_from(code) {
+            Ok(code) => ExitCode::from(code),
+            // A program on Windows can end with any 32-bit code, a crash
+            // with 0xC0000005: it is passed on whole, not cut to a byte,
+            // which could make a failure 0.
+            Err(_) if cfg!(windows) => {
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+                std::process::exit(code)
+            }
+            Err(_) => ExitCode::FAILURE,
+        },
         Err(message) => {
             eprintln!("error: {message}");
             ExitCode::FAILURE
@@ -269,7 +279,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn dispatch(cmd: Cmd) -> Result<u8, String> {
+fn dispatch(cmd: Cmd) -> Result<i32, String> {
     match cmd {
         Cmd::New { name, lib } => new_project(&name, lib),
         Cmd::Build { release, mut scope, mut cargo } => {
@@ -321,7 +331,7 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             let named = chosen.as_deref().or(default.as_deref());
             let wanted = named.or(package.as_deref()).or(project.package.as_deref());
             let exe = pick_executable(&result, wanted, named.is_some())?;
-            Ok(relay::run(Command::new(&exe).args(&args), &project, false)? as u8)
+            Ok(relay::run(Command::new(&exe).args(&args), &project, false)?)
         }
         Cmd::Test { mut scope, mut cargo, args } => {
             take_path(&mut cargo, &mut scope.path);
@@ -358,7 +368,7 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
                 cargo_args.push("--color=always".into());
             }
             cargo_args.extend(args);
-            Ok(relay::run_tests(Command::new("cargo").args(&cargo_args).current_dir(&project.cwd), &project)? as u8)
+            Ok(relay::run_tests(Command::new("cargo").args(&cargo_args).current_dir(&project.cwd), &project)?)
         }
         Cmd::Clippy { mut scope, mut cargo, args } => {
             take_path(&mut cargo, &mut scope.path);
@@ -393,7 +403,7 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
                 cargo_args.push("--".into());
                 cargo_args.extend(args);
             }
-            Ok(relay::run_tests(Command::new("cargo").args(&cargo_args).current_dir(&project.cwd), &project)? as u8)
+            Ok(relay::run_tests(Command::new("cargo").args(&cargo_args).current_dir(&project.cwd), &project)?)
         }
         Cmd::Cargo { path, args } => any_cargo(&path, args),
         Cmd::Publish { mut path, mut args } => {
@@ -404,9 +414,9 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
             let reports = import::run(&path, out.as_deref())?;
             let (mut items, mut kept, mut failed) = (0, 0, 0);
             // Files of a package are named from its root.
-            let base = out.as_deref().filter(|o| o.is_dir()).and_then(|o| fs::canonicalize(o).ok());
+            let base = out.as_deref().filter(|o| o.is_dir()).and_then(|o| project::canonical(o).ok());
             for report in &reports {
-                let full = fs::canonicalize(&report.path).unwrap_or_else(|_| report.path.clone());
+                let full = project::canonical(&report.path).unwrap_or_else(|_| report.path.clone());
                 let shown = base.as_deref().and_then(|b| full.strip_prefix(b).ok()).unwrap_or(&report.path);
                 match &report.outcome {
                     Ok(imported) => {
@@ -437,7 +447,7 @@ fn dispatch(cmd: Cmd) -> Result<u8, String> {
                 return Err(format!("{} already exists and is not empty", out.display()));
             }
             fs::create_dir_all(&out).map_err(|e| format!("cannot create {}: {e}", out.display()))?;
-            let out = fs::canonicalize(&out).map_err(|e| e.to_string())?;
+            let out = project::canonical(&out).map_err(|e| e.to_string())?;
             match project::generate(&layout, &out, true, &mut print_syntax_error) {
                 Ok(project) => {
                     let packages = layout.units.iter().filter(|u| u.name.is_some()).count();
@@ -571,7 +581,7 @@ fn build(
 }
 
 /// `rim cargo ...`: any cargo command, run on the generated project.
-fn any_cargo(path: &Path, mut args: Vec<String>) -> Result<u8, String> {
+fn any_cargo(path: &Path, mut args: Vec<String>) -> Result<i32, String> {
     // What leaves the project is Rust made to be kept, not the build's copy.
     if matches!(args[0].as_str(), "publish" | "package") {
         return publish(path, &args[0], &args[1..]);
@@ -591,7 +601,7 @@ fn any_cargo(path: &Path, mut args: Vec<String>) -> Result<u8, String> {
                 continue;
             };
             let full = here.join(&given);
-            let full = fs::canonicalize(&full).unwrap_or(full);
+            let full = project::canonical(&full).unwrap_or(full);
             let target = match layout.place_of(&full) {
                 Some(place) => shadow.join(place),
                 None => full,
@@ -630,12 +640,12 @@ fn any_cargo(path: &Path, mut args: Vec<String>) -> Result<u8, String> {
         _ => relay::run(Command::new("cargo").args(&args).current_dir(&project.cwd), &project, false)?,
     };
     project::sync_lock(&project);
-    Ok(code as u8)
+    Ok(code)
 }
 
 /// `rim publish`: write the package out as Rust, and let cargo publish
 /// that. `command` is `publish`, or `package` to stop short of sending it.
-fn publish(path: &Path, command: &str, args: &[String]) -> Result<u8, String> {
+fn publish(path: &Path, command: &str, args: &[String]) -> Result<i32, String> {
     // Errors are best read where the code was written.
     let (_, ok) = build(path, "check", false, &[])?;
     if ok.is_none() {
@@ -663,7 +673,7 @@ fn publish(path: &Path, command: &str, args: &[String]) -> Result<u8, String> {
     project::stand_alone(&out)?;
     let mut cargo_args = vec![command.to_string()];
     cargo_args.extend(args.iter().cloned());
-    Ok(cargo::passthrough(&project.cwd, &cargo_args)? as u8)
+    Ok(cargo::passthrough(&project.cwd, &cargo_args)?)
 }
 
 /// Choose the program to run: the one called `wanted` if there is one, and
@@ -730,7 +740,7 @@ fn write_if_changed(path: &Path, text: &str) -> Result<(), String> {
 
 /// Run a single-file program: a `.rim` file with no `Cargo.toml`, whose
 /// top-level statements are the program.
-fn run_script(file: &Path, release: bool, args: &[String]) -> Result<u8, String> {
+fn run_script(file: &Path, release: bool, args: &[String]) -> Result<i32, String> {
     let display = file.display().to_string();
     if file.extension().is_none_or(|e| e != "rim") {
         return Err(format!("{display} is not a .rim file (to run a project, use `rim run --path <dir>`)"));
@@ -743,7 +753,7 @@ fn run_script(file: &Path, release: bool, args: &[String]) -> Result<u8, String>
             return Ok(1);
         }
     };
-    let rim_path = file.canonicalize().map_err(|e| format!("cannot find {display}: {e}"))?;
+    let rim_path = project::canonical(file).map_err(|e| format!("cannot find {display}: {e}"))?;
     let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("script");
     let mut name: String =
         stem.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect();
@@ -786,7 +796,7 @@ fn run_script(file: &Path, release: bool, args: &[String]) -> Result<u8, String>
     }
     let Some(result) = run_cargo(&project, &cargo_args)? else { return Ok(1) };
     let exe = pick_executable(&result, Some(&name), false)?;
-    Ok(relay::run(Command::new(&exe).args(args), &project, false)? as u8)
+    Ok(relay::run(Command::new(&exe).args(args), &project, false)?)
 }
 
 /// The `.rim` files that were named, and for a directory every `.rim` file
@@ -821,7 +831,7 @@ fn listed(named: Vec<PathBuf>) -> Vec<PathBuf> {
 }
 
 /// Print the page of an error code. rustc explains its own codes, in Rust.
-fn explain(code: &str) -> Result<u8, String> {
+fn explain(code: &str) -> Result<i32, String> {
     if let Some(known) = rustim::codes::find(code) {
         out!("{}", known.page);
         return Ok(0);
@@ -866,7 +876,7 @@ fn refused_package_name(name: &str) -> Option<String> {
     None
 }
 
-fn new_project(name: &str, lib: bool) -> Result<u8, String> {
+fn new_project(name: &str, lib: bool) -> Result<i32, String> {
     let dir = PathBuf::from(name);
     if dir.exists() {
         return Err(format!("{name} already exists"));

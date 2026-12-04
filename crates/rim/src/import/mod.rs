@@ -344,7 +344,7 @@ fn resolved(path: &Path) -> PathBuf {
             _ => break,
         }
     }
-    let mut out = fs::canonicalize(existing).unwrap_or_else(|_| existing.to_path_buf());
+    let mut out = crate::project::canonical(existing).unwrap_or_else(|_| existing.to_path_buf());
     out.extend(missing.iter().rev());
     out
 }
@@ -375,7 +375,7 @@ pub fn run(path: &Path, out: Option<&Path>) -> Result<Vec<FileReport>, String> {
         return Err(format!("{} already exists", out.display()));
     }
     // The package is copied into `out`, so `out` cannot be in it.
-    if let Ok(package) = fs::canonicalize(path)
+    if let Ok(package) = crate::project::canonical(path)
         && resolved(out).starts_with(&package)
     {
         return Err(format!(
