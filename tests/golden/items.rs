@@ -383,6 +383,43 @@ impl Grow for u32 {
         self + other
     }
 }
+pub trait Hollers {
+    /// Loud.
+    #[must_use]
+    fn shout(&self) -> String;
+    #[cfg(windows)]
+    fn crlf(&self) -> String;
+    #[deprecated(note = "use shout")]
+    fn yell(&self) -> String;
+}
+impl Hollers for str {
+    #[inline]
+    fn shout(&self) -> String {
+        self.to_uppercase()
+    }
+    #[cfg(windows)]
+    fn crlf(&self) -> String {
+        format!("{self}\r\n")
+    }
+    fn yell(&self) -> String {
+        self.shout()
+    }
+}
+pub struct Vv(i32);
+#[cfg(windows)]
+impl core::ops::Add<Vv> for Vv {
+    type Output = Vv;
+    fn add(self, o: Vv) -> Vv {
+        Vv(self.0 + o.0)
+    }
+}
+impl core::ops::Sub<Vv> for Vv {
+    type Output = Vv;
+    #[inline]
+    fn sub(self, o: Vv) -> Vv {
+        Vv(self.0 - o.0)
+    }
+}
 #[cfg(test)]
 mod rim_tests {
     #[allow(unused_imports)]

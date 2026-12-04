@@ -187,13 +187,17 @@ fn impl_params<'p>(params: impl IntoIterator<Item = &'p GenericParam>) -> Vec<Ge
 /// made from its body, and an extension trait's by its impl; its other
 /// attributes (`derive`, `repr`, docs) are the declaration's own.
 fn cfgs(meta: &[Meta]) -> Vec<Meta> {
-    meta.iter()
-        .filter(|m| {
-            matches!(m, Meta::Attr { inner: false, text }
-                if text.strip_prefix("cfg").is_some_and(|rest| rest.trim_start().starts_with('(')))
-        })
-        .cloned()
-        .collect()
+    meta.iter().filter(|m| is_cfg(m)).cloned().collect()
+}
+
+fn is_cfg(m: &Meta) -> bool {
+    matches!(m, Meta::Attr { inner: false, text } if attr_name(text) == "cfg")
+}
+
+/// The path of an attribute: `cfg` in `cfg(unix)`, `doc` in `doc = ".."`.
+fn attr_name(text: &str) -> &str {
+    let end = text.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':')).unwrap_or(text.len());
+    &text[..end]
 }
 
 fn is_plain_capture(s: &str) -> bool {
@@ -844,14 +848,23 @@ impl Emitter {
     /// The rest of `trait Name for Type`: the trait's body, holding the
     /// signatures, and then the impl for the type, holding the functions.
     fn extension(&mut self, t: &TraitDecl, target: &Type, cfgs: &[Meta]) {
-        // Documentation belongs to the trait's functions. Other attributes
-        // (`@inline`) act on the code, which is in the impl.
+        // Documentation, `deprecated` and `must_use` are about the trait's
+        // functions, which callers see. Other attributes (`@inline`) act on
+        // the code, which is in the impl. A `cfg` is needed by both.
         let split = |want_docs: bool, with_body: bool| -> Vec<Item> {
             t.items
                 .iter()
                 .map(|item| {
                     let mut item = item.clone();
-                    item.meta.retain(|m| matches!(m, Meta::Doc { .. }) == want_docs);
+                    item.meta.retain(|m| {
+                        let trait_s = match m {
+                            Meta::Doc { .. } => true,
+                            Meta::Attr { text, .. } => {
+                                matches!(attr_name(text), "doc" | "deprecated" | "must_use")
+                            }
+                        };
+                        is_cfg(m) || trait_s == want_docs
+                    });
                     if let ItemKind::Fn(f) = &mut item.kind
                         && !with_body
                     {
@@ -999,6 +1012,7 @@ impl Emitter {
                 self.scopes.declare(name);
             }
         }
+        self.impl_attrs(&cfgs(&item.meta));
         self.w("impl");
         self.generic_params(&params);
         self.w(" ");
@@ -1027,7 +1041,9 @@ impl Emitter {
         function.name = method.to_string();
         function.generics = Generics::default();
         function.params[0] = receiver;
-        let function = Item { meta: item.meta.clone(), vis: String::new(), kind: ItemKind::Fn(function), span: item.span };
+        // A `cfg` is the whole impl's, written above it.
+        let meta = item.meta.iter().filter(|m| !is_cfg(m)).cloned().collect();
+        let function = Item { meta, vis: String::new(), kind: ItemKind::Fn(function), span: item.span };
         self.comments_before(item.span.start);
         self.self_is_reference = by_ref;
         self.operator_method = true;

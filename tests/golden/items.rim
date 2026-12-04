@@ -271,3 +271,23 @@ test "grows"
   n.shift((1, 2))
   assert_eq(n.bump(2), 6)
   assert_eq(n.add_ref(1), 5)
+
+// Where the attributes of a function of an extension trait, or of an
+// operator function, go.
+pub trait Hollers for str
+  /// Loud.
+  @must_use
+  @inline
+  fn shout(self) -> String = self.to_uppercase()
+  @cfg(windows)
+  fn crlf(self) -> String = format("{self}\r\n")
+  @deprecated(note = "use shout")
+  fn yell(self) -> String = self.shout()
+
+pub struct Vv(i32)
+
+impl Vv
+  @cfg(windows)
+  fn +(own self, o: Vv) -> Vv = Vv(self.0 + o.0)
+  @inline
+  fn -(own self, o: Vv) -> Vv = Vv(self.0 - o.0)
