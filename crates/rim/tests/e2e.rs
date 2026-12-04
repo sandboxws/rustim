@@ -708,6 +708,18 @@ fn import_turns_a_rust_package_into_a_rustim_one_that_still_passes_its_tests() {
     assert!(stderr(&again).contains("already exists"), "{}", stderr(&again));
     let nowhere = rim(&["import", path_str(&root().join("tests/fixtures/import"))]);
     assert!(stderr(&nowhere).contains("needs `--out <dir>`"), "{}", stderr(&nowhere));
+
+    // Nor copies a package into itself.
+    let package = scratch("import-inside").join("tally");
+    let _ = fs::create_dir_all(&package);
+    for file in ["Cargo.toml", "src/lib.rs"] {
+        fs::create_dir_all(package.join(file).parent().unwrap()).unwrap();
+        fs::copy(root().join("tests/fixtures/import").join(file), package.join(file)).unwrap();
+    }
+    let inside = rim(&["import", path_str(&package), "--out", path_str(&package.join("rim"))]);
+    assert!(!inside.status.success());
+    assert!(stderr(&inside).contains("is inside the package"), "{}", stderr(&inside));
+    assert!(!package.join("rim").exists());
 }
 
 #[test]
@@ -719,6 +731,13 @@ fn import_writes_one_file_next_to_the_rust() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(fs::read_to_string(dir.join("shapes.rim")).unwrap(), "pub fn area(w: f64, h: f64) -> f64 = w * h\n");
     assert!(rust.is_file());
+
+    // A `.rim` that is there, maybe written by hand, is not written over.
+    fs::write(dir.join("shapes.rim"), "// mine\n").unwrap();
+    let again = rim(&["import", path_str(&rust)]);
+    assert!(!again.status.success());
+    assert!(stderr(&again).contains("already exists"), "{}", stderr(&again));
+    assert_eq!(fs::read_to_string(dir.join("shapes.rim")).unwrap(), "// mine\n");
 
     // Rust that does not parse is reported and nothing is written.
     let broken = dir.join("broken.rs");

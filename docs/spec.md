@@ -1121,7 +1121,8 @@ rim import ../geometry --out geometry    # a copy of the package, in Rustim
 ```
 
 For a package or a workspace, `--out` names a directory that does not exist
-yet. The whole project is copied there and the Rust sources of every package
+yet, outside the package. For a single file, a `.rim` file that is already
+there is not written over. The whole project is copied there and the Rust sources of every package
 (`src`, `tests`, `examples`, `benches`, `build.rs`) are replaced by `.rim`
 files. The original is not touched. Comments and doc comments keep their
 places, and the result is formatted as `rim fmt` would.

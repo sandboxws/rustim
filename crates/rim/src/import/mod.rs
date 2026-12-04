@@ -330,11 +330,35 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// `path` made absolute, with its links resolved as far as it exists.
+fn resolved(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut existing = absolute.as_path();
+    let mut missing = Vec::new();
+    while !existing.exists() {
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name);
+                existing = parent;
+            }
+            _ => break,
+        }
+    }
+    let mut out = fs::canonicalize(existing).unwrap_or_else(|_| existing.to_path_buf());
+    out.extend(missing.iter().rev());
+    out
+}
+
 /// Import one file next to itself, or a whole package into `out`.
 pub fn run(path: &Path, out: Option<&Path>) -> Result<Vec<FileReport>, String> {
     if path.is_file() {
         let src = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let dest = out.map(Path::to_path_buf).unwrap_or_else(|| path.with_extension("rim"));
+        // A `.rim` that is there may be hand-written: an import never
+        // writes over something.
+        if dest.exists() {
+            return Err(format!("{} already exists; remove it first, or write elsewhere with `--out`", dest.display()));
+        }
         let outcome = import_source(&src);
         if let Ok(imported) = &outcome {
             fs::write(&dest, &imported.rim).map_err(|e| format!("cannot write {}: {e}", dest.display()))?;
@@ -349,6 +373,16 @@ pub fn run(path: &Path, out: Option<&Path>) -> Result<Vec<FileReport>, String> {
     };
     if out.exists() {
         return Err(format!("{} already exists", out.display()));
+    }
+    // The package is copied into `out`, so `out` cannot be in it.
+    if let Ok(package) = fs::canonicalize(path)
+        && resolved(out).starts_with(&package)
+    {
+        return Err(format!(
+            "{} is inside the package {}, which is copied into it; choose a directory outside it",
+            out.display(),
+            path.display()
+        ));
     }
     copy_tree(path, out).map_err(|e| format!("cannot copy to {}: {e}", out.display()))?;
     let layout = crate::project::layout(out)?;

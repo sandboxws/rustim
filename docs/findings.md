@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 6 | 6 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 8 | 4 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 0 | 19 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 2 | 9 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **8** | **82** |
+| **All** | **90** | **10** | **80** |
 
 ## S: wrong without a word, or loses files
 
@@ -151,7 +151,7 @@ means, so it should be written as `//` (or rejected with a clear error).
 
 ### S7. `rim import <dir> --out <dir>/copy` copies the package into itself
 
-- [ ] open
+- [x] fixed: *Never let rim import write over a file or copy a package into itself*
 
 `rim import ws --out ws/rimcopy` fails with `File name too long (os error
 63)` and leaves a hundred or more nested `rimcopy/rimcopy/...` directories
@@ -161,7 +161,7 @@ writes into it. It should refuse an `--out` inside the package, or skip it.
 
 ### S8. `rim import file.rs` overwrites an existing `.rim` without a word
 
-- [ ] open
+- [x] fixed: *Never let rim import write over a file or copy a package into itself*
 
 With a hand-written `keep.rim` next to `keep.rs`, `rim import keep.rs`
 replaces `keep.rim` and exits 0. The package mode refuses a target that is
