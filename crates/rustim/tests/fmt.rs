@@ -402,3 +402,20 @@ fn a_wrapped_where_clause_keeps_its_alignment() {
     let own = "fn g[T, U](a: T, b: U)\n  where T: Clone,\n    U: Copy\n  ()\n";
     assert_eq!(format(own).unwrap(), own);
 }
+
+/// A line wider than 100 columns is wrapped also when it holds the body of a
+/// macro, which stays whole, and when it is the head of a `match` that is a
+/// method chain.
+#[test]
+fn lines_with_a_macro_body_or_a_chain_in_a_head_are_wrapped() {
+    let src = "fn type_macros(list: Punctuated[Expr, Token! { , }], arrow: Token! { => }?) -> Vec[my.ty! { u8 }] = vec()\n";
+    let out = format(src).unwrap();
+    assert_eq!(out, "fn type_macros(\n  list: Punctuated[Expr, Token! { , }],\n  arrow: Token! { => }?\n) -> Vec[my.ty! { u8 }] = vec()\n");
+    let src = "fn f(items: Vec[u8]) -> u8\n  match items.iter().filter(x => **x > 10).map(x => *x as u32 * 1000).filter(x => *x < 100000).count()\n    0 -> 0\n    _ -> 1\n";
+    let out = format(src).unwrap();
+    assert_eq!(
+        out,
+        "fn f(items: Vec[u8]) -> u8\n  match items\n      .iter()\n      .filter(x => **x > 10)\n      .map(x => *x as u32 * 1000)\n      .filter(x => *x < 100000)\n      .count()\n    0 -> 0\n    _ -> 1\n"
+    );
+    assert_eq!(format(&out).unwrap(), out);
+}

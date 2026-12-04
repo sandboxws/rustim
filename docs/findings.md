@@ -25,9 +25,9 @@ order of importance.
 | [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
 | [I: rim import](#i-rim-import) | 6 | 6 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 6 | 0 |
-| [F: rim fmt](#f-rim-fmt) | 3 | 2 | 1 |
+| [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **87** | **4** |
+| **All** | **91** | **88** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -937,7 +937,7 @@ multi-line `where` is kept.
 
 ### F3. Some lines wider than 100 columns are never wrapped
 
-- [ ] open
+- [x] fixed: *Wrap lines that hold a macro body or a chain in a block head*
 
 A line with an inline `name! { ... }` is left alone (`wrap.rs` around line
 371), as is a long `match` head with a method chain (`wrap.rs` around line

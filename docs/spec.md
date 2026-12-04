@@ -1815,7 +1815,7 @@ rule of one grammar that the other does not have, fails them.
 | `function_type` | [interop.rim:15](../tests/golden/interop.rim#L15) |
 | `higher_ranked_type` | [interop.rim:15](../tests/golden/interop.rim#L15) |
 | `qualified_type` | [types.rim:49](../tests/golden/types.rim#L49) |
-| `macro_type` | [macros.rim:92](../tests/golden/macros.rim#L92) |
+| `macro_type` | [macros.rim:93](../tests/golden/macros.rim#L93) |
 | `pattern_path` | [expressions.rim:223](../tests/golden/expressions.rim#L223) |
 | `rest_pattern` | [expressions.rim:110](../tests/golden/expressions.rim#L110) |
 | `negative_literal` | [expressions.rim:126](../tests/golden/expressions.rim#L126) |

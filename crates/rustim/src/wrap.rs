@@ -156,12 +156,13 @@ impl<'a> Line<'a> {
         while start > 0 && link(&parts[start - 1]) {
             start -= 1;
         }
-        // What the chain is the value of: nothing, or the left of `=`.
+        // What the chain is the value of: nothing, the left of `=`, or the
+        // head of a block, whose lines then stand clear of its body.
         if start > 0 {
             let Part::Tok(before) = parts[start - 1] else { return None };
             let allowed = match &self.toks[before].tok {
                 Tok::Punct(p) => matches!(*p, "=" | "->" | ":" | "+=" | "-=" | "*=" | "/="),
-                Tok::Ident(k) => k == "return" || k == "in",
+                Tok::Ident(k) => matches!(k.as_str(), "return" | "in" | "match" | "if" | "while"),
                 _ => false,
             };
             if !allowed {
@@ -346,7 +347,8 @@ pub fn edits(src: &str, lexed: &Lexed, skip: &HashSet<String>) -> Vec<Edit> {
     let lines: Vec<&str> = src.split('\n').collect();
 
     // Lines that hold a comment, part of a multi-line token, a raw block, a
-    // doc comment or an attribute are never rewritten.
+    // doc comment or an attribute are never rewritten. The body of a macro
+    // on one line, `Token! { , }`, is one token: the line is broken around it.
     let mut fixed = vec![false; lines.len()];
     for c in &lexed.comments {
         for f in &mut fixed[line_of(c.span.start)..=line_of(c.span.start + c.text.len().max(1) - 1)] {
@@ -368,7 +370,7 @@ pub fn edits(src: &str, lexed: &Lexed, skip: &HashSet<String>) -> Vec<Edit> {
         }
         let first = line_of(t.span.start);
         let last = line_of(t.span.end.max(t.span.start + 1) - 1);
-        if last > first || matches!(t.tok, Tok::Doc { .. } | Tok::Attr { .. } | Tok::RawGroup(_) | Tok::RawRust(_)) {
+        if last > first || matches!(t.tok, Tok::Doc { .. } | Tok::Attr { .. } | Tok::RawRust(_)) {
             for f in &mut fixed[first..=last] {
                 *f = true;
             }
