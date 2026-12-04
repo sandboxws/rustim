@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 20 | 6 |
+| [T: the rim tool](#t-the-rim-tool) | 26 | 21 | 5 |
 | [I: rim import](#i-rim-import) | 6 | 0 | 6 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **67** | **24** |
+| **All** | **91** | **68** | **23** |
 
 ## S: wrong without a word, or loses files
 
@@ -773,7 +773,7 @@ the wrong line.
 
 ### T21. Positions in doc tests become line 1, column 1 *(not re-checked)*
 
-- [ ] open
+- [x] fixed: *Leave a position outside the generated code as it is*
 
 A position that cannot be mapped falls back to the start of the file
 (`unwrap_or_default` in `project.rs`, around line 152). It should be left

@@ -174,13 +174,17 @@ impl Project {
                     at = start;
                 }
                 let Some((start, len)) = position_after(&out[end..]) else { continue };
-                let mut replacement = format!("{}:{}", g.display_path, g.source_position(start, false));
+                // A position that is not in the code, such as one rustdoc
+                // counts inside a doc test, is left as it is.
+                let Some(position) = g.source_position(start, false) else { continue };
+                let mut replacement = format!("{}:{position}", g.display_path);
                 let mut used = len;
                 // An end position may follow: `: 3:16`.
                 if let Some(rest) = out[end + len..].strip_prefix(": ")
                     && let Some((stop, stop_len)) = position_after(&format!(":{rest}"))
+                    && let Some(position) = g.source_position(stop, true)
                 {
-                    replacement.push_str(&format!(": {}", g.source_position(stop, true)));
+                    replacement.push_str(&format!(": {position}"));
                     used += 1 + stop_len;
                 }
                 out.replace_range(at..end + used, &replacement);
@@ -232,14 +236,28 @@ impl Generated {
     /// Translate a line and column of the generated Rust to `line:column`
     /// in the `.rim` file. `end` says the position closes a range, which
     /// maps to the end of what it belongs to.
-    fn source_position(&self, (line, column): (usize, usize), end: bool) -> String {
-        let line_start: usize = self.rust.split_inclusive('\n').take(line.saturating_sub(1)).map(str::len).sum();
-        let in_line: usize =
-            self.rust[line_start.min(self.rust.len())..].chars().take(column.saturating_sub(1)).map(char::len_utf8).sum();
-        let at = (line_start + in_line).min(self.rust.len());
-        let span = self.map.locate(&self.source, &self.rust, at, at).unwrap_or_default();
+    ///
+    /// None for a position that is not in the code: past the end of its
+    /// line, in a comment, or in nothing that was emitted from the source.
+    /// rustdoc gives such positions for a doc test, counted inside its code.
+    fn source_position(&self, (line, column): (usize, usize), end: bool) -> Option<String> {
+        let text = self.rust.split_inclusive('\n').nth(line.checked_sub(1)?)?;
+        let line_start: usize = self.rust.split_inclusive('\n').take(line - 1).map(str::len).sum();
+        let code = text.trim_end_matches(['\n', '\r']);
+        let column = column.checked_sub(1)?;
+        if column > code.chars().count() || code.trim_start().starts_with("//") {
+            return None;
+        }
+        let at = line_start + code.chars().take(column).map(char::len_utf8).sum::<usize>();
+        // At the start of a name, or with `end` at its end, the name is
+        // what is meant, not the node around it: the function, for its name.
+        let word = rustim::sourcemap::word_at(&self.rust, at).filter(|&(s, e)| if end { e == at } else { s == at });
+        let span = match word {
+            Some((s, e)) => self.map.locate(&self.source, &self.rust, s, e),
+            None => self.map.locate(&self.source, &self.rust, at, at),
+        }?;
         let (line, column) = rustim::line_col(&self.source, if end { span.end } else { span.start });
-        format!("{line}:{column}")
+        Some(format!("{line}:{column}"))
     }
 }
 
@@ -1327,6 +1345,25 @@ mod tests {
         let one = project(vec![generated("", "t", src)]);
         assert_eq!(one.relocate(&frame("t")).lines().nth(1).unwrap().trim(), "at src/lib.rim:2:3");
         assert_eq!(one.relocate(&format!("panicked at src/lib.rs:{line}:{column}:")), "panicked at src/lib.rim:2:3:");
+    }
+
+    /// A position in text is a start only: at a name it is the name, and
+    /// one that is not in the code, as rustdoc gives in a doc test, is
+    /// left as it is rather than put at the start of the file.
+    #[test]
+    fn a_position_outside_the_code_is_left_as_it_is() {
+        let src = "/// Doubles.\n///\n/// ```\n/// let x: u8 = 1;\n/// assert_eq!(t::double(x), 2);\n/// ```\npub fn double(n: i32) -> i32 = n * 2\n";
+        let mut g = generated("", "t", src);
+        g.display_path = "src/lib.rim".into();
+        let rust_line = |needle: &str| g.rust.lines().position(|l| l.contains(needle)).unwrap() + 1;
+        let fence = g.rust.lines().position(|l| l.trim() == "/// ```").unwrap() + 1;
+        let name = rust_line("pub fn double");
+        let name_column = g.rust.lines().nth(name - 1).unwrap().find("double").unwrap() + 1;
+        let assert = rust_line("assert_eq!");
+        let project = project(vec![g]);
+        let text = format!(" --> src/lib.rs:{fence}:24\n --> src/lib.rs:{assert}:5\n --> src/lib.rs:{name}:{name_column}\n");
+        let want = format!(" --> src/lib.rs:{fence}:24\n --> src/lib.rs:{assert}:5\n --> src/lib.rim:7:8\n");
+        assert_eq!(project.relocate(&text), want);
     }
 
     /// A program run by `rim run` names its file in full in a backtrace,
