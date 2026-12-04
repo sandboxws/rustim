@@ -137,6 +137,35 @@ fn helper() -> i32 = 1
     assert_eq!(rust.matches("//").count(), src.matches("//").count(), "{rust}");
 }
 
+/// Rustim's doc comments are `///` and `//!` at the start of a line. A
+/// comment that reads like one elsewhere is an ordinary comment, and stays
+/// one in Rust, where it would be documentation or an error.
+#[test]
+fn a_comment_that_reads_like_a_doc_comment_stays_a_comment() {
+    let src = "\
+/** A block comment. */
+struct S
+  a: u8 /// the a field
+  b: u8 //! odd
+  //// a banner
+  c: u8
+
+fn f() -> u8
+  /*! not inner docs */
+  let x = 1 /**/
+  /*** stars */
+  x
+";
+    let rust = rustim::compile(src).unwrap().rust;
+    let file = syn::parse_file(&rust).unwrap_or_else(|e| panic!("does not parse: {e}\n{rust}"));
+    let docs = |attrs: &[syn::Attribute]| attrs.iter().filter(|a| a.path().is_ident("doc")).count();
+    let syn::Item::Struct(s) = &file.items[0] else { panic!("{rust}") };
+    assert_eq!(docs(&s.attrs) + s.fields.iter().map(|f| docs(&f.attrs)).sum::<usize>(), 0, "{rust}");
+    for kept in ["/* A block comment. */", "a: u8, // the a field", "b: u8, // odd", "//// a banner", "/* not inner docs */", "/**/", "/*** stars */"] {
+        assert!(rust.contains(kept), "missing {kept:?} in:\n{rust}");
+    }
+}
+
 fn error(src: &str) -> (String, usize, usize) {
     match rustim::compile(src) {
         Ok(out) => panic!("expected an error, got:\n{}", out.rust),

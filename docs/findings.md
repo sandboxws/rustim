@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 5 | 7 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 6 | 6 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 0 | 19 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 2 | 9 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **7** | **83** |
+| **All** | **90** | **8** | **82** |
 
 ## S: wrong without a word, or loses files
 
@@ -135,7 +135,7 @@ line; otherwise it is the name.
 
 ### S6. A `///` at the end of a line, and `/** */` or `/*! */`, are copied as they are
 
-- [ ] open
+- [x] fixed: *Write a comment that reads like a doc comment as an ordinary one*
 
 ```
 struct S

@@ -87,7 +87,13 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
             .map(str::to_string)
             .collect(),
         errors: Vec::new(),
-        comments: comments.into_iter().map(|comment| Pending { comment, state: State::Waiting }).collect(),
+        comments: comments
+            .into_iter()
+            .map(|mut comment| {
+                comment.text = plain_comment(&comment.text);
+                Pending { comment, state: State::Waiting }
+            })
+            .collect(),
         line_starts,
         after_comment: false,
     };
@@ -147,6 +153,18 @@ fn lines_inside_strings(text: &str) -> Vec<bool> {
             inside
         })
         .collect()
+}
+
+/// A comment as an ordinary comment of Rust. The doc comments of Rustim
+/// are `///` and `//!` at the start of a line, which are not comments but
+/// attributes; a comment that reads like a doc comment anywhere else (`///`
+/// after code, `/** .. */`, `/*! .. */`) is an ordinary one, and Rust would
+/// take it for a doc comment, so its third character goes. `////`, `/***`
+/// and `/**/` are ordinary comments in Rust already.
+fn plain_comment(text: &str) -> String {
+    let doc_line = (text.starts_with("///") && !text.starts_with("////")) || text.starts_with("//!");
+    let doc_block = (text.starts_with("/**") && !text.starts_with("/***") && !text.starts_with("/**/")) || text.starts_with("/*!");
+    if doc_line || doc_block { format!("{}{}", &text[..2], &text[3..]) } else { text.to_string() }
 }
 
 fn is_plain_capture(s: &str) -> bool {
