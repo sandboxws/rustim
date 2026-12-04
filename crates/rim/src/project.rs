@@ -782,6 +782,10 @@ fn sources(
             }
         }
     }
+    // A build script left over would still run: cargo finds it by name.
+    if !expected.contains(Path::new("build.rs")) {
+        let _ = fs::remove_file(unit_shadow.join("build.rs"));
+    }
 }
 
 /// Whether a top-level entry of a package is handled elsewhere, or is not

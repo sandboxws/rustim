@@ -649,6 +649,24 @@ fn new_creates_a_project_that_runs() {
 /// not know is an error before anything is compiled, and what is ejected
 /// has no mention of Rustim left.
 #[test]
+fn a_build_script_runs_while_it_is_there() {
+    let dir = scratch("build-script");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"built\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
+    fs::write(dir.join("src/main.rim"), "fn main()\n  println(\"{}\", option_env!(\"FROM\").unwrap_or(\"none\"))\n").unwrap();
+    fs::write(dir.join("build.rim"), "fn main()\n  println(\"cargo:rustc-env=FROM=build.rim\")\n").unwrap();
+    let run = rim(&["run", "--path", path_str(&dir)]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "build.rim\n");
+
+    // Once it is deleted, the copy made of it does not run either.
+    fs::remove_file(dir.join("build.rim")).unwrap();
+    let run = rim(&["run", "--path", path_str(&dir)]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "none\n");
+}
+
+#[test]
 fn a_package_names_its_edition_of_the_language() {
     let dir = scratch("edition");
     let made = Command::new(env!("CARGO_BIN_EXE_rim")).args(["new", "demo"]).current_dir(&dir).output().unwrap();

@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 10 | 2 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 11 | 1 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 0 | 19 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 2 | 9 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **12** | **78** |
+| **All** | **90** | **13** | **77** |
 
 ## S: wrong without a word, or loses files
 
@@ -197,7 +197,7 @@ crossbeam-utils). Spec 12: comments and doc comments keep their places.
 
 ### S11. A deleted `build.rim` keeps running
 
-- [ ] open
+- [x] fixed: *Remove the copy of a build script that is no longer there*
 
 After `rim build` with a `build.rim`, deleting it and building again still
 runs the old `target/rim/build.rs`. If that script did not compile, the
