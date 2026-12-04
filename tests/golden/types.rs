@@ -123,3 +123,18 @@ impl<const M: usize> From<[u8; M]> for Measured {
 pub fn measured_len() -> usize {
     Measured::from([1u8, 2, 3]).len
 }
+pub fn below(x: u8, y: u8, z: u32) -> bool {
+    (x as u32 + y as u32) < z
+}
+pub fn shifted(x: u32, y: u8) -> u32 {
+    (x * y as u32) << 2
+}
+pub fn le(x: u8, z: u32) -> bool {
+    (1 + x as u32) <= z
+}
+pub fn same(a: bool, b: bool, c: bool) -> bool {
+    (a == b) == c
+}
+pub fn mixed(a: u8, b: u8, c: bool) -> bool {
+    (a < b) == c
+}

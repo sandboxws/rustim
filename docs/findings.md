@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 13 | 6 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 15 | 4 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 2 | 9 |
 | [B: robustness](#b-robustness) | 5 | 0 | 5 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 0 | 26 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 2 | 0 | 2 |
-| **All** | **90** | **27** | **63** |
+| **All** | **90** | **29** | **61** |
 
 ## S: wrong without a word, or loses files
 
@@ -382,7 +382,7 @@ what the file declares overrides the spelling. Cause: `collect_names` in
 
 ### C14. A cast at the end of the left side of `<` or `<<` is not parenthesized
 
-- [ ] open
+- [x] fixed: *Parenthesize a left side that ends with a cast, or is a comparison, before a comparison*
 
 `x + y as u32 < z` comes out as written, and rustc reads `<` as the start
 of generic arguments; `x * y as u32 << 2` too. Cause: `emit.rs` around line
@@ -390,7 +390,7 @@ of generic arguments; `x * y as u32 << 2` too. Cause: `emit.rs` around line
 
 ### C15. Chained comparisons are written as they are
 
-- [ ] open
+- [x] fixed: *Parenthesize a left side that ends with a cast, or is a comparison, before a comparison*
 
 `a == b == c` comes out as `a == b == c`, which rustc rejects (comparison
 operators cannot be chained). Appendix A.7: operators on one line group

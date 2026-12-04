@@ -183,6 +183,19 @@ fn impl_params<'p>(params: impl IntoIterator<Item = &'p GenericParam>) -> Vec<Ge
     params
 }
 
+fn is_comparison(op: &str) -> bool {
+    matches!(op, "==" | "!=" | "<" | ">" | "<=" | ">=")
+}
+
+/// Whether an expression, written out, ends with `as Type`.
+fn ends_with_cast(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Cast { .. } => true,
+        ExprKind::Binary { rhs, .. } => ends_with_cast(rhs),
+        _ => false,
+    }
+}
+
 /// The `cfg` attributes among these. A type's `cfg` is needed by the impls
 /// made from its body, and an extension trait's by its impl; its other
 /// attributes (`derive`, `repr`, docs) are the declaration's own.
@@ -2316,9 +2329,14 @@ impl Emitter {
                 self.expr(expr, Ctx::Value);
             }
             ExprKind::Binary { op, lhs, rhs } => {
-                // `x as T < y` would start a generic argument list in Rust, and a
-                // leading block would end the statement early.
-                let wrap = block_like(lhs) || (matches!(lhs.kind, ExprKind::Cast { .. }) && op.starts_with('<'));
+                // `x as T < y` and `a + x as T << 2` would start a generic
+                // argument list in Rust, and a leading block would end the
+                // statement early.
+                let wrap = block_like(lhs)
+                    || (ends_with_cast(lhs) && op.starts_with('<'))
+                    // Rust does not chain comparisons; on one line they group
+                    // from the left: `a == b == c` is `(a == b) == c`.
+                    || (is_comparison(op) && matches!(&lhs.kind, ExprKind::Binary { op, .. } if is_comparison(op)));
                 if wrap {
                     self.w("(");
                 }
