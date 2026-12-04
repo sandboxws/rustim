@@ -455,12 +455,6 @@ impl VisitMut for Normalizer {
 
     fn visit_type_mut(&mut self, t: &mut Type) {
         visit_mut::visit_type_mut(self, t);
-        // `&'_ T` is `&T`: both leave the lifetime to be worked out.
-        if let Type::Reference(r) = t
-            && r.lifetime.as_ref().is_some_and(|l| l.ident == "_")
-        {
-            r.lifetime = None;
-        }
         loop {
             match t {
                 Type::Paren(p) => *t = std::mem::replace(&mut *p.elem, Type::Verbatim(TokenStream::new())),

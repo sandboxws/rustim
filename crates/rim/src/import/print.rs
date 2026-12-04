@@ -1488,8 +1488,11 @@ impl<'a> Printer<'a> {
             }
             Type::Reference(r) => {
                 self.w("&");
-                // `&'_ T` is `&T`.
-                if let Some(l) = r.lifetime.as_ref().filter(|l| l.ident != "_") {
+                // `&'_ T` keeps its apostrophe: `&_ T` would be no Rustim.
+                if let Some(l) = &r.lifetime {
+                    if l.ident == "_" {
+                        self.w("'");
+                    }
                     self.lifetime(l);
                     self.w(" ");
                 }

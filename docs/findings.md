@@ -23,11 +23,11 @@ order of importance.
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
-| [I: rim import](#i-rim-import) | 6 | 3 | 3 |
+| [I: rim import](#i-rim-import) | 6 | 4 | 2 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 0 | 6 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 0 | 3 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 0 | 3 |
-| **All** | **91** | **76** | **15** |
+| **All** | **91** | **77** | **14** |
 
 ## S: wrong without a word, or loses files
 
@@ -838,7 +838,7 @@ compared.
 
 ### I3. `&'_ T` is written as `&T`
 
-- [ ] open
+- [x] fixed: *Keep &'_ T as it is in rim import*
 
 On purpose (`print.rs` around line 1419), but not one of the differences
 spec 12 allows, and spec 5 says `&'_ str` is Rustim. Attribute macros see

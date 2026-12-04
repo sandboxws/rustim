@@ -425,6 +425,14 @@ mod tests {
         imported.rim
     }
 
+    /// `&'_ T` is Rustim as it is, and an attribute macro would see the
+    /// difference from `&T`.
+    #[test]
+    fn an_anonymous_lifetime_on_a_reference_is_kept() {
+        let rim = rim("pub fn first(x: &'_ str) -> &'_ mut u8 {\n    let y: &'_ str = x;\n    todo!()\n}\n");
+        assert_eq!(rim, "pub fn first(x: &'_ str) -> &'_ mut u8\n  let y: &'_ str = x\n  todo()\n");
+    }
+
     /// A script's `#!` line has no Rustim spelling: the file stays Rust.
     #[test]
     fn a_file_with_a_shebang_line_stays_rust() {
