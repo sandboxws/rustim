@@ -1509,8 +1509,9 @@ extern_crate_declaration = [ visibility_modifier ] "extern" "crate" ( IDENT | "s
 test_item                = "test" STRING block ;
 ```
 
-In a type body the fields or variants come first, then the functions, then
-the nested `impl` items. A type parameter whose name is in lowercase is a
+In a type body the fields or variants come first, then the functions (with
+any macro calls and `rust` blocks, which go into the type's `impl` as
+they are), then the nested `impl` items. A type parameter whose name is in lowercase is a
 lifetime. An item without a body is a declaration: a function of a trait
 or of an `extern` block, a module in a file of its own, a unit struct.
 

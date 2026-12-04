@@ -277,9 +277,15 @@ impl Parser {
                 generics.params = self.generic_params()?;
             }
             let bounds = if self.eat(":") { self.bounds()? } else { Vec::new() };
-            let ty = if self.eat("=") { Some(self.ty()?) } else { None };
+            // A `where` may come before the `=` or after the type; Rust
+            // wants it after, which is where it is written out.
             if self.at_kw("where") {
                 generics.where_preds = self.where_clause()?;
+            }
+            let ty = if self.eat("=") { Some(self.ty()?) } else { None };
+            if self.at_kw("where") {
+                let after = self.where_clause()?;
+                generics.where_preds.extend(after);
             }
             Ok(ItemKind::TypeAlias { name, generics, bounds, ty })
         })();
@@ -410,8 +416,12 @@ impl Parser {
         Ok(())
     }
 
+    /// A member of a type body: a function, constant, type, nested impl,
+    /// macro call or `rust` block, which go to the type's impl.
     fn at_member_start(&self) -> bool {
         matches!(self.peek(), Tok::Ident(s) if matches!(s.as_str(), "fn" | "async" | "unsafe" | "extern" | "type" | "impl" | "const"))
+            || matches!(self.peek(), Tok::RawRust(_))
+            || (matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::MacroBang))
     }
 
     /// A method, constant, type alias or nested `impl Trait` inside a type body.

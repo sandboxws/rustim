@@ -1120,16 +1120,38 @@ impl<'a> Lexer<'a> {
             text.push_str(&self.src[p..end]);
             p = end;
         } else {
-            let eol = self.eol(p);
-            let tail = self.src[p..eol].trim();
-            if let Some(value) = tail.strip_prefix('=') {
+            let eq = p + self.b[p..].iter().take_while(|&&c| c == b' ').count();
+            if self.b.get(eq) == Some(&b'=') {
+                let end = self.attr_value_end(eq + 1)?;
                 text.push_str(" = ");
-                text.push_str(value.trim());
-                p = eol;
+                text.push_str(self.src[eq + 1..end].trim());
+                p = end;
             }
         }
         self.push(Tok::Attr { inner, text }, start, p);
         Ok(Some(p))
+    }
+
+    /// Where the value of `@name = value` ends: at the end of the line or at
+    /// a comment, outside the strings in it, which may run over several lines.
+    fn attr_value_end(&self, from: usize) -> Result<usize, Diag> {
+        let mut p = from;
+        while p < self.b.len() {
+            match self.b[p] {
+                b'\n' => break,
+                b'/' if self.b[p..].starts_with(b"//") || self.b[p..].starts_with(b"/*") => break,
+                b'"' => p = self.string_end(p, false, 0)?,
+                b'r' | b'b' | b'c' if self.raw_string_at(p).is_some() => {
+                    let (quote, hashes) = self.raw_string_at(p).unwrap();
+                    p = self.string_end(quote, true, hashes)?;
+                }
+                _ => p += 1,
+            }
+        }
+        while p > from && matches!(self.b[p - 1], b' ' | b'\r') {
+            p -= 1;
+        }
+        Ok(p)
     }
 
     /// Decide whether `!` at `start` is a macro bang. A macro bang touches the
@@ -1162,11 +1184,16 @@ impl<'a> Lexer<'a> {
             let name_len = trimmed.chars().take_while(|c| is_ident_char(*c)).map(char::len_utf8).sum::<usize>();
             let (name, tail) = trimmed.split_at(name_len);
             let name_end = start + 1 + gap + name_len;
-            if !name.is_empty() && tail.trim_start().starts_with('{') {
+            if !name.is_empty() && tail.trim_start().starts_with(['{', '(', '[']) {
                 let open = name_end + (tail.len() - tail.trim_start().len());
                 let end = self.capture_balanced(open)?;
+                let mut text = format!("{name} {}", &self.src[open..end]);
+                // `macro_rules! m ( ... )` and `[ ... ]` take a `;` in Rust.
+                if self.b[open] != b'{' {
+                    text.push(';');
+                }
                 self.push(Tok::MacroBang, start, start + 1);
-                self.push(Tok::RawGroup(format!("{name} {}", &self.src[open..end])), start + 1 + gap, end);
+                self.push(Tok::RawGroup(text), start + 1 + gap, end);
                 self.pos = end;
                 return Ok(true);
             }

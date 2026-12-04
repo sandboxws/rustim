@@ -4,7 +4,7 @@ use super::*;
 use crate::lexer::StrKind;
 
 /// The fields of a struct pattern: each name with its optional sub-pattern.
-type StructPatFields = Vec<(String, Option<Pat>)>;
+type StructPatFields = Vec<(Vec<Meta>, String, Option<Pat>)>;
 
 impl Parser {
     /// A pattern, including `A | B` alternatives.
@@ -188,6 +188,7 @@ impl Parser {
                 break;
             }
             let start = self.span();
+            let meta = self.meta();
             let by_ref = self.eat_kw("ref");
             let mutable = self.eat_kw("mut");
             let name = match self.peek().clone() {
@@ -208,7 +209,7 @@ impl Parser {
             } else {
                 None
             };
-            fields.push((name, pat));
+            fields.push((meta, name, pat));
             if !self.eat(",") {
                 break;
             }

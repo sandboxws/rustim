@@ -112,11 +112,11 @@ pub enum TypeKind {
     Tuple(Vec<Type>),
     Paren(Box<Type>),
     /// `fn(A, B) -> C`, with qualifiers such as `unsafe extern "C"` kept as text.
-    /// A parameter may carry a name, which only documents it. The
+    /// A parameter may carry attributes and a name, which only documents it. The
     /// qualifiers start with `for<'a> ` when the type was `for[a] fn(&a T)`.
     FnPtr {
         qualifiers: String,
-        params: Vec<(Option<String>, Type)>,
+        params: Vec<(Vec<Meta>, Option<String>, Type)>,
         /// `fn(fmt: *const c_char, ...)`
         variadic: bool,
         ret: Option<Box<Type>>,
@@ -154,8 +154,8 @@ pub enum GenericArg {
     Lifetime(String),
     Type(Type),
     Const(Expr),
-    /// `Item = T`
-    Binding(String, Type),
+    /// `Item = T`, or `Item[u8] = T` for an associated type with generics.
+    Binding(String, Vec<GenericArg>, Type),
     /// `Item: Bound`
     Constraint(String, Vec<Bound>),
 }
@@ -402,7 +402,8 @@ pub enum PatKind {
     /// A constant or unit variant such as `Shape.Empty` or `None`.
     Path(Vec<String>),
     TupleStruct { path: Vec<String>, pats: Vec<Pat> },
-    Struct { path: Vec<String>, fields: Vec<(String, Option<Pat>)>, rest: bool },
+    /// `S { a, b: 0, .. }`; a field may have attributes: `S { @cfg(unix) fd, .. }`.
+    Struct { path: Vec<String>, fields: Vec<(Vec<Meta>, String, Option<Pat>)>, rest: bool },
     Tuple(Vec<Pat>),
     Slice(Vec<Pat>),
     Ref { mutable: bool, pat: Box<Pat> },

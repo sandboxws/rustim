@@ -1728,8 +1728,11 @@ impl Emitter {
                 }
                 GenericArg::Type(t) => self.ty(t),
                 GenericArg::Const(e) => self.const_arg(e),
-                GenericArg::Binding(n, t) => {
+                GenericArg::Binding(n, args, t) => {
                     self.w(n);
+                    if !args.is_empty() {
+                        self.generic_args(args);
+                    }
                     self.w(" = ");
                     self.ty(t);
                 }
@@ -1857,9 +1860,13 @@ impl Emitter {
             TypeKind::FnPtr { qualifiers, params, variadic, ret } => {
                 self.w(qualifiers);
                 self.w("fn(");
-                for (i, (name, ty)) in params.iter().enumerate() {
+                for (i, (meta, name, ty)) in params.iter().enumerate() {
                     if i > 0 {
                         self.w(", ");
+                    }
+                    for m in meta {
+                        self.meta_in_line(m);
+                        self.w(" ");
                     }
                     if let Some(name) = name {
                         self.w(name);
@@ -1964,9 +1971,13 @@ impl Emitter {
             PatKind::Struct { path, fields, rest } => {
                 self.w(&path.join("::"));
                 self.w(" { ");
-                for (i, (name, sub)) in fields.iter().enumerate() {
+                for (i, (meta, name, sub)) in fields.iter().enumerate() {
                     if i > 0 {
                         self.w(", ");
+                    }
+                    for m in meta {
+                        self.meta_in_line(m);
+                        self.w(" ");
                     }
                     // `S { mut x }` binds the field under its own name.
                     if let Some(Pat { kind: PatKind::Binding { by_ref, mutable, name: bound, sub: None }, .. }) = sub

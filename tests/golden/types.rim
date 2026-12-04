@@ -154,3 +154,45 @@ pub fn pick_arm(c: bool, a: u8, b: u8) -> u8
 fn ident8(x: u8) -> u8 = x
 
 pub fn then_in_vec(c: bool) -> Vec[u8] = vec(if c then 1 else 2, 3)
+
+// What Appendix A allows: macro calls and `rust` blocks among the members of
+// a type, `macro_rules!` in brackets, bindings with type arguments,
+// attributes on field patterns and on parameters of a function type, an
+// attribute's string over several lines, and `where` before `=`.
+macro_rules! getter (
+  ($name:ident) => { pub fn $name(&self) -> u8 { self.$name } }
+)
+macro_rules! seven [
+  () => { 7 }
+]
+
+pub struct Pair
+  a: u8
+  b: u8
+
+  getter!(a)
+  rust
+    pub fn second(&self) -> u8 { self.b }
+
+  pub fn sum(self) -> u8 = self.a() + self.second() + seven!()
+
+pub trait Container
+  type Item[T]
+
+pub fn contained[C: Container[Item[u8] = bool]](c: C) -> C = c
+
+pub fn second_of(p: Pair) -> u8
+  match p
+    Pair { @cfg(all()) a, b } -> a + b
+
+pub type Callback = fn(@cfg(unix) code: i32)
+
+@doc = "A line,
+and another."
+pub fn documented() = ()
+
+pub trait Lend
+  type Item[a]: Sized where Self: a
+
+impl Lend for Pair
+  type Item[a] where Self: a = &a u8

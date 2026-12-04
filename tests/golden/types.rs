@@ -197,3 +197,49 @@ fn ident8(x: u8) -> u8 {
 pub fn then_in_vec(c: bool) -> Vec<u8> {
     vec![if c { 1 } else { 2 }, 3]
 }
+macro_rules! getter {
+    ($name:ident) => {
+        pub fn $name (& self) -> u8 { self.$name }
+    };
+}
+macro_rules! seven {
+    () => {
+        7
+    };
+}
+pub struct Pair {
+    a: u8,
+    b: u8,
+}
+impl Pair {
+    getter!(a);
+    pub fn second(&self) -> u8 {
+        self.b
+    }
+    pub fn sum(&self) -> u8 {
+        self.a() + self.second() + seven!()
+    }
+}
+pub trait Container {
+    type Item<T>;
+}
+pub fn contained<C: Container<Item<u8> = bool>>(c: C) -> C {
+    c
+}
+pub fn second_of(p: Pair) -> u8 {
+    match p {
+        Pair { #[cfg(all())] a, b } => a + b,
+    }
+}
+pub type Callback = fn(#[cfg(unix)] code: i32);
+/**A line,
+and another.*/
+pub fn documented() {
+    ();
+}
+pub trait Lend {
+    type Item<'a>: Sized where Self: 'a;
+}
+impl Lend for Pair {
+    type Item<'a> = &'a u8 where Self: 'a;
+}

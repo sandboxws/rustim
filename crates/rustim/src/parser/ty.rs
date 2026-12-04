@@ -153,6 +153,7 @@ impl Parser {
                                 variadic = true;
                                 break;
                             }
+                            let meta = self.meta();
                             // `fn(width: u32, height: u32)`: a name says what
                             // the parameter is for.
                             let name = match self.peek().clone() {
@@ -163,7 +164,7 @@ impl Parser {
                                 }
                                 _ => None,
                             };
-                            params.push((name, self.ty()?));
+                            params.push((meta, name, self.ty()?));
                             if !self.eat(",") {
                                 break;
                             }
@@ -244,11 +245,39 @@ impl Parser {
     }
 
     /// `[T, a, Item = U, 3]` after a type or function name.
+    /// `Item[u8] = T` among generic arguments: an associated type that has
+    /// generic parameters of its own, bound to a type.
+    fn generic_binding(&mut self) -> PResult<Option<GenericArg>> {
+        let Tok::Ident(name) = self.peek().clone() else { return Ok(None) };
+        if !self.at_n(1, "[") {
+            return Ok(None);
+        }
+        let save = self.pos;
+        self.bump();
+        match self.generic_args() {
+            Ok(args) if self.at("=") => {
+                self.bump();
+                Ok(Some(GenericArg::Binding(name, args, self.ty()?)))
+            }
+            _ => {
+                self.pos = save;
+                Ok(None)
+            }
+        }
+    }
+
     pub(super) fn generic_args(&mut self) -> PResult<Vec<GenericArg>> {
         self.expect("[")?;
         let mut args = Vec::new();
         while !self.at("]") {
             let ends_arg = |p: &Parser| p.at_n(1, ",") || p.at_n(1, "]");
+            if let Some(binding) = self.generic_binding()? {
+                args.push(binding);
+                if !self.eat(",") {
+                    break;
+                }
+                continue;
+            }
             let arg = match self.peek().clone() {
                 Tok::Ident(n) if self.is_lifetime(&n) && ends_arg(self) => {
                     self.bump();
@@ -268,7 +297,7 @@ impl Parser {
                 Tok::Ident(n) if self.at_n(1, "=") => {
                     self.bump();
                     self.bump();
-                    GenericArg::Binding(n, self.ty()?)
+                    GenericArg::Binding(n, Vec::new(), self.ty()?)
                 }
                 Tok::Ident(n) if self.at_n(1, ":") => {
                     self.bump();

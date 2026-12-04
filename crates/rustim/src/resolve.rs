@@ -211,7 +211,7 @@ impl Scopes {
                 }
             }
             PatKind::Struct { fields, .. } => {
-                for (name, sub) in fields {
+                for (_, name, sub) in fields {
                     match sub {
                         Some(p) => self.declare_pattern(p),
                         None => self.declare(name),

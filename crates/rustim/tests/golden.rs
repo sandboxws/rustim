@@ -289,6 +289,16 @@ for x in xs).collect()
     assert!(msg.contains("`break` cannot be used in a comprehension"), "{msg}");
 }
 
+/// A comment after the value of `@name = value` is a comment, and not part
+/// of the attribute (where it would hide the `]`).
+#[test]
+fn a_comment_after_an_attribute_value_is_a_comment() {
+    let src = "@doc = \"one\"  // said twice\n@doc = \"two\" /* and here */\npub fn f() = ()\n";
+    let rust = rustim::compile(src).unwrap().rust;
+    assert!(rust.contains("#[doc = \"one\"]\n#[doc = \"two\"]"), "{rust}");
+    assert!(rust.contains("// said twice"), "{rust}");
+}
+
 fn error(src: &str) -> (String, usize, usize) {
     match rustim::compile(src) {
         Ok(out) => panic!("expected an error, got:\n{}", out.rust),
