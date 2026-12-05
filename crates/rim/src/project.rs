@@ -785,6 +785,32 @@ pub fn rust_files(layout: &Layout) -> Vec<PathBuf> {
     all
 }
 
+/// The Rust files that the manifests name as a target or a build script
+/// but that are outside the directories `rim` translates, such as `lib.rs`
+/// at the root of a package (`[lib] path = "lib.rs"`): they stay Rust.
+pub fn rust_targets_elsewhere(layout: &Layout) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for unit in layout.units.iter().filter(|u| u.name.is_some() && !u.shadow_rel.starts_with(EXTERNAL_DIR)) {
+        let Ok(doc) = load(&unit.dir) else { continue };
+        let mut paths: Vec<&str> = Vec::new();
+        paths.extend(doc.get("package").and_then(|p| p.get("build")).and_then(|b| b.as_str()));
+        paths.extend(doc.get("lib").and_then(|l| l.get("path")).and_then(|p| p.as_str()));
+        for section in ["bin", "example", "test", "bench"] {
+            if let Some(targets) = doc.get(section).and_then(|t| t.as_array_of_tables()) {
+                paths.extend(targets.iter().filter_map(|t| t.get("path").and_then(|p| p.as_str())));
+            }
+        }
+        for written in paths {
+            let path = normalize(&unit.dir.join(written));
+            let translated = path == unit.dir.join("build.rs") || SOURCE_DIRS.iter().any(|d| path.starts_with(unit.dir.join(d)));
+            if !translated && path.extension().is_some_and(|e| e == "rs") && path.is_file() && !found.contains(&path) {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
 /// The `.rim` files a command started in `layout.start` applies to: those of
 /// that package, or of every member when started at the workspace root.
 pub fn rim_files(layout: &Layout) -> Vec<PathBuf> {

@@ -416,6 +416,10 @@ pub fn run(path: &Path, out: Option<&Path>) -> Result<Vec<FileReport>, String> {
         }
         reports.push(FileReport { path: if outcome.is_ok() { dest } else { file }, outcome });
     }
+    for file in crate::project::rust_targets_elsewhere(&layout) {
+        let why = "outside `src`, `tests`, `examples` and `benches`, the directories where `rim` reads `.rim` files";
+        reports.push(FileReport { path: file, outcome: Err(why.to_string()) });
+    }
     Ok(reports)
 }
 

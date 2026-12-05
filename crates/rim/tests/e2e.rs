@@ -782,6 +782,40 @@ fn import_turns_a_rust_package_into_a_rustim_one_that_still_passes_its_tests() {
     assert!(!package.join("rim").exists());
 }
 
+/// A target outside `src`, `tests`, `examples` and `benches` stays Rust,
+/// and the import says so.
+#[test]
+fn import_names_a_target_it_leaves_as_rust() {
+    let dir = scratch("import-rooted");
+    let package = dir.join("rooted");
+    fs::create_dir_all(package.join("src")).unwrap();
+    fs::write(
+        package.join("Cargo.toml"),
+        "[package]\nname = \"rooted\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[lib]\npath = \"lib.rs\"\n",
+    )
+    .unwrap();
+    fs::write(package.join("lib.rs"), "pub fn double(n: u8) -> u8 {\n    n * 2\n}\n").unwrap();
+    fs::write(package.join("src/main.rs"), "fn main() {\n    println!(\"{}\", rooted::double(21));\n}\n").unwrap();
+    let out_dir = dir.join("rooted_rim");
+    let out = rim(&["import", path_str(&package), "--out", path_str(&out_dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let report = stdout(&out);
+    assert!(report.contains("imported src/main.rim"), "{report}");
+    assert!(report.contains("left as Rust lib.rs: outside `src`, `tests`, `examples` and `benches`"), "{report}");
+    assert!(report.contains("2 file(s), 1 item(s): 1 written as Rustim, 0 kept in `rust` blocks, 1 file(s) left as Rust"), "{report}");
+    assert!(out_dir.join("lib.rs").is_file());
+    let run = rim(&["run", "--path", path_str(&out_dir)]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "42\n");
+
+    // With nothing else, nothing is imported: a failure.
+    fs::remove_file(package.join("src/main.rs")).unwrap();
+    let out = rim(&["import", path_str(&package), "--out", path_str(&dir.join("lib_only"))]);
+    assert!(!out.status.success());
+    assert!(stdout(&out).contains("1 file(s), 0 item(s)"), "{}", stdout(&out));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn import_writes_one_file_next_to_the_rust() {
     let dir = scratch("import-file");

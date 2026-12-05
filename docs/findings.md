@@ -23,11 +23,11 @@ order of importance.
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
-| [I: rim import](#i-rim-import) | 7 | 6 | 1 |
+| [I: rim import](#i-rim-import) | 7 | 7 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 4 | 4 | 0 |
-| **All** | **96** | **95** | **1** |
+| **All** | **96** | **96** | **0** |
 
 ## S: wrong without a word, or loses files
 
@@ -913,7 +913,7 @@ crossbeam `atomic_cell.rs:69`, paste `tests/test_doc.rs:28`).
 
 ### I7. `rim import` says nothing of a target outside `src`
 
-- [ ] open
+- [x] fixed: *Report a target that rim import leaves as Rust because of where it is*
 
 *(Found in the second round, importing fnv 1.0.7.)*
 

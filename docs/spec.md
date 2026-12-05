@@ -1139,7 +1139,9 @@ For a package or a workspace, `--out` names a directory that does not exist
 yet, outside the package. For a single file, a `.rim` file that is already
 there is not written over. The whole project is copied there and the Rust sources of every package
 (`src`, `tests`, `examples`, `benches`, `build.rs`) are replaced by `.rim`
-files. The original is not touched. Comments and doc comments keep their
+files. A target that the manifest puts elsewhere, such as `lib.rs` at the
+root of the package, stays Rust, and the report says so. The original is
+not touched. Comments and doc comments keep their
 places, and the result is formatted as `rim fmt` would.
 
 **The import is checked, item by item.** Before anything is written, each
