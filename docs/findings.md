@@ -18,16 +18,16 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 12 | 12 | 0 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 14 | 12 | 2 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
 | [I: rim import](#i-rim-import) | 6 | 6 | 0 |
-| [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 6 | 0 |
+| [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 6 | 1 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 3 | 0 |
-| **All** | **91** | **91** | **0** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 4 | 3 | 1 |
+| **All** | **95** | **91** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -212,6 +212,43 @@ line 774) only looks in `src`, `tests`, `examples` and `benches`.
 Attributes there are rejected with an error (spec 13), but a `///` above a
 nested `impl` disappears without one. Cause: `parser/item.rs` around line
 392 checks only `Meta::Attr`.
+
+### S13. `a && b` is `a & &b`, an `and` that does not stop early
+
+- [ ] open
+
+*(Noticed during the first round, written down after it.)*
+
+```
+fn first_big(v: Vec[u8]) -> bool = not v.is_empty() && big(v[0])
+```
+
+Rustim's `and` is Rust's `&&`, and `||` is an error, but `&&` is read as
+`&` and a reference: `!(v.is_empty() & &big(v[0]))`. Rust has `bool &
+&bool`, so this compiles, evaluates both sides, and panics on an empty
+vector, without a word. Where the types do not fit (`i < v.len() && v[i] >
+0`) rustc's errors are about `&` and references. A `&&` between two
+operands, with no space inside it, should be an error that says `and`.
+
+### S14. `rim eject` and `rim emit` change strings inside a macro called with braces
+
+- [ ] open
+
+*(Found after the first round, checking a note about trailing spaces from I5.)*
+
+```
+let s: &str = id! {
+  "a   
+b  "
+}
+```
+
+`rim run` builds the string as written, `"a   \nb  "`. `rim eject` writes
+`"a\n    b  "`: the program it leaves behind prints something else. The
+generated Rust goes through rustfmt (`prettify` in `project.rs`), and
+rustfmt 1.8 trims the end of a line inside a string and indents the next
+when the string is in a macro called with `{ }`, on one line or several.
+`rim emit` shows the same changed text.
 
 ## C: valid Rustim, Rust that does not compile
 
@@ -918,6 +955,16 @@ That is a method call on an array. Spec 7 writes `([u8])::len(x)`.
 
 `|x| |y| x + y` becomes `x => |y| x + y`, and `!!x` becomes `!not x`.
 
+### P7. `use crate::...` becomes `use crate....`
+
+- [ ] open
+
+*(Found while fixing T25.)*
+
+E0583's note, "import it with `use crate::...` instead", is respelled
+"`use crate....`", which reads as four dots. The `...` there stands for the
+rest of the path.
+
 ## F: rim fmt
 
 ### F1. Not idempotent on deeply nested calls
@@ -981,3 +1028,13 @@ indented block (`loop`, `async move`, `b: do`), followed by its clauses on
 a line of its own; tree-sitter fails on the whole file. The external
 scanner does not go back into the brackets after the block's lines.
 `crates/rustim/tests/golden.rs` holds these cases instead of a golden file.
+
+### E4. The playground's recovery from a panic is not tested
+
+- [ ] open
+
+*(Found while fixing B4.)*
+
+B4 made `website/rustim.js` answer a trap in the compiler with an error,
+and send the calls after it to a fresh instance of the module. That was
+checked once by hand in Node and has no test, so nothing keeps it working.
