@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 14 | 12 | 2 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 14 | 13 | 1 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 6 | 1 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 4 | 3 | 1 |
-| **All** | **95** | **91** | **4** |
+| **All** | **95** | **92** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -215,7 +215,7 @@ nested `impl` disappears without one. Cause: `parser/item.rs` around line
 
 ### S13. `a && b` is `a & &b`, an `and` that does not stop early
 
-- [ ] open
+- [x] fixed: *Make Rust's && and || between operands an error that says and and or*
 
 *(Noticed during the first round, written down after it.)*
 

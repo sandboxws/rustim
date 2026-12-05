@@ -585,3 +585,21 @@ fn a_type_macro_takes_braces() {
     let err = rustim::compile("fn f(v: Vec[Token![,]])\n  g(v)\n").err().expect("an error");
     assert_eq!(err.message, "a macro that stands for a type takes its tokens in braces, as in `Token! { , }`");
 }
+
+/// Rust's `&&` and `||` are `and` and `or` in Rustim. `&&` between two
+/// operands is not `&` and a reference, which Rust takes for `bool` and
+/// evaluates both sides of: it is an error, as `||` is.
+#[test]
+fn rust_and_and_or_between_operands_are_errors() {
+    let (msg, line, col) = error("fn first_big(v: Vec[u8]) -> bool = not v.is_empty() && big(v[0])\n");
+    assert!(msg.contains("`&&` is not an operator of Rustim: write `and`"), "{msg}");
+    assert_eq!((line, col), (1, 53));
+    let (msg, _, _) = error("fn f(a: bool, b: bool) -> bool = a || b\n");
+    assert!(msg.contains("`||` is not an operator of Rustim: write `or`"), "{msg}");
+    let (msg, _, _) = error("fn f(a: bool, b: bool) -> bool = a &&b\n");
+    assert!(msg.contains("write `and`"), "{msg}");
+    // With a space, `&` and a reference; in front of a value, two references.
+    let rust = rustim::compile("fn f(a: u8, b: u8) -> u8\n  let x = &&a\n  a & &b + **x\n").unwrap().rust;
+    assert!(rust.contains("let x = &&a;"), "{rust}");
+    assert!(rust.contains("a & &b + **x"), "{rust}");
+}

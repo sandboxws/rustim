@@ -595,6 +595,10 @@ Changed:
 `not` binds looser than comparison and tighter than `and`: `not a < b` is
 `!(a < b)`.
 
+Rust's `&&` and `||` between two operands are errors that say `and` and
+`or`. `a & &b`, with a space, is `&` and a reference, and `&&x` is a
+reference to a reference, as in Rust.
+
 A path can start at a type in parentheses. `(T as Trait)` names `T` seen as
 the trait, and `(T)` alone is for a type that is not a name, such as a slice.
 After the parentheses `::` is always a path, and `.` is too when `T` is a

@@ -308,6 +308,21 @@ impl Parser {
                 break;
             }
             let op_span = self.bump().span;
+            // Rust's `&&` and `||` are `and` and `or`. `&&` would otherwise
+            // be `&` and a reference, which Rust takes for `bool` and
+            // evaluates both sides of.
+            if matches!(op, "&" | "|") && self.at(op) && self.span().start == op_span.end {
+                let word = if op == "&" { "and" } else { "or" };
+                let diag = Diag::new(
+                    format!("`{op}{op}` is not an operator of Rustim: write `{word}`"),
+                    Span::new(op_span.start, op_span.end + 1),
+                );
+                return Err(if op == "&" {
+                    diag.with_help("for `&` and a reference, put a space between them: `a & &b`")
+                } else {
+                    diag
+                });
+            }
             if op == "as" {
                 let ty = self.ty_prefix()?;
                 lhs = self.mk(ExprKind::Cast { expr: Box::new(lhs), ty }, start);
