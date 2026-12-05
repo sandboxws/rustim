@@ -23,11 +23,11 @@ order of importance.
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
-| [I: rim import](#i-rim-import) | 6 | 6 | 0 |
+| [I: rim import](#i-rim-import) | 7 | 6 | 1 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 4 | 4 | 0 |
-| **All** | **95** | **95** | **0** |
+| **All** | **96** | **95** | **1** |
 
 ## S: wrong without a word, or loses files
 
@@ -910,6 +910,18 @@ as Rustim: a closure called where it is written (`(|| -> R { .. })()`), a
 (printed as the macro), a binding used inside `move ||` read as a module,
 and printer output that does not parse (async-trait `src/expand.rs:164`,
 crossbeam `atomic_cell.rs:69`, paste `tests/test_doc.rs:28`).
+
+### I7. `rim import` says nothing of a target outside `src`
+
+- [ ] open
+
+*(Found in the second round, importing fnv 1.0.7.)*
+
+fnv's manifest has `[lib] path = "lib.rs"`. `rim` reads `.rim` files only
+in `src`, `tests`, `examples` and `benches` (spec 12), so `lib.rs` rightly
+stays Rust, but the import does not say so: "0 file(s), 0 item(s) ... 0
+file(s) left as Rust", with exit status 0, as if the package had nothing to
+import.
 
 ## P: rustc's messages respelled
 
