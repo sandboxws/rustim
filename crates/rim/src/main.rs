@@ -673,7 +673,7 @@ fn publish(path: &Path, command: &str, args: &[String]) -> Result<i32, String> {
     project::stand_alone(&out)?;
     let mut cargo_args = vec![command.to_string()];
     cargo_args.extend(args.iter().cloned());
-    Ok(cargo::passthrough(&project.cwd, &cargo_args)?)
+    cargo::passthrough(&project.cwd, &cargo_args)
 }
 
 /// Choose the program to run: the one called `wanted` if there is one, and
@@ -796,7 +796,7 @@ fn run_script(file: &Path, release: bool, args: &[String]) -> Result<i32, String
     }
     let Some(result) = run_cargo(&project, &cargo_args)? else { return Ok(1) };
     let exe = pick_executable(&result, Some(&name), false)?;
-    Ok(relay::run(Command::new(&exe).args(args), &project, false)?)
+    relay::run(Command::new(&exe).args(args), &project, false)
 }
 
 /// The `.rim` files that were named, and for a directory every `.rim` file

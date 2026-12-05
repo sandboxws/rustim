@@ -705,7 +705,8 @@ impl Emitter {
 
     /// Emit a list of sibling items, then a test module for any `test` blocks.
     fn items(&mut self, items: &[Item]) {
-        let mut tests: Vec<(&String, &Block, &[Meta], Span, (usize, usize))> = Vec::new();
+        // Each test, with its name, its body and the range its comments are in.
+        let mut tests: Vec<(&Item, &String, &Block, (usize, usize))> = Vec::new();
         for (i, item) in items.iter().enumerate() {
             if let ItemKind::Test { name, body } = &item.kind {
                 // Tests are emitted after their siblings, so their comments wait too.
@@ -724,7 +725,7 @@ impl Emitter {
                         p.state = State::Held;
                     }
                 }
-                tests.push((name, body, &item.meta, item.span, (lo, hi)));
+                tests.push((item, name, body, (lo, hi)));
                 continue;
             }
             // Keep the source's grouping: `use` lines stay together.
@@ -755,7 +756,8 @@ impl Emitter {
         // the tests, which see the module through `use super::*`.
         let taken = module_names(items);
         let mut used: Vec<String> = Vec::new();
-        for (name, body, meta, span, (lo, hi)) in tests {
+        for (test, name, body, (lo, hi)) in tests {
+            let span = test.span;
             let mut fn_name = slug(name);
             if taken.contains(&fn_name) {
                 fn_name.push_str("_test");
@@ -771,7 +773,7 @@ impl Emitter {
             let start = self.out.len();
             // `@should_panic`, `@ignore`, `@cfg(...)` and doc comments, as
             // written, on the test's function.
-            self.metas(meta);
+            self.metas(&test.meta);
             self.fresh_line();
             self.w("#[test]");
             self.nl();
