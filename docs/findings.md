@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 6 | 6 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 4 | 3 | 1 |
-| **All** | **95** | **94** | **1** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 4 | 4 | 0 |
+| **All** | **95** | **95** | **0** |
 
 ## S: wrong without a word, or loses files
 
@@ -1031,7 +1031,7 @@ scanner does not go back into the brackets after the block's lines.
 
 ### E4. The playground's recovery from a panic is not tested
 
-- [ ] open
+- [x] fixed: *Test that the playground starts again after a panic in the compiler*
 
 *(Found while fixing B4.)*
 
