@@ -610,8 +610,13 @@ bool tree_sitter_rustim_external_scanner_scan(void *payload, TSLexer *lexer, con
   }
 
   // Not where the element goes on (`else`, `.method()`), or the list ends.
+  // Nor where a comprehension's clauses follow its element:
+  // `(loop\n  break x * 2\nfor x in xs)`.
   if (block_end && next.line_ended && !next.at_end) {
     if (c == ',' || c == ';' || c == ')' || c == ']' || c == '}' || next.first == '/' || continues(lexer, true, &read)) {
+      return false;
+    }
+    if (c == 'f' && starts_with_word(lexer, "for")) {
       return false;
     }
     return give(lexer, BLOCK_END);

@@ -279,8 +279,9 @@ fn a_comment_in_a_rust_block_does_not_end_it() {
 }
 
 /// In a lazy comprehension, which is a closure, what belongs to an async
-/// block, a loop or a labeled block written in it is theirs. (The
-/// tree-sitter grammar does not read these yet: finding E3.)
+/// block, a loop or a labeled block written in it is theirs. The clauses
+/// start on the line after the block, and a clause may sit deeper than
+/// the `for`: it opens no block.
 #[test]
 fn a_lazy_comprehension_leaves_its_inner_blocks_their_own() {
     let src = "\
@@ -299,6 +300,12 @@ pub fn labelled(xs: Vec[u8]) -> Vec[u8] = (b: do
     break b 1
   2
 for x in xs).collect()
+
+pub fn kept(xs: Vec[u8]) -> Vec[u8] = (match x
+  0 -> 1
+  _ -> 2
+for x in xs
+  if x > 0).collect()
 ";
     let rust = rustim::compile(src).unwrap_or_else(|d| panic!("{}", d.message)).rust;
     syn::parse_file(&rust).unwrap_or_else(|e| panic!("does not parse: {e}\n{rust}"));

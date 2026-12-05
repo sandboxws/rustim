@@ -997,12 +997,15 @@ impl<'a> Lexer<'a> {
         }
         // After a complete expression, `for` and `if` are the clauses of a
         // comprehension, `(x * x for x in xs if x > 0)`, and open no block.
+        // So is a `for` after an element that ended with a block, which is
+        // where its clauses start: `(loop\n  break x\nfor x in xs\n  if x > 0)`.
         let after_operand = match self.last_tok() {
             Some(Tok::Ident(s)) => {
                 !crate::parser::KEYWORDS.contains(&s.as_str()) || matches!(s.as_str(), "true" | "false")
             }
             Some(Tok::Num(_) | Tok::Str { .. } | Tok::Char(_)) => true,
             Some(Tok::Punct(p)) => matches!(*p, ")" | "]" | "}" | "?"),
+            Some(Tok::Dedent) => word == "for",
             _ => false,
         };
         if after_operand && matches!(word, "for" | "if") {

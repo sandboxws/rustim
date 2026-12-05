@@ -234,6 +234,43 @@ mod tests {
         assert_eq!(body.end_position().row, 4, "the block ends with its last line");
     }
 
+    /// An element of a comprehension that opens an indented block, followed
+    /// by its clauses on a line of its own: the end of the block is no comma.
+    #[test]
+    fn a_block_element_in_a_comprehension_is_read() {
+        let text = "\
+async fn fetch_one(u: u8) -> u8 = u
+
+pub fn futures(urls: Vec[u8]) -> usize = (async move
+  fetch_one(u).await
+for u in urls).count()
+
+pub fn looped(xs: Vec[u8]) -> Vec[u8] = (loop
+  break x * 2
+for x in xs).collect()
+
+pub fn labelled(xs: Vec[u8]) -> Vec[u8] = (b: do
+  if x > 1
+    break b 1
+  2
+for x in xs).collect()
+
+pub fn two(xs: Vec[u8]) -> Vec[u8] = (match x
+  0 -> 1
+  _ -> 2
+for x in xs
+  if x > 0).collect()
+";
+        let tree = parser().parse(text, None).unwrap();
+        let root = tree.root_node();
+        assert!(first_error(root).is_none(), "{}", root.to_sexp());
+        assert_eq!(root.named_child_count(), 5);
+        // The fields of a struct still take the end of a block for a comma.
+        let fields = "fn f(n: u8) -> Point = Point {\n  x: match n\n    0 -> 1\n    _ -> 2\n  y: 2 }\n";
+        let tree = parser().parse(fields, None).unwrap();
+        assert!(first_error(tree.root_node()).is_none(), "{}", tree.root_node().to_sexp());
+    }
+
     #[test]
     fn a_format_string_with_quotes_inside_is_one_string() {
         let text = "let a = f\"{lookup(\"key\")} items\"\nlet b = (\"{\", \"}\")\n";

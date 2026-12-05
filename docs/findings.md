@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 6 | 6 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 6 | 6 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 2 | 1 |
-| **All** | **91** | **90** | **1** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 3 | 3 | 0 |
+| **All** | **91** | **91** | **0** |
 
 ## S: wrong without a word, or loses files
 
@@ -964,7 +964,9 @@ Spec 3: "Rustim reserves five words that Rust does not: `then`, `and`,
 
 ### E3. The tree-sitter grammar does not read a block element in a comprehension
 
-- [ ] open
+- [x] fixed: *Read a block element of a comprehension in tree-sitter*
+  (`rim fmt` also refused one whose `if` clause had a line of its own: the
+  formatter indented it under the `for`, where the lexer took it for a block)
 
 *(Found while fixing R9.)*
 

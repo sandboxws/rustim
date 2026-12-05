@@ -757,7 +757,8 @@ let pairs = vec((a, b) for a in 0..3 for b in "xy".chars() if a > 0)
 - `if let` is a filter that also binds: `vec(n for o in options if let Some(n) = o)`.
 - A comprehension may be spread over several lines inside its brackets.
   There, `for` and `if` after a complete expression are clauses and open no
-  block.
+  block, and so is a `for` that starts the line after an element ending in
+  an indented block: `(loop`, its lines, then `for x in xs)`.
 - Without parentheses a comprehension is the only argument of its call. To
   pass others, give it its own: `zip((x for x in xs), ys)`.
 - Not allowed, with an error that says why: `?`, `.await` and `return` in

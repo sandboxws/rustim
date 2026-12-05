@@ -419,3 +419,14 @@ fn lines_with_a_macro_body_or_a_chain_in_a_head_are_wrapped() {
     );
     assert_eq!(format(&out).unwrap(), out);
 }
+
+/// A comprehension whose element ends with a block has its clauses on the
+/// lines after it, where formatting leaves the code as it was.
+#[test]
+fn the_clauses_after_a_block_element_are_formatted() {
+    let src = "pub fn kept(xs: Vec[u8]) -> Vec[u8] = (match x\n  0 -> 1\n  _ -> 2\nfor x in xs\nif x > 0).collect()\n";
+    let out = format(src).unwrap();
+    assert_eq!(out, "pub fn kept(xs: Vec[u8]) -> Vec[u8] = (match x\n  0 -> 1\n  _ -> 2\nfor x in xs\n  if x > 0).collect()\n");
+    assert_eq!(format(&out).unwrap(), out);
+    assert_eq!(rustim::compile(&out).unwrap().rust, rustim::compile(src).unwrap().rust);
+}
