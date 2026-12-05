@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 14 | 13 | 1 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 14 | 14 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 6 | 1 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 4 | 3 | 1 |
-| **All** | **95** | **92** | **3** |
+| **All** | **95** | **93** | **2** |
 
 ## S: wrong without a word, or loses files
 
@@ -232,7 +232,7 @@ operands, with no space inside it, should be an error that says `and`.
 
 ### S14. `rim eject` and `rim emit` change strings inside a macro called with braces
 
-- [ ] open
+- [x] fixed: *Keep the generated Rust when rustfmt would change a string in it*
 
 *(Found after the first round, checking a note about trailing spaces from I5.)*
 

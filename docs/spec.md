@@ -1122,7 +1122,9 @@ package is translated into `target/rim/path-deps/`.
 
 `rim eject` formats its output with rustfmt when it is installed, which keeps
 comments and blank lines where you put them. Without rustfmt the output is
-still formatted, but comments other than doc comments are lost.
+still formatted, but comments other than doc comments are lost. A file whose
+strings rustfmt would change (it does inside a macro called with braces) is
+written as it was generated.
 
 ### Importing Rust
 

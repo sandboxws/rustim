@@ -1116,3 +1116,31 @@ fn a_program_stopped_by_a_signal_says_so() {
     assert_eq!(stdout(&out), "before\n");
     assert!(stderr(&out).contains("error: aborts was stopped by signal 6 (SIGABRT)"), "{}", stderr(&out));
 }
+
+/// rustfmt changes a string inside a macro called with braces. The program
+/// that `rim eject` leaves behind prints what `rim run` prints.
+#[test]
+fn eject_keeps_a_string_inside_a_macro_called_with_braces() {
+    let dir = scratch("eject-macro-string");
+    let package = dir.join("strings");
+    fs::create_dir_all(package.join("src")).unwrap();
+    fs::write(package.join("Cargo.toml"), "[package]\nname = \"strings\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
+    fs::write(
+        package.join("src/main.rim"),
+        "rust\n  macro_rules! id { ($e:expr) => { $e } }\n\nfn main()\n  let s: &str = id! { \"a   \nb  \" }\n  println(\"[{}]\", s.replace(\" \", \".\"))\n",
+    )
+    .unwrap();
+    let run = rim(&["run", "--path", path_str(&package)]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "[a...\nb..]\n");
+
+    let out_dir = dir.join("strings_rs");
+    let out = rim(&["eject", path_str(&out_dir), "--path", path_str(&package)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let rust = fs::read_to_string(out_dir.join("src/main.rs")).unwrap();
+    assert!(rust.contains("\"a   \nb  \""), "{rust}");
+    let ejected = Command::new("cargo").args(["run", "--quiet"]).current_dir(&out_dir).output().unwrap();
+    assert!(ejected.status.success(), "{}", stderr(&ejected));
+    assert_eq!(stdout(&ejected), stdout(&run));
+    let _ = fs::remove_dir_all(&dir);
+}

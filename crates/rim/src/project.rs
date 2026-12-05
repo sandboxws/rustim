@@ -804,14 +804,37 @@ pub fn rim_files(layout: &Layout) -> Vec<PathBuf> {
 /// formatted in-process, which drops them. If neither can parse the input
 /// (a Rustim bug that rustc will then report) the text is returned as is.
 pub fn prettify(rust: &str) -> String {
-    if let Some(formatted) = rustfmt(rust) {
-        return formatted;
+    match rustfmt(rust) {
+        Some(formatted) if literals(&formatted) == literals(rust) => return formatted,
+        // rustfmt changes a string that runs over lines inside a macro
+        // called with braces, `m! { "a  \nb" }`: it trims the end of a line
+        // and indents the next. Then the Rust stays as it was written,
+        // comments and all, rather than mean something else.
+        Some(_) => return rust.to_string(),
+        None => {}
     }
     // The in-process formatter panics on the few constructs it does not know.
     match syn::parse_file(rust) {
         Ok(file) => crate::report::quietly(|| prettyplease::unparse(&file)).unwrap_or_else(|| rust.to_string()),
         Err(_) => rust.to_string(),
     }
+}
+
+/// The literals of some Rust as they are written, in order, also those
+/// inside macro calls and doc comments; `None` if it does not lex.
+fn literals(rust: &str) -> Option<Vec<String>> {
+    fn walk(tokens: proc_macro2::TokenStream, into: &mut Vec<String>) {
+        for token in tokens {
+            match token {
+                proc_macro2::TokenTree::Literal(literal) => into.push(literal.to_string()),
+                proc_macro2::TokenTree::Group(group) => walk(group.stream(), into),
+                _ => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(rust.parse().ok()?, &mut found);
+    Some(found)
 }
 
 /// How long rustfmt may take on one file. Rust as deep as a long pipe can
@@ -1618,5 +1641,20 @@ mod tests {
         let mut quick = std::process::Command::new("cat");
         quick.arg("-");
         assert_eq!(formatted_by(quick, "fn f() {}\n", Duration::from_secs(10)).as_deref(), Some("fn f() {}\n"));
+    }
+
+    /// rustfmt changes a string inside a macro called with braces. The
+    /// Rust is then kept as it was, and formatted where nothing changes.
+    #[test]
+    fn formatting_keeps_every_string_as_it_is() {
+        let rust = "fn main() {\n    let s: &str = id! { \"a   \nb  \" };\n    // kept\n}\n";
+        let out = prettify(rust);
+        assert!(out.contains("\"a   \nb  \""), "{out}");
+        assert!(out.contains("// kept"), "{out}");
+        assert_eq!(prettify("fn  f( ) {}\n"), "fn f() {}\n");
+        // What is compared: every literal, inside macro calls and doc comments too.
+        let written = literals("/// doc  \nfn f() { m! { \"a  \nb\" }; 1u8; }").unwrap();
+        assert_eq!(written, ["\" doc  \"", "\"a  \nb\"", "1u8"]);
+        assert_ne!(literals("fn f() { m! { \"a\n    b\" } }"), literals("fn f() { m! { \"a  \nb\" } }"));
     }
 }
