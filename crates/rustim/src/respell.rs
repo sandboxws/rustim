@@ -550,6 +550,9 @@ impl Writer {
             // A path from the root: `::std::mem::swap` is `::std.mem.swap`.
             "::" if !matches!(prev, Some(Ident(_) | Group(..) | Lifetime(_))) && !is_punct(prev, ">") => self.out.push_str("::"),
             "::" => self.out.push('.'),
+            // `use crate::...`, the rest of a path: `.` and three dots would
+            // read as four.
+            "..." if is_punct(prev, "::") => self.out.push('…'),
             // `#[derive(Debug)]` is `@derive(Debug)`.
             "#" => {
                 let inner = is_punct(next, "!");
@@ -822,11 +825,18 @@ mod tests {
             ("|x| move || x", "x => move () => x"),
             ("!!x", "not not x"),
             ("!*flag", "not *flag"),
+            // The rest of a path, left out.
+            ("use crate::...", "use crate.…"),
+            ("x..y", "x..y"),
         ];
         for (rust, rim) in cases {
             assert_eq!(code(rust), rim, "{rust}");
         }
         assert_eq!(message("an explicit `'_` lifetime bound"), "an explicit `'_` lifetime bound");
+        assert_eq!(
+            message("if there is a `mod gone` elsewhere in the crate already, import it with `use crate::...` instead"),
+            "if there is a `mod gone` elsewhere in the crate already, import it with `use crate.…` instead"
+        );
     }
 
     #[test]

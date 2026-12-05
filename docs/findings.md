@@ -24,10 +24,10 @@ order of importance.
 | [B: robustness](#b-robustness) | 5 | 5 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
 | [I: rim import](#i-rim-import) | 6 | 6 | 0 |
-| [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 6 | 1 |
+| [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 4 | 3 | 1 |
-| **All** | **95** | **93** | **2** |
+| **All** | **95** | **94** | **1** |
 
 ## S: wrong without a word, or loses files
 
@@ -957,7 +957,7 @@ That is a method call on an array. Spec 7 writes `([u8])::len(x)`.
 
 ### P7. `use crate::...` becomes `use crate....`
 
-- [ ] open
+- [x] fixed: *Respell the rest of a path left out as one ellipsis*
 
 *(Found while fixing T25.)*
 
