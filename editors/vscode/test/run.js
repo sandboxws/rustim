@@ -34,14 +34,15 @@ function vscode() {
   if (!launcher) {
     fail("VS Code was not found: put `code` on PATH or set VSCODE to the program");
   }
-  // <root>/bin/code, where <root> is `resources/app` or `Resources/app`.
+  // <root>/bin/code, where <root> is `Contents/Resources/app` on macOS and
+  // the directory VS Code is installed in on Windows and Linux.
   const root = path.resolve(launcher, "../..");
   const candidates =
     process.platform === "darwin"
       ? ["../../MacOS/Electron", "../../MacOS/Code"]
       : process.platform === "win32"
-        ? ["../../Code.exe"]
-        : ["../../code"];
+        ? ["Code.exe"]
+        : ["code"];
   for (const candidate of candidates) {
     const program = path.resolve(root, candidate);
     if (fs.existsSync(program)) {
