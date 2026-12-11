@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 29 | 27 | 2 |
+| [T: the rim tool](#t-the-rim-tool) | 30 | 27 | 3 |
 | [I: rim import](#i-rim-import) | 8 | 7 | 1 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
-| **All** | **103** | **100** | **3** |
+| **All** | **104** | **100** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -928,6 +928,17 @@ answers a hover, then asks at once for the definition of `shape.name()`,
 and rust-analyzer answered `null` (`lsp.rs` line 298). Alone, it passed
 twice in 4.1 s; the run that failed took 8.5 s. An answer that needs more
 of the analysis than the hover did is not waited for.
+
+### T30. A test of `rim cargo` failed once on Windows *(seen once)*
+
+- [ ] open
+
+*(Found in the third round: the first run of the release checks on Linux and natively on Windows, 2026-12-11. On Windows, in a full run of `e2e.rs`.)*
+
+`any_cargo_command_runs_on_the_project` failed where it checks that
+`rim cargo remove plain` succeeds. It passed in the three other full runs
+of `e2e.rs` that day, and alone four times; its message was not kept. Only
+the full runs have several cargo processes on one package cache at once.
 
 ## I: rim import
 
