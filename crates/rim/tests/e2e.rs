@@ -269,11 +269,15 @@ fn a_panic_is_reported_at_the_rim_line() {
     assert!(err.contains("panicked at src/main.rim:7:3:\nindex out of bounds"), "{err}");
     assert!(!err.contains("main.rs"), "{err}");
 
-    // A backtrace names the same lines, for the caller too.
+    // A backtrace names the same lines, for the caller too. Built with
+    // MSVC, it names a line and no column.
+    let at = |line: u32, column: u32| {
+        if cfg!(target_env = "msvc") { format!("  at src/main.rim:{line}\n") } else { format!("  at src/main.rim:{line}:{column}\n") }
+    };
     let err = stderr(&run("1"));
     assert!(err.contains("panics::pick\n"), "{err}");
-    assert!(err.contains("  at src/main.rim:7:3\n"), "{err}");
-    assert!(err.contains("  at src/main.rim:12:17\n"), "{err}");
+    assert!(err.contains(&at(7, 3)), "{err}");
+    assert!(err.contains(&at(12, 17)), "{err}");
     assert!(!err.contains("main.rs"), "{err}");
 }
 

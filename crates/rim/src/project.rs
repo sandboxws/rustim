@@ -176,12 +176,22 @@ impl Project {
             let dir = if dir.is_absolute() { dir.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(dir) };
             shadow.is_some() && canonical(dir).ok() == shadow
         };
-        for (name, g, in_package) in &files {
-            let (name, g) = (name.as_str(), *g);
+        // rustc, and the programs it builds, write a path with `\` on
+        // Windows: each file is looked for as it is written there too.
+        let spellings: Vec<(String, &str, &Generated, bool)> = files
+            .iter()
+            .flat_map(|(name, g, in_package)| {
+                let windows = name.replace('/', "\\");
+                let both = if windows == *name { vec![windows] } else { vec![name.clone(), windows] };
+                both.into_iter().map(move |spelling| (spelling, name.as_str(), *g, *in_package))
+            })
+            .collect();
+        for (spelling, name, g, in_package) in &spellings {
+            let (name, g) = (*name, *g);
             let mut from = 0;
-            while let Some(found) = out[from..].find(name) {
+            while let Some(found) = out[from..].find(spelling.as_str()) {
                 let mut at = from + found;
-                let end = at + name.len();
+                let end = at + spelling.len();
                 from = end;
                 let before = &out[..at];
                 let prefix = &before[before.trim_end_matches(in_path).len()..];
@@ -226,20 +236,28 @@ impl Project {
                     let Some(start) = found else { continue };
                     at = start;
                 }
-                let Some((start, len)) = position_after(&out[end..]) else { continue };
-                // A position that is not in the code, such as one rustdoc
-                // counts inside a doc test, is left as it is.
-                let Some(position) = g.source_position(start, false) else { continue };
-                let mut replacement = format!("{}:{position}", g.display_path);
-                let mut used = len;
-                // An end position may follow: `: 3:16`.
-                if let Some(rest) = out[end + len..].strip_prefix(": ")
-                    && let Some((stop, stop_len)) = position_after(&format!(":{rest}"))
-                    && let Some(position) = g.source_position(stop, true)
-                {
-                    replacement.push_str(&format!(": {position}"));
-                    used += 1 + stop_len;
-                }
+                let (replacement, used) = if let Some((start, len)) = position_after(&out[end..]) {
+                    // A position that is not in the code, such as one rustdoc
+                    // counts inside a doc test, is left as it is.
+                    let Some(position) = g.source_position(start, false) else { continue };
+                    let mut replacement = format!("{}:{position}", g.display_path);
+                    let mut used = len;
+                    // An end position may follow: `: 3:16`.
+                    if let Some(rest) = out[end + len..].strip_prefix(": ")
+                        && let Some((stop, stop_len)) = position_after(&format!(":{rest}"))
+                        && let Some(position) = g.source_position(stop, true)
+                    {
+                        replacement.push_str(&format!(": {position}"));
+                        used += 1 + stop_len;
+                    }
+                    (replacement, used)
+                } else if let Some((line, len)) = line_after(&out[end..]) {
+                    // A backtrace built with MSVC names a line and no column.
+                    let Some(line) = g.source_line(line) else { continue };
+                    (format!("{}:{line}", g.display_path), len)
+                } else {
+                    continue;
+                };
                 out.replace_range(at..end + used, &replacement);
                 from = at + replacement.len();
             }
@@ -285,6 +303,14 @@ fn position_after(text: &str) -> Option<((usize, usize), usize)> {
     Some((position, 2 + line_len + column_len))
 }
 
+/// The line at the start of `text`, `:14`, as a position with no column
+/// is written, and the length of that.
+fn line_after(text: &str) -> Option<(usize, usize)> {
+    let rest = text.strip_prefix(':')?;
+    let len = rest.chars().take_while(char::is_ascii_digit).count();
+    Some((rest[..len].parse().ok()?, 1 + len))
+}
+
 impl Generated {
     /// Translate a line and column of the generated Rust to `line:column`
     /// in the `.rim` file. `end` says the position closes a range, which
@@ -311,6 +337,16 @@ impl Generated {
         }?;
         let (line, column) = rustim::line_col(&self.source, if end { span.end } else { span.start });
         Some(format!("{line}:{column}"))
+    }
+
+    /// Translate a line of the generated Rust, given with no column, to the
+    /// line in the `.rim` file that its first code comes from. None for a
+    /// line with no code.
+    fn source_line(&self, line: usize) -> Option<String> {
+        let text = self.rust.split_inclusive('\n').nth(line.checked_sub(1)?)?;
+        let indent = text.chars().take_while(|c| matches!(c, ' ' | '\t')).count();
+        let position = self.source_position((line, indent + 1), false)?;
+        Some(position.split_once(':')?.0.to_string())
     }
 }
 
@@ -1542,6 +1578,38 @@ mod tests {
         let one = project(vec![generated("", "t", src)]);
         assert_eq!(one.relocate(&frame("t")).lines().nth(1).unwrap().trim(), "at src/lib.rim:2:3");
         assert_eq!(one.relocate(&format!("panicked at src/lib.rs:{line}:{column}:")), "panicked at src/lib.rim:2:3:");
+    }
+
+    /// On Windows, rustc and the programs it builds write a path with `\`.
+    /// A panic, a frame of a test's backtrace, cargo's short messages and
+    /// a closure's name are mapped as they are with `/`, and shown with `/`
+    /// as the other positions are.
+    #[test]
+    fn a_path_written_with_backslashes_is_mapped() {
+        let src = "pub fn f() -> u8\n  panic(\"x\")\n";
+        let rust = rustim::compile(src).unwrap().rust;
+        let line = rust.lines().position(|l| l.contains("panic!")).unwrap() + 1;
+        let column = rust.lines().nth(line - 1).unwrap().find("panic!").unwrap() + 1;
+        let one = project(vec![generated("", "t", src)]);
+        let cases = [
+            (format!("panicked at src\\lib.rs:{line}:{column}:"), "panicked at src/lib.rim:2:3:".to_string()),
+            (format!("   2: t::f\n             at .\\src\\lib.rs:{line}:{column}\n"), "   2: t::f\n             at src/lib.rim:2:3\n".to_string()),
+            (format!("src\\lib.rs:{line}:{column}: warning: x"), "src/lib.rim:2:3: warning: x".to_string()),
+            (format!("found closure `{{closure@src\\lib.rs:{line}:{column}}}`"), "found closure `{closure@src/lib.rim:2:3}`".to_string()),
+            // A backtrace built with MSVC names a line and no column.
+            (format!("   2: t::f\n             at .\\src\\lib.rs:{line}\n"), "   2: t::f\n             at src/lib.rim:2\n".to_string()),
+        ];
+        for (text, want) in cases {
+            assert_eq!(one.relocate(&text), want);
+        }
+        // A line with no code, such as a comment, is left as it is.
+        let commented = project(vec![generated("", "t", "pub fn f() -> u8\n  // Why.\n  panic(\"x\")\n")]);
+        let comment = commented.files[0].rust.lines().position(|l| l.trim() == "// Why.").unwrap() + 1;
+        let text = format!("   2: t::f\n             at .\\src\\lib.rs:{comment}\n");
+        assert_eq!(commented.relocate(&text), text);
+        // In a workspace, a package's file is named from the shadow root.
+        let two = project(vec![generated("crates/a", "a", src), generated("crates/b", "b", src)]);
+        assert_eq!(two.relocate(&format!("panicked at crates\\b\\src\\lib.rs:{line}:{column}:")), "panicked at crates/b/src/lib.rim:2:3:");
     }
 
     /// Windows gives a canonical path as `\\?\C:\...`, which as text with

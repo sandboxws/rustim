@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 29 | 26 | 3 |
+| [T: the rim tool](#t-the-rim-tool) | 29 | 27 | 2 |
 | [I: rim import](#i-rim-import) | 8 | 7 | 1 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
-| **All** | **103** | **99** | **4** |
+| **All** | **103** | **100** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -876,7 +876,9 @@ E0601's label says "consider adding a `main` function to `src/main.rs`".
 
 ### T27. On Windows, positions written with `\` are not mapped to the `.rim` files
 
-- [ ] open
+- [x] fixed: *Map the positions Windows writes, with `\` and with no column, to the .rim files*
+  (a backtrace built with MSVC names a line and no column, so its frames
+  were left as Rust too; they now name the line of the `.rim` file)
 
 *(Found in the third round: the first run of the release checks on Linux and natively on Windows, 2026-12-11. Four tests of `e2e.rs` fail.)*
 

@@ -1332,7 +1332,10 @@ index out of bounds: the len is 3 but the index is 7
 
 This too is a rewriting of text, of what the program writes to standard
 error (and, for tests, of what the test runner prints). A position in a
-generated file is recognised by the file's name followed by `:line:column`.
+generated file is recognised by the file's name, written with `/` or, as on
+Windows, with `\`, followed by `:line:column`. A backtrace built with MSVC
+names a line and no column; such a `:line` becomes the line of the `.rim`
+file that the first code on that line of Rust comes from.
 
 ## 13. Limits
 
