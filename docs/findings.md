@@ -21,13 +21,13 @@ order of importance.
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 14 | 14 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
-| [B: robustness](#b-robustness) | 5 | 5 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 26 | 26 | 0 |
-| [I: rim import](#i-rim-import) | 7 | 7 | 0 |
+| [B: robustness](#b-robustness) | 6 | 5 | 1 |
+| [T: the rim tool](#t-the-rim-tool) | 29 | 26 | 3 |
+| [I: rim import](#i-rim-import) | 8 | 7 | 1 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 4 | 4 | 0 |
-| **All** | **96** | **96** | **0** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
+| **All** | **103** | **98** | **5** |
 
 ## S: wrong without a word, or loses files
 
@@ -639,6 +639,25 @@ caught (`project.rs` around line 593) but its message is still printed; the
 output is right and the exit is 0. `rim emit file | (exit 0)` panics with
 "failed printing to stdout: Broken pipe".
 
+### B6. A character that is not ASCII in an attribute panics the compiler
+
+- [ ] open
+
+*(Found in the third round: the first run of the release checks on Linux and natively on Windows, 2026-12-11. The fuzz test at `RIM_FUZZ=300000`, seed 0x5EED, fails on five cases.)*
+
+```
+@de名rive(Debug, Clone, Copy)
+pub struct Vec2
+  pub x: f64
+```
+
+`rim emit` panics: "start byte index 3 is not a char boundary; it is
+inside '名'". So does any attribute with such a character outside a
+string: `@derive(😀ebug)`, `@serde(rename_allé = "camelCase")`. Cause:
+`rim_paths_to_rs` in `emit.rs` (around line 344) walks the attribute's
+bytes, and at each one slices the text to look for `path`. It came with
+`c87c738`, after the last commit CI tested.
+
 ## T: the rim tool
 
 ### T1. `rim test` and `rim bench` print each diagnostic two or three times
@@ -855,6 +874,59 @@ E0601's label says "consider adding a `main` function to `src/main.rs`".
   deleted from the project would stay in the shadow copy.
 - `code as u8` truncates exit codes.
 
+### T27. On Windows, positions written with `\` are not mapped to the `.rim` files
+
+- [ ] open
+
+*(Found in the third round: the first run of the release checks on Linux and natively on Windows, 2026-12-11. Four tests of `e2e.rs` fail.)*
+
+rustc and the programs it builds name files with `\` on Windows, and `rim`
+looks for them written with `/`. What is left in Rust's terms:
+
+- a panic's location, from `rim run` and `rim test`: `panicked at
+  src\main.rs:5:5` (`a_panic_is_reported_at_the_rim_line`,
+  `a_failing_test_is_reported_at_the_rim_line`);
+- the positions of `rim cargo build --message-format=short`:
+  `src\lib.rs:2:9: warning: unused variable`
+  (`rim_cargo_build_takes_a_message_format`);
+- a closure in a message: `{closure@src\main.rs:37:13: 37:21}`
+  (`rustc_messages_are_shown_in_rustim_spelling`). The `-->` lines of the
+  same messages are mapped.
+
+Cause: `relocate` in `project.rs` (around line 156) looks for each
+generated file by the name `path_text` gives it, with `/`; all three go
+through it (`relay.rs` line 75, `report.rs` line 152). T26 was fixed
+without running on Windows.
+
+### T28. The tests of the language server fail on Windows
+
+- [ ] open
+
+*(Found in the third round: the first run of the release checks on Linux and natively on Windows, 2026-12-11. Four of the five tests of `lsp.rs` fail.)*
+
+`a_single_file_program_is_read_as_one` and
+`errors_formatting_and_the_outline` wait 180 s for diagnostics that never
+come; `hover_definition_references_and_completion` and
+`rename_hints_signatures_imports_and_a_changed_manifest` end with
+"rust-analyzer never answered". The URIs the tests send are not URIs:
+`uri()` in `crates/rim/tests/lsp.rs` (line 42) writes `file://` and the
+path as it is, `file://C:\Users\...\hello.rim`, or `file://\\?\C:\...`
+for a canonicalized one. The server may be right: VS Code on the same
+machine, in the extension's test, gets its diagnostics, formatting,
+outline and rust-analyzer's hover.
+
+### T29. A test of rust-analyzer's answers fails when the machine is busy *(seen once)*
+
+- [ ] open
+
+*(Found in the third round: the first run of the release checks on Linux and natively on Windows, 2026-12-11. On Linux, while another project compiled on the same machine.)*
+
+`hover_definition_references_and_completion` waits until rust-analyzer
+answers a hover, then asks at once for the definition of `shape.name()`,
+and rust-analyzer answered `null` (`lsp.rs` line 298). Alone, it passed
+twice in 4.1 s; the run that failed took 8.5 s. An answer that needs more
+of the analysis than the hover did is not waited for.
+
 ## I: rim import
 
 ### I1. One doc comment with a trailing space inside a macro call leaves the whole file as Rust
@@ -922,6 +994,16 @@ in `src`, `tests`, `examples` and `benches` (spec 12), so `lib.rs` rightly
 stays Rust, but the import does not say so: "0 file(s), 0 item(s) ... 0
 file(s) left as Rust", with exit status 0, as if the package had nothing to
 import.
+
+### I8. `rim import` names the files it wrote with `\` on Windows
+
+- [ ] open
+
+*(Found in the third round: the first run of the release checks on Linux and natively on Windows, 2026-12-11. Two tests of `e2e.rs` fail.)*
+
+The report says `imported src\lib.rim` and `left as Rust lib.rs: ...`,
+where the tests expect `/`, as `rim` writes the positions in messages.
+Cause: `shown.display()` in `main.rs` (lines 425 and 432).
 
 ## P: rustc's messages respelled
 
@@ -1050,3 +1132,23 @@ scanner does not go back into the brackets after the block's lines.
 B4 made `website/rustim.js` answer a trap in the compiler with an error,
 and send the calls after it to a fresh instance of the module. That was
 checked once by hand in Node and has no test, so nothing keeps it working.
+
+### E5. The generated parser names version 0.1.0
+
+- [x] fixed: *The generated parser names version 1.0.0, as tree-sitter.json does*
+
+*(Found in the third round: the first run of the release checks on Linux and natively on Windows, 2026-12-11. `just tree-sitter`, where the tree-sitter CLI runs.)*
+
+`tree-sitter generate` writes the language's version into `src/parser.c`
+from `tree-sitter.json`, which says 1.0.0; the committed `parser.c` said
+0.1.0, so the check that `src/` is what `grammar.js` generates failed.
+
+### E6. The VS Code extension's test does not find VS Code on Windows or Linux
+
+- [x] fixed: *The VS Code test finds VS Code on Windows and Linux from the code command*
+
+*(Found in the third round: the first run of the release checks on Linux and natively on Windows, 2026-12-11. The VS Code test, on Windows.)*
+
+`test/run.js` looked for the program two directories above the one
+`bin/code` is in, which is right on macOS only. CI set `VSCODE` on Linux
+and never ran the test on Windows.
