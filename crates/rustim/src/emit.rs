@@ -341,7 +341,8 @@ fn rim_paths_to_rs(text: &str) -> String {
             i += 1;
             continue;
         }
-        if text[i..].starts_with("path") && (i == 0 || !ident(b[i - 1])) {
+        // Bytes, not text: `i` may be inside a character that is not ASCII.
+        if b[i..].starts_with(b"path") && (i == 0 || !ident(b[i - 1])) {
             let mut j = i + 4;
             let skip = |j: &mut usize| while *j < b.len() && b[*j].is_ascii_whitespace() { *j += 1 };
             skip(&mut j);

@@ -21,13 +21,13 @@ order of importance.
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 14 | 14 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
-| [B: robustness](#b-robustness) | 6 | 5 | 1 |
+| [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 29 | 26 | 3 |
 | [I: rim import](#i-rim-import) | 8 | 7 | 1 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
-| **All** | **103** | **98** | **5** |
+| **All** | **103** | **99** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -641,7 +641,7 @@ output is right and the exit is 0. `rim emit file | (exit 0)` panics with
 
 ### B6. A character that is not ASCII in an attribute panics the compiler
 
-- [ ] open
+- [x] fixed: *Emit an attribute with a character that is not ASCII instead of panicking*
 
 *(Found in the third round: the first run of the release checks on Linux and natively on Windows, 2026-12-11. The fuzz test at `RIM_FUZZ=300000`, seed 0x5EED, fails on five cases.)*
 

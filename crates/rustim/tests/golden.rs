@@ -356,6 +356,10 @@ fn a_module_path_names_the_generated_file() {
         // Not a path: words in a string, another key.
         ("@doc = \"see path = \\\"x.rim\\\"\"\nfn f()\n  ()\n", "x.rim"),
         ("@cfg_attr(unix, mypath = \"x.rim\")\nfn f()\n  ()\n", "x.rim"),
+        // Characters that are not ASCII, outside a string: before a path,
+        // and in an attribute with none.
+        ("@cfg_attr(unix, größe, path = \"q.rim\")\nmod q\n", "path = \"q.rs\""),
+        ("@derive(Débug)\nstruct S\n  x: u8\n", "#[derive(Débug)]"),
     ] {
         let out = rustim::compile(src).unwrap_or_else(|d| panic!("{src}: {}", d.message)).rust;
         assert!(out.contains(rust), "{src}\n{out}");
