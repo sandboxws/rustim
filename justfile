@@ -1,0 +1,82 @@
+# Rustim's tasks.
+#
+#   just                 list the recipes
+#   just ci              the checks of a release on Linux, in order
+#   just test -p rustim --test golden
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# The Rust that tests and lints: what CI's RUST was. Each release of Rust
+# brings new clippy lints, so this moves on purpose. Exported, so that it
+# also picks the cargo, rustfmt and rust-analyzer the tests start
+# themselves, in directories of their own.
+export RUSTUP_TOOLCHAIN := env("RUSTIM_RUST", "1.100")
+
+_default:
+    @just --list --unsorted
+
+# Build the workspace.
+[group('dev')]
+build:
+    cargo build --workspace
+
+# Run the tests: every one, or what the arguments name, e.g. `just test -p rustim --test golden`.
+[group('dev')]
+[positional-arguments]
+test *args:
+    if [ $# -eq 0 ]; then cargo test --workspace --no-fail-fast; else cargo test "$@"; fi
+
+# Clippy on the whole workspace, where a warning fails.
+[group('dev')]
+clippy:
+    cargo clippy --workspace --all-targets -- -D warnings
+
+# The oldest Rust that builds the compiler and the tool: `rust-version` in Cargo.toml.
+[group('dev')]
+msrv:
+    cargo +1.88 check -p rustim -p rustim-cli --all-targets
+
+# The speed test, which means something only when optimized: 100,000 lines in under a second.
+[group('dev')]
+speed:
+    cargo test --release -p rustim --test speed -- --nocapture
+
+# The fuzz test, at `n` damaged files; a case that fails is written to target/fuzz/.
+[group('dev')]
+fuzz n="300000":
+    RIM_FUZZ={{ n }} cargo test --release -p rustim --test fuzz
+
+# The playground: its compiler built for WebAssembly, and its tests.
+[group('dev')]
+website:
+    website/build.sh
+    node tests/playground.mjs
+
+# The tree-sitter grammar: its parser is what grammar.js generates, and its corpus and highlighting tests pass.
+[group('dev')]
+tree-sitter:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd editors/tree-sitter-rustim
+    before=$(mktemp -d)
+    trap '/bin/rm -rf "$before"' EXIT
+    cp -R src "$before/src"
+    npx --yes tree-sitter-cli@0.26.3 generate
+    if ! diff -r "$before/src" src > /dev/null; then
+        echo "editors/tree-sitter-rustim/src was not what grammar.js generates. It is now: read the diff." >&2
+        exit 1
+    fi
+    npx --yes tree-sitter-cli@0.26.3 test
+
+# The VS Code extension, in a real VS Code.
+[group('dev')]
+vscode:
+    cargo build -p rustim-cli
+    cd editors/vscode && npm ci && npm test
+
+# What CI ran on Linux, in order: the tests, clippy, the MSRV, the playground, speed and fuzz, the grammar.
+[group('dev')]
+ci: test clippy msrv website speed fuzz tree-sitter
+
+# Recipes for one's own machines, kept out of git.
+import? 'local.just'

@@ -6,3 +6,5 @@ editors/zed/grammars/
 editors/zed/*.wasm
 # Built by website/build.sh.
 website/rustim.wasm
+# Recipes for one's own machines: see the end of the justfile.
+local.just
