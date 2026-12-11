@@ -31,10 +31,12 @@ marketplace link to it.
    `cargo test -p rustim-cli --test release` checks that all of these
    agree, and that each package has the `LICENSE`. Commit.
 2. **Check.**
-   - CI is green on `main`: it runs the tests on Linux, macOS and Windows.
-   - `cargo test --workspace` and
-     `cargo clippy --workspace --all-targets -- -D warnings`, and the
-     optimized speed and fuzz tests of the README.
+   - On Linux, `just ci` passes: the tests, clippy, the oldest Rust the
+     `rust-version` names, the playground, the optimized speed and fuzz
+     tests of the README, and the tree-sitter grammar's tests. On Windows,
+     `just test`, `just clippy` and `just vscode` pass. (The CI workflow
+     that ran these is in `.github/workflows-disabled`.)
+   - On a Mac, `just test` passes.
    - `cargo package -p rustim -p rustim-cli` builds both crates from their
      packages alone, as crates.io will.
    - `cargo test -p rustim-cli --test release -- --include-ignored` checks
