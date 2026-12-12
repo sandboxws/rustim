@@ -9,7 +9,10 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # The Rust that tests and lints: what CI's RUST was. Each release of Rust
 # brings new clippy lints, so this moves on purpose. Exported, so that it
 # also picks the cargo, rustfmt and rust-analyzer the tests start
-# themselves, in directories of their own.
+# themselves, in directories of their own. It needs them all:
+# `rustup toolchain install 1.100 --component clippy,rustfmt,rust-analyzer`.
+# Without rustfmt, generated Rust is formatted in-process, which drops
+# comments, and tests of `rim eject` and of that formatting fail.
 export RUSTUP_TOOLCHAIN := env("RUSTIM_RUST", "1.100")
 
 _default:

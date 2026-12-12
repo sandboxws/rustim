@@ -36,7 +36,8 @@ marketplace link to it.
      tests of the README, and the tree-sitter grammar's tests. On Windows,
      `just test`, `just clippy` and `just vscode` pass. (The CI workflow
      that ran these is in `.github/workflows-disabled`.)
-   - On a Mac, `just test` passes.
+   - On a Mac, `just test` passes, with the components of Rust that the
+     `justfile` names.
    - `cargo package -p rustim -p rustim-cli` builds both crates from their
      packages alone, as crates.io will.
    - `cargo test -p rustim-cli --test release -- --include-ignored` checks
