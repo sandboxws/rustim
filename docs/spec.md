@@ -1019,7 +1019,8 @@ cargo there. In the copy every `.rim` file in `src`, `tests`, `examples` and
 `benches` is translated, as is `build.rim`. Rust files in those directories
 are copied, and everything else in the package (data files, a README) is
 linked, so `include_str!("../data/words.txt")` and build scripts find what
-they expect. A package inside `tests` or `examples` (a fixture that the tests
+they expect. A `.rim` file that the code reads as text, by a literal path
+in `include_str!` or `include_bytes!`, is copied as well as translated. A package inside `tests` or `examples` (a fixture that the tests
 build) is linked as it is. `Cargo.lock` is kept in the project directory.
 
 ### Editions

@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 34 | 30 | 4 |
+| [T: the rim tool](#t-the-rim-tool) | 34 | 31 | 3 |
 | [I: rim import](#i-rim-import) | 9 | 8 | 1 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
-| **All** | **110** | **105** | **5** |
+| **All** | **110** | **106** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1002,7 +1002,7 @@ have changed.
 
 ### T33. A `.rim` file that the code reads as text is not in the shadow copy
 
-- [ ] open
+- [x] fixed: *Carry a .rim file that the code reads as text into the shadow copy*
 
 *(Found in the fourth round: porting strsim 0.11.1 and heck 0.5.0 to Rustim, 2026-12-12. Building this workspace with the two ports in place of the crates.)*
 

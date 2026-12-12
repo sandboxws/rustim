@@ -935,6 +935,31 @@ fn files_beside_the_members_of_a_workspace_are_carried_over() {
     assert!(build.status.success(), "{}", stderr(&build));
 }
 
+/// A `.rim` file in the sources that the program reads as text, as a
+/// playground reads its samples, is there to read in the build and the
+/// eject, beside the Rust made from it.
+#[test]
+fn a_rim_file_read_as_text_is_carried_over() {
+    let dir = scratch("rim-read-as-text");
+    fs::create_dir_all(dir.join("src/samples")).unwrap();
+    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"reads_rim\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
+    fs::write(dir.join("src/samples/hello.rim"), "fn hello() = println(\"hi\")\n").unwrap();
+    fs::write(
+        dir.join("src/main.rim"),
+        "fn main()\n  let text = include_str!(\"samples/hello.rim\")\n  print(\"{text}\")\n",
+    )
+    .unwrap();
+    let out = rim(&["run", "--path", path_str(&dir)]);
+    assert_eq!(stdout(&out), "fn hello() = println(\"hi\")\n", "{}", stderr(&out));
+
+    let out_dir = dir.with_file_name(format!("{}-ejected", dir.file_name().unwrap().to_string_lossy()));
+    let _ = fs::remove_dir_all(&out_dir);
+    let out = rim(&["eject", path_str(&out_dir), "--path", path_str(&dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let run = Command::new("cargo").args(["run", "--quiet"]).current_dir(&out_dir).output().unwrap();
+    assert_eq!(stdout(&run), "fn hello() = println(\"hi\")\n", "{}", stderr(&run));
+}
+
 /// A path dependency on Rust that is not part of the project is named from
 /// where the ejected package is, not by its full path.
 #[test]

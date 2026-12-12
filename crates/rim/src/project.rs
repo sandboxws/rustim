@@ -901,6 +901,36 @@ fn literals(rust: &str) -> Option<Vec<String>> {
     Some(found)
 }
 
+/// The paths that some Rust reads with `include_str!` or `include_bytes!`,
+/// where the path is one literal.
+fn included_paths(rust: &str) -> Vec<String> {
+    fn walk(tokens: proc_macro2::TokenStream, into: &mut Vec<String>) {
+        use proc_macro2::TokenTree;
+        let tokens: Vec<TokenTree> = tokens.into_iter().collect();
+        for (i, token) in tokens.iter().enumerate() {
+            match token {
+                TokenTree::Ident(name) if name == "include_str" || name == "include_bytes" => {
+                    let (Some(TokenTree::Punct(bang)), Some(TokenTree::Group(args))) = (tokens.get(i + 1), tokens.get(i + 2)) else { continue };
+                    let args: Vec<TokenTree> = args.stream().into_iter().collect();
+                    if bang.as_char() == '!'
+                        && let [TokenTree::Literal(path)] = &args[..]
+                        && let Ok(path) = syn::parse_str::<syn::LitStr>(&path.to_string())
+                    {
+                        into.push(path.value());
+                    }
+                }
+                TokenTree::Group(group) => walk(group.stream(), into),
+                _ => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    if let Ok(tokens) = rust.parse() {
+        walk(tokens, &mut found);
+    }
+    found
+}
+
 /// How long rustfmt may take on one file. Rust as deep as a long pipe can
 /// take it minutes; past this the in-process formatter does the work.
 const RUSTFMT_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -1053,6 +1083,8 @@ fn sources(
         }
     }
 
+    // The Rust of the package, by where it is, to find the files it reads.
+    let mut rust_files: Vec<(PathBuf, String)> = Vec::new();
     for path in &found {
         let rel = path.strip_prefix(&unit.dir).unwrap().to_path_buf();
         let display = path_text(&relative(&layout.root, path));
@@ -1062,6 +1094,11 @@ fn sources(
                 Ok(bytes) => {
                     if let Err(e) = write_if_changed(&unit_shadow.join(&rel), &bytes) {
                         failures.push(e);
+                    }
+                    if path.extension().and_then(|e| e.to_str()) == Some("rs")
+                        && let Ok(text) = String::from_utf8(bytes)
+                    {
+                        rust_files.push((rel.clone(), text));
                     }
                     expected.insert(rel);
                 }
@@ -1088,6 +1125,7 @@ fn sources(
                     failures.push(e);
                 }
                 let rust = text;
+                rust_files.push((rs_rel.clone(), rust.clone()));
                 expected.insert(rs_rel.clone());
                 files.push(Generated {
                     rs_rel: unit.shadow_rel.join(rs_rel),
@@ -1103,6 +1141,30 @@ fn sources(
             Err(diag) => {
                 on_syntax_error(path, &display, &source, &diag);
                 failures.push(format!("{display} has a syntax error"));
+            }
+        }
+    }
+
+    // A `.rim` file that the Rust reads as data, `include_str!("x.rim")`, is
+    // carried over as it is, next to the Rust made from it.
+    for (rel, rust) in &rust_files {
+        for included in included_paths(rust) {
+            let target = normalize(&rel.parent().unwrap_or(Path::new("")).join(&included));
+            let source = unit.dir.join(&target);
+            if Path::new(&included).is_absolute() || expected.contains(&target) || !found.contains(&source) {
+                continue;
+            }
+            if source.extension().and_then(|e| e.to_str()) != Some("rim") {
+                continue;
+            }
+            match fs::read(&source) {
+                Ok(bytes) => {
+                    if let Err(e) = write_if_changed(&unit_shadow.join(&target), &bytes) {
+                        failures.push(e);
+                    }
+                    expected.insert(target);
+                }
+                Err(e) => failures.push(format!("cannot read {}: {e}", path_text(&relative(&layout.root, &source)))),
             }
         }
     }
@@ -1554,6 +1616,19 @@ mod tests {
     fn project(files: Vec<Generated>) -> Project {
         let shadow = std::env::temp_dir().join("rim-no-such-shadow");
         Project { root: PathBuf::new(), cwd: shadow.clone(), shadow, package: None, files, own_harness: false }
+    }
+
+    /// Only a path written as one literal names a file.
+    #[test]
+    fn the_files_some_rust_includes_are_found() {
+        let rust = r#"
+            /// include_str!("doc.rim") is documentation.
+            const A: &str = include_str!("a.rim");
+            fn f() -> &'static [u8] { std::include_bytes!(r"b\c.rim") }
+            mod m { const C: &str = include_str!(concat!("c", ".rim")); }
+            const D: &str = include_str!("d\x2erim");
+        "#;
+        assert_eq!(included_paths(rust), ["a.rim", r"b\c.rim", "d.rim"]);
     }
 
     /// cargo runs a test in its package's directory, from where a backtrace
