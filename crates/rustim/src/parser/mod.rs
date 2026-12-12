@@ -486,11 +486,11 @@ impl Parser {
         loop {
             match self.peek().clone() {
                 Tok::Doc { inner: true, text } => {
-                    self.bump();
+                    file.inner_spans.push(self.bump().span);
                     file.inner.push(Meta::Doc { inner: true, text });
                 }
                 Tok::Attr { inner: true, text } => {
-                    self.bump();
+                    file.inner_spans.push(self.bump().span);
                     file.inner.push(Meta::Attr { inner: true, text });
                 }
                 Tok::Newline => {

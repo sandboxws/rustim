@@ -7,6 +7,8 @@ use crate::span::Span;
 pub struct File {
     /// `//!` lines and `@!attr` attributes at the top of the file.
     pub inner: Vec<Meta>,
+    /// Where each of `inner` is, for the comments and blank lines among them.
+    pub inner_spans: Vec<Span>,
     pub items: Vec<Item>,
     /// The top-level statements of a single-file program. They become the
     /// body of `main`.

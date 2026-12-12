@@ -4,7 +4,6 @@ use std::fmt::Display;
 
 trait Shape {
     fn area(&self) -> f64;
-
     fn name(&self) -> &'static str;
 }
 
@@ -15,7 +14,6 @@ impl Shape for Circle {
     fn area(&self) -> f64 {
         std::f64::consts::PI * self.0 * self.0
     }
-
     fn name(&self) -> &'static str {
         "circle"
     }
@@ -25,7 +23,6 @@ impl Shape for Rect {
     fn area(&self) -> f64 {
         self.0 * self.1
     }
-
     fn name(&self) -> &'static str {
         "rect"
     }

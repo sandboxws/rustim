@@ -1,4 +1,5 @@
 // Lifetimes without the apostrophes: `[a]` and `&a str`.
+
 /// One line of a log, borrowed from the text: nothing is copied.
 #[derive(Debug)]
 struct Entry<'a> {

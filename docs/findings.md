@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 34 | 31 | 3 |
+| [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 9 | 8 | 1 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
-| **All** | **110** | **106** | **4** |
+| **All** | **110** | **107** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -1015,7 +1015,7 @@ ejected Rust did not build either.
 
 ### T34. `rim emit` and `rim eject` drop blank lines, and add others
 
-- [ ] open
+- [x] fixed: *Keep the blank lines of the source in the generated Rust, and add none of its own*
 
 *(Found in the fourth round: porting strsim 0.11.1 and heck 0.5.0 to Rustim, 2026-12-12. Comparing the Rust that `rim eject` writes for each import with the crate's own.)*
 

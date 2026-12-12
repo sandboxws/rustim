@@ -114,7 +114,15 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         line_starts,
         after_comment: false,
     };
-    for m in &file.inner {
+    for (i, m) in file.inner.iter().enumerate() {
+        // Comments above the `//!` lines or among the attributes stay there,
+        // and so do the blank lines between them.
+        if let Some(span) = file.inner_spans.get(i) {
+            if i > 0 && em.gap_before(file.inner_spans[i - 1].end, span.start, false) {
+                em.blank_line();
+            }
+            em.comments_before(span.start);
+        }
         em.fresh_line();
         em.meta(m);
     }
@@ -501,16 +509,42 @@ impl Emitter {
         if self.line_starts.len() <= 1 {
             return default;
         }
-        let lead = self
-            .comments
-            .iter()
-            .find(|p| {
-                let at = p.comment.span.start;
-                p.state == State::Waiting && p.comment.own_line && at > prev_end && at < start
-            })
-            .map(|p| p.comment.span.start)
-            .unwrap_or(start);
-        self.line_of(lead) > self.line_of(prev_end) + 1
+        // The comments between the two, which are in source order. One
+        // already written, such as one that closes the block before, is
+        // where the gap would start.
+        let from = self.comments.partition_point(|p| p.comment.span.start < prev_end);
+        let between = || self.comments[from..].iter().take_while(|p| p.comment.span.start < start);
+        let top = between()
+            .filter(|p| p.state == State::Done && p.comment.span.end <= start)
+            .map(|p| p.comment.span.end)
+            .fold(prev_end, usize::max);
+        let lead = between()
+            .find(|p| p.state == State::Waiting && p.comment.own_line && p.comment.span.start > top)
+            .map_or(start, |p| p.comment.span.start);
+        self.line_of(lead) > self.end_line(top) + 1
+    }
+
+    /// The line on which a node ending at `end` ends: that of its last
+    /// character. A macro body written as an indented block ends where the
+    /// line after it starts.
+    fn end_line(&self, end: usize) -> usize {
+        self.line_of(end.saturating_sub(1))
+    }
+
+    /// Whether the source has a blank line between the own-line comment `i`
+    /// and the code or comment above it.
+    fn blank_above_comment(&self, i: usize) -> bool {
+        let c = &self.comments[i].comment;
+        if !c.own_line || self.line_starts.len() <= 1 {
+            return false;
+        }
+        let mut above = c.prev_code_end;
+        if let Some(p) = i.checked_sub(1).map(|j| &self.comments[j].comment)
+            && p.span.end <= c.span.start
+        {
+            above = above.max(p.span.end);
+        }
+        self.line_of(c.span.start) > self.end_line(above) + 1
     }
 
     fn col(&self, pos: usize) -> usize {
@@ -519,6 +553,9 @@ impl Emitter {
     }
 
     fn write_comment(&mut self, i: usize) {
+        if self.blank_above_comment(i) {
+            self.blank_line_once();
+        }
         let text = self.comments[i].comment.text.clone();
         self.comments[i].state = State::Done;
         self.fresh_line();
@@ -526,14 +563,26 @@ impl Emitter {
         self.after_comment = true;
     }
 
-    /// Write, each on its own line, the comments that come before `pos`.
+    /// Write, each on its own line, the comments that come before `pos`,
+    /// and a blank line after them where the source has one.
     fn comments_before(&mut self, pos: usize) {
+        let mut last = None;
         for i in 0..self.comments.len() {
             if self.comments[i].comment.span.start >= pos {
                 break;
             }
             if self.comments[i].state == State::Waiting {
                 self.write_comment(i);
+                last = Some(i);
+            }
+        }
+        if let Some(i) = last
+            && pos != usize::MAX
+            && self.line_starts.len() > 1
+        {
+            let c = &self.comments[i].comment;
+            if c.own_line && self.line_of(pos) > self.end_line(c.span.end) + 1 {
+                self.blank_line_once();
             }
         }
     }
@@ -602,6 +651,16 @@ impl Emitter {
         if !self.at_line_start() {
             self.nl();
         }
+    }
+
+    /// A blank line, unless the output has one already, or is where a block
+    /// or the file starts.
+    fn blank_line_once(&mut self) {
+        let t = self.out.trim_end_matches(' ');
+        if t.trim_end().is_empty() || t.trim_end().ends_with('{') || t.ends_with("\n\n") {
+            return;
+        }
+        self.blank_line();
     }
 
     fn blank_line(&mut self) {
@@ -1405,7 +1464,7 @@ impl Emitter {
         self.w(" {");
         self.indent += 1;
         for (i, item) in items.iter().enumerate() {
-            if i > 0 {
+            if i > 0 && self.gap_before(items[i - 1].span.end, item.span.start, true) {
                 self.blank_line();
             } else {
                 self.nl();
@@ -1626,7 +1685,7 @@ impl Emitter {
             self.w(" {");
             self.indent += 1;
             for (i, item) in inherent.iter().enumerate() {
-                if i > 0 {
+                if i > 0 && self.gap_before(inherent[i - 1].span.end, item.span.start, true) {
                     self.blank_line();
                 } else {
                     self.nl();

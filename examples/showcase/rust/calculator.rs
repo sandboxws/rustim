@@ -1,5 +1,6 @@
 // A calculator in one screen: a tokenizer, a parser that knows
 // precedence, and an evaluator, with errors all the way through.
+
 #[derive(Clone, Copy)]
 enum Token {
     Num(f64),
@@ -86,7 +87,6 @@ impl Parser {
     fn sum(&mut self) -> Parsed {
         self.chain("+-", Parser::product)
     }
-
     fn product(&mut self) -> Parsed {
         self.chain("*/", Parser::atom)
     }

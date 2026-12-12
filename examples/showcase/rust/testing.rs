@@ -1,5 +1,6 @@
 // Tests are named by what they check. `rim test` runs them all, and
 // `rim test unit` runs the ones whose name mentions a unit.
+
 /// Reads durations like "1h30m", "45s" or "2h" as seconds.
 fn parse_duration(text: &str) -> Result<u64, String> {
     let mut total = 0;

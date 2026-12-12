@@ -155,6 +155,61 @@ fn helper() -> i32 = 1
     assert_eq!(rust.matches("//").count(), src.matches("//").count(), "{rust}");
 }
 
+/// The blank lines of the source come along, and no others: around
+/// comments, among the comments, `//!` lines and attributes at the top of a
+/// file, after a macro whose body is an indented block, and between the
+/// members of an impl.
+#[test]
+fn blank_lines_are_carried_into_the_generated_rust() {
+    let src = "\
+// A header.
+
+//! Inner doc.
+
+@!forbid(unsafe_code)
+
+macro_rules! sq
+  ($x:expr) => { $x * $x };
+
+fn after_macro() -> i32 = sq!(2)
+
+fn commented() -> i32
+  // A comment, then a blank line.
+
+  let a = 1
+  if a > 0
+    let b = 2
+
+    // A comment after a blank line, at the end of a block.
+  a
+
+struct S
+
+impl Iterator for S
+  type Item = char
+  fn next(mut self) -> char? = None
+
+impl S
+  fn one(self) -> i32 = 1
+  fn two(self) -> i32 = 2
+
+  fn three(self) -> i32 = 3
+";
+    let rust = rustim::compile(src).unwrap().rust;
+    syn::parse_file(&rust).unwrap_or_else(|e| panic!("does not parse: {e}\n{rust}"));
+    let squeezed: String = rust.lines().map(str::trim).collect::<Vec<_>>().join("\n");
+    for expected in [
+        "// A header.\n\n//! Inner doc.\n\n#![forbid(unsafe_code)]\n\nmacro_rules! sq {",
+        "}\n\nfn after_macro() -> i32 {",
+        "// A comment, then a blank line.\n\nlet a = 1;",
+        "let b = 2;\n\n// A comment after a blank line, at the end of a block.\n}\na\n}",
+        "type Item = char;\nfn next(&mut self)",
+        "fn one(&self) -> i32 {\n1\n}\nfn two(&self) -> i32 {\n2\n}\n\nfn three(&self) -> i32 {",
+    ] {
+        assert!(squeezed.contains(expected), "missing {expected:?} in:\n{rust}");
+    }
+}
+
 /// Rustim's doc comments are `///` and `//!` at the start of a line. A
 /// comment that reads like one elsewhere is an ordinary comment, and stays
 /// one in Rust, where it would be documentation or an error.
