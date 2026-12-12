@@ -18,16 +18,16 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 14 | 14 | 0 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 14 | 1 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 32 | 30 | 2 |
-| [I: rim import](#i-rim-import) | 8 | 8 | 0 |
+| [T: the rim tool](#t-the-rim-tool) | 34 | 30 | 4 |
+| [I: rim import](#i-rim-import) | 9 | 8 | 1 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
-| **All** | **106** | **104** | **2** |
+| **All** | **110** | **104** | **6** |
 
 ## S: wrong without a word, or loses files
 
@@ -249,6 +249,22 @@ generated Rust goes through rustfmt (`prettify` in `project.rs`), and
 rustfmt 1.8 trims the end of a line inside a string and indents the next
 when the string is in a macro called with `{ }`, on one line or several.
 `rim emit` shows the same changed text.
+
+### S15. `rim test` with an option of cargo's and then `--` runs no tests, and passes
+
+- [ ] open
+
+*(Found in the fourth round: porting strsim 0.11.1 and heck 0.5.0 to Rustim, 2026-12-12.)*
+
+`rim test --lib -- --nocapture` printed `0 passed; ... 88 filtered out`
+and exited with 0. The arguments that take cargo's options took `--` and
+what came after it as more of them, and `rim` put its own `--` after
+those: the runner got two, and read what followed the second, among it the
+`--quiet` that cargo adds, as names of tests to run. No test has such a
+name. With `--` first (`rim test -- --nocapture`) it was right. `rim clippy`
+read its arguments the same way. The tests of these arguments all named a
+test, and libtest runs a test that any of the names matches, so the extra
+ones went unseen.
 
 ## C: valid Rustim, Rust that does not compile
 
@@ -984,6 +1000,35 @@ the server does not tell rust-analyzer it takes
 `workspace/inlayHint/refresh`, so rust-analyzer never says that its hints
 have changed.
 
+### T33. A `.rim` file that the code reads as text is not in the shadow copy
+
+- [ ] open
+
+*(Found in the fourth round: porting strsim 0.11.1 and heck 0.5.0 to Rustim, 2026-12-12. Building this workspace with the two ports in place of the crates.)*
+
+`rim test --workspace` fails in this repository: rustim-wasm reads its
+sample program with `include_str!("welcome.rim")`, and rustc "couldn't
+read crates/rustim-wasm/src/welcome.rim". In the shadow copy a `.rim`
+file in `src`, `tests`, `examples` or `benches` is only the `.rs` made
+from it (spec 12), and `rim eject` left it out the same way, so the
+ejected Rust did not build either.
+
+### T34. `rim emit` and `rim eject` drop blank lines, and add others
+
+- [ ] open
+
+*(Found in the fourth round: porting strsim 0.11.1 and heck 0.5.0 to Rustim, 2026-12-12. Comparing the Rust that `rim eject` writes for each import with the crate's own.)*
+
+README.md and spec 12 say that `rim eject` keeps blank lines. Dropped: a
+blank line between the `//!` lines and an inner attribute, one between an
+own-line comment and the code after it, one before a comment at the end of
+a block (heck's `// Otherwise...` before `} else if`), and the one after a
+`macro_rules!` whose body is an indented block. Added: a blank line
+between every two members of an `impl` or a trait, also where the source
+has none (`type Item` and `type IntoIter`). Besides respellings, these
+were the only differences between the imported crates' Rust and the
+originals. The showcase's Rust changes with the fix (`examples/showcase/rust`).
+
 ## I: rim import
 
 ### I1. One doc comment with a trailing space inside a macro call leaves the whole file as Rust
@@ -1063,6 +1108,18 @@ import.
 The report says `imported src\lib.rim` and `left as Rust lib.rs: ...`,
 where the tests expect `/`, as `rim` writes the positions in messages.
 Cause: `shown.display()` in `main.rs` (lines 425 and 432).
+
+### I9. `rim import` writes `fn f() = expr` past the width of a line
+
+- [ ] open
+
+*(Found in the fourth round: porting strsim 0.11.1 and heck 0.5.0 to Rustim, 2026-12-12.)*
+
+A function whose body is one expression was imported as `fn f() -> T =
+expr` whenever the expression fit on one line, however long the line got.
+`rim fmt` then broke the call at its commas, one argument to a line, where
+the expression would have fit on a line of its own under the signature:
+seven of heck's eight `fmt` methods, and four of strsim's functions.
 
 ## P: rustc's messages respelled
 
