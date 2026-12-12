@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 31 | 30 | 1 |
+| [T: the rim tool](#t-the-rim-tool) | 32 | 30 | 2 |
 | [I: rim import](#i-rim-import) | 8 | 8 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
-| **All** | **105** | **104** | **1** |
+| **All** | **106** | **104** | **2** |
 
 ## S: wrong without a word, or loses files
 
@@ -963,6 +963,26 @@ and fails where that toolchain has none. The tests then ran, the server's
 rust-analyzer exited at once, and each test waited 240 s for an answer
 before it failed with "rust-analyzer never answered". The check now asks
 that `--version` succeed, as the showcase's test does for rustfmt.
+
+### T32. An inlay hint named a slice where the type is a `Vec` *(seen once)*
+
+- [ ] open
+
+*(Found in the third round: the first `just test` on macOS after these fixes, 2026-12-12, in step 2 of releasing.md.)*
+
+`rename_hints_signatures_imports_and_a_changed_manifest` got the hint
+`: [Shape]` for `let all = vec(...)`, where it expects `: Vec[Shape]`
+(`lsp.rs` line 404). Twelve runs since all passed: of the test, and of
+all of `lsp.rs`, with the rust-analyzer it ran with (Homebrew's, of
+2026-10-18), with 1.100's, and without rustfmt. That rust-analyzer names
+the type `Vec<Shape>`, in parts the server joins. A likely cause, not
+confirmed: `vec!` expands to `<[_]>::into_vec(...)`, and rust-analyzer,
+asked before it has resolved `into_vec`, gives the slice. Asking again
+until there is an answer (T29) does not help with an answer that is early
+rather than empty. An editor would show such a hint until it asked again:
+the server does not tell rust-analyzer it takes
+`workspace/inlayHint/refresh`, so rust-analyzer never says that its hints
+have changed.
 
 ## I: rim import
 
