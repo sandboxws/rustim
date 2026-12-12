@@ -333,8 +333,9 @@ fn dispatch(cmd: Cmd) -> Result<i32, String> {
             let exe = pick_executable(&result, wanted, named.is_some())?;
             Ok(relay::run(Command::new(&exe).args(&args), &project, false)?)
         }
-        Cmd::Test { mut scope, mut cargo, args } => {
+        Cmd::Test { mut scope, mut cargo, mut args } => {
             take_path(&mut cargo, &mut scope.path);
+            take_runner_args(&mut cargo, &mut args);
             let Some(project) = generate(&scope.path)? else { return Ok(1) };
             // The build is a run of its own, so that rustc's messages are
             // shown in Rustim spelling. It takes cargo's options as given,
@@ -370,8 +371,9 @@ fn dispatch(cmd: Cmd) -> Result<i32, String> {
             cargo_args.extend(args);
             Ok(relay::run_tests(Command::new("cargo").args(&cargo_args).current_dir(&project.cwd), &project)?)
         }
-        Cmd::Clippy { mut scope, mut cargo, args } => {
+        Cmd::Clippy { mut scope, mut cargo, mut args } => {
             take_path(&mut cargo, &mut scope.path);
+            take_runner_args(&mut cargo, &mut args);
             let mut extra = scope.cargo_args();
             extra.extend(cargo);
             if !args.is_empty() {
@@ -676,8 +678,6 @@ fn publish(path: &Path, command: &str, args: &[String]) -> Result<i32, String> {
     cargo::passthrough(&project.cwd, &cargo_args)
 }
 
-/// Choose the program to run: the one called `wanted` if there is one, and
-/// otherwise the only one. `strict` means `wanted` was asked for by name.
 /// Arguments that take cargo's options take everything after the first of
 /// them, rim's `--path` too (`rim test --lib --path x`). The command has no
 /// `--path` of its own for cargo, so it is rim's: take it back.
@@ -696,6 +696,19 @@ fn take_path(args: &mut Vec<String>, path: &mut PathBuf) {
     }
 }
 
+/// They take `--` too, and what comes after it, which is for the program
+/// that cargo runs (`rim test --lib -- --nocapture`): move that to `args`,
+/// where it goes when `--` comes first.
+fn take_runner_args(cargo: &mut Vec<String>, args: &mut Vec<String>) {
+    if let Some(i) = cargo.iter().position(|a| a == "--") {
+        let mut runner: Vec<String> = cargo.drain(i..).skip(1).collect();
+        runner.append(args);
+        *args = runner;
+    }
+}
+
+/// Choose the program to run: the one called `wanted` if there is one, and
+/// otherwise the only one. `strict` means `wanted` was asked for by name.
 fn pick_executable(result: &cargo::BuildResult, wanted: Option<&str>, strict: bool) -> Result<PathBuf, String> {
     let named = wanted.and_then(|w| result.executables.iter().find(|(name, _)| name == w));
     match (named, result.executables.as_slice()) {

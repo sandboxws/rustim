@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 14 | 1 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
-| **All** | **110** | **104** | **6** |
+| **All** | **110** | **105** | **5** |
 
 ## S: wrong without a word, or loses files
 
@@ -252,7 +252,7 @@ when the string is in a macro called with `{ }`, on one line or several.
 
 ### S15. `rim test` with an option of cargo's and then `--` runs no tests, and passes
 
-- [ ] open
+- [x] fixed: *Give the test runner what follows `--` after an option of cargo's*
 
 *(Found in the fourth round: porting strsim 0.11.1 and heck 0.5.0 to Rustim, 2026-12-12.)*
 

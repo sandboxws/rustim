@@ -158,6 +158,11 @@ fn rim_test_takes_the_arguments_of_cargo_test() {
     for args in [&["max_depth"][..], &["--", "max_depth"], &["--lib", "max_depth", "--", "--exact", "practice_dfs::rim_tests::max_depth_counts_the_nodes_of_the_longest_path"]] {
         assert!(ran(args).contains("1 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out"), "{args:?}");
     }
+    // The runner's arguments after an option of cargo's filter nothing out.
+    let out = ran(&["--lib", "--", "--nocapture"]);
+    assert!(out.contains("34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"), "{out}");
+    let out = ran(&["--lib", "--", "--list"]);
+    assert_eq!(out.matches(": test\n").count(), 34, "{out}");
     assert!(!ran(&["--no-run"]).contains("passed"));
     let out = rim(&["test", "--path", path_str(&dir), "--no-such-option"]);
     assert!(!out.status.success());
