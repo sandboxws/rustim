@@ -4,3 +4,7 @@
 * text=auto eol=lf
 *.png binary
 *.wasm binary
+
+# GitHub highlights Rustim as Rust until Linguist knows the language, and
+# leaves it out of the language statistics, where it would count as Rust.
+*.rim linguist-language=Rust -linguist-detectable
