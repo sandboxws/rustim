@@ -19,6 +19,9 @@ jobs:
   build:
     name: build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
+    # A build takes a minute or two; GitHub's own limit is six hours. The
+    # time a job waits for a runner (minutes, for macOS) does not count.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -69,6 +72,7 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
