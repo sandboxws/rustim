@@ -203,11 +203,13 @@ test "walks from a start"
     assert_eq(dfs_iterative(&graph, start), depth_first)
     assert_eq(bfs(&graph, start), breadth_first)
 
+/// A walk from a start node, as `dfs`, `dfs_iterative` and `bfs` are.
+@cfg(test)
+type Walk = fn(&[Vec[usize]], usize) -> Vec[usize]
+
 test "walks stay in one component and survive self loops"
   let graph = build_graph(7, &EDGES)
-  let walks: [
-    (&str, fn(&[Vec[usize]], usize) -> Vec[usize]); 3
-  ] = [("dfs", dfs), ("dfs_iterative", dfs_iterative), ("bfs", bfs)]
+  let walks: [(&str, Walk); 3] = [("dfs", dfs), ("dfs_iterative", dfs_iterative), ("bfs", bfs)]
   for (name, walk) in walks
     assert_eq(walk(&graph, 5), vec(5, 6), "{name}")
     assert_eq(walk(&build_graph(1, &[]), 0), vec(0), "{name}")
@@ -227,15 +229,15 @@ test "shortest path counts edges"
     assert_eq(shortest_path(&graph, start, target), expected, "{start} -> {target}")
 
 test "count components counts isolated nodes too"
-  let cases: [(usize, &[(usize, usize)], usize); 5] = [
-    (7, &EDGES, 2),
-    (3, &[], 3),
-    (1, &[], 1),
-    (0, &[], 0),
-    (4, &[(0, 1), (2, 3)], 2)
+  let cases = [
+    (7, EDGES.to_vec(), 2),
+    (3, vec(), 3),
+    (1, vec(), 1),
+    (0, vec(), 0),
+    (4, vec((0, 1), (2, 3)), 2)
   ]
   for (n, edges, expected) in cases
-    assert_eq(count_components(&build_graph(n, edges)), expected, "{n} {edges:?}")
+    assert_eq(count_components(&build_graph(n, &edges)), expected, "{n} {edges:?}")
 
 test "the iterative walks take a path a million nodes long"
   let n = 1_000_000

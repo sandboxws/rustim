@@ -62,15 +62,14 @@ pub struct TreeNode
 ///    comes later in the list than its parent, so the children of a node
 ///    are finished when the node is made, and can be moved into it.
 pub fn build_tree(values: &[i32?]) -> Tree
-  if values.first().copied().flatten().is_none()
-    return None
+  values.first().copied().flatten()?  // no root: an empty tree
   let mut children: Vec[[usize?; 2]] = vec([None, None]; values.len())
   let mut queue = VecDeque.from([0])
   let mut next = 1
   while let Some(parent) = queue.pop_front()  // 1.
-    for side in 0..2
+    for child in &mut children[parent]
       if let Some(Some(_)) = values.get(next)
-        children[parent][side] = Some(next)
+        *child = Some(next)
         queue.push_back(next)
       next += 1
   let mut nodes: Vec[Tree] = values.iter().map(_ => None).collect()
