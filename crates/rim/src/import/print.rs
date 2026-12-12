@@ -281,6 +281,12 @@ impl<'a> Printer<'a> {
         }
     }
 
+    /// How wide the line being written is so far, in characters.
+    fn line_width(&self) -> usize {
+        let start = self.out.rfind('\n').map_or(0, |i| i + 1);
+        self.out[start..].chars().count()
+    }
+
     /// Print something on one line, or not at all. `Ok(false)` means it
     /// needs more than one line and nothing was written.
     pub fn inline(&mut self, f: impl FnOnce(&mut Self) -> R) -> std::result::Result<bool, String> {
@@ -1253,7 +1259,9 @@ impl<'a> Printer<'a> {
             self.w(" = ()");
             return Ok(());
         }
-        // One expression that fits on the line: `fn f() -> T = expr`.
+        // One expression that fits on the line: `fn f() -> T = expr`. One
+        // that would fit on a line of its own goes there, rather than be
+        // broken at its commas by the formatter.
         if returns
             && sig.generics.where_clause.is_none()
             && let [Stmt::Expr(e, None)] = &body.stmts[..]
@@ -1263,8 +1271,12 @@ impl<'a> Printer<'a> {
         {
             let mark = self.mark();
             self.w(" = ");
+            let start = self.out.len();
             if self.inline(|p| p.expr(e))? {
-                return Ok(());
+                let alone = 2 * (self.indent + 1) + self.out[start..].chars().count();
+                if self.line_width() <= rustim::fmt::MAX_WIDTH || alone > rustim::fmt::MAX_WIDTH {
+                    return Ok(());
+                }
             }
             self.reset(&mark);
         }

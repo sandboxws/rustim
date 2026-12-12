@@ -23,11 +23,11 @@ order of importance.
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
-| [I: rim import](#i-rim-import) | 9 | 8 | 1 |
+| [I: rim import](#i-rim-import) | 9 | 9 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
-| **All** | **110** | **107** | **3** |
+| **All** | **110** | **108** | **2** |
 
 ## S: wrong without a word, or loses files
 
@@ -1111,7 +1111,7 @@ Cause: `shown.display()` in `main.rs` (lines 425 and 432).
 
 ### I9. `rim import` writes `fn f() = expr` past the width of a line
 
-- [ ] open
+- [x] fixed: *Indent a body of one expression that fits only on a line of its own in rim import*
 
 *(Found in the fourth round: porting strsim 0.11.1 and heck 0.5.0 to Rustim, 2026-12-12.)*
 

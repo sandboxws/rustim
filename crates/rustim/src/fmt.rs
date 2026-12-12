@@ -18,6 +18,9 @@ use crate::lexer::{Comment, Lexed, Tok, Token, lex_full};
 use crate::parser::KEYWORDS;
 use crate::span::{Diag, Span};
 
+/// The width past which the formatter breaks a line.
+pub use crate::wrap::MAX_WIDTH;
+
 const INDENT: usize = 2;
 
 /// Something that takes up room on a line: a token or a comment.

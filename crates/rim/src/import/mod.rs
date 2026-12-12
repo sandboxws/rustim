@@ -463,6 +463,43 @@ pub fn f(x: Option<u8>) -> bool {
         assert_eq!(imported.raw, vec![(1, "a pattern with generic arguments".to_string())], "{}", imported.rim);
     }
 
+    /// A body of one expression goes after `=` when the line fits in the
+    /// formatter's width, and on a line of its own when it fits there
+    /// instead. One too wide for either stays after `=`, where the
+    /// formatter breaks it a line sooner.
+    #[test]
+    fn a_body_too_wide_for_one_line_is_indented() {
+        let rim = rim("\
+pub fn short(a: u32) -> u32 {
+    a + 1
+}
+
+pub fn long(first_argument: &str, second_argument: &str) -> Result<f64, Error> {
+    generic_function(first_argument.chars(), second_argument.chars())
+}
+
+pub fn longer(first_argument: &str) -> u32 {
+    generic_function(first_argument.chars(), first_argument.chars(), first_argument.len(), first_argument.is_empty())
+}
+");
+        assert_eq!(
+            rim,
+            "\
+pub fn short(a: u32) -> u32 = a + 1
+
+pub fn long(first_argument: &str, second_argument: &str) -> f64 ! Error
+  generic_function(first_argument.chars(), second_argument.chars())
+
+pub fn longer(first_argument: &str) -> u32 = generic_function(
+  first_argument.chars(),
+  first_argument.chars(),
+  first_argument.len(),
+  first_argument.is_empty()
+)
+"
+        );
+    }
+
     /// A file with CRLF line ends is read as rustc reads it: a string over
     /// two lines has no `\r` in it.
     #[test]
