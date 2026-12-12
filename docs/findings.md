@@ -945,6 +945,11 @@ of the analysis than the hover did is not waited for.
 of `e2e.rs` that day, and alone four times; its message was not kept. Only
 the full runs have several cargo processes on one package cache at once.
 
+Not seen again in 20 full runs of `e2e.rs` on Windows on 2026-12-12: eight
+with Rust 1.98, eight with 1.100, and four right after `rim` was built
+again, when Windows Defender scans the new program. The test prints what
+cargo said; if it fails again, keep the whole output.
+
 ### T31. The tests of rust-analyzer wait for one the toolchain does not have
 
 - [x] fixed: *Skip the tests of rust-analyzer where the toolchain has none*
