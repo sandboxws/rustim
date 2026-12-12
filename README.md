@@ -1,51 +1,127 @@
+<div align="center">
+
 # Rustim
 
-Rust's runtime, with a syntax you can read at a glance.
+**Rust's runtime, with a syntax you can read at a glance.**
 
-Rustim is a language that compiles to Rust source. Ownership, borrowing,
-traits, zero-cost abstractions and every crate on crates.io are exactly as
-they are in Rust, because rustc still does all of the checking and code
-generation. Only the spelling changes.
+[![Release](https://img.shields.io/github/v/release/sandboxws/rustim?label=release)](https://github.com/sandboxws/rustim/releases)
+[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange?logo=rust)](https://rustup.rs)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-```
-use std.collections.HashMap
+[Install](#install) · [Quick start](#quick-start) · [Guide](docs/guide.md) · [Reference](docs/spec.md) · [Examples](examples)
 
-@derive(Debug)
-struct Cache[a, V]
-  name: &a str
-  entries: HashMap[String, V]
+</div>
 
-  fn get(self, key: &str) -> &V?
-    self.entries.get(key)
-
-  fn insert(mut self, key: &str, value: V) -> V?
-    self.entries.insert(key.to_string(), value)
-
-fn parse_all(lines: &[&str]) -> Vec[i32] ! std.num.ParseIntError
-  lines.iter().map(l => l.trim().parse[i32]()).collect()
-```
-
-That is this Rust, line for line (the output of `rim emit`):
+Rustim is a new spelling for Rust, not a new language under it. It compiles
+to plain Rust source and hands that to rustc, so the borrow checker, the
+traits, zero-cost abstractions and every crate on crates.io are exactly what
+they are in Rust. What goes is the noise: braces and semicolons, `::`,
+`<'a>`, `Option<…>` and `Result<…>`, `|x|`, and the `impl` block apart from
+its type.
 
 ```rust
-use std::collections::HashMap;
+use std.collections.BTreeMap
+
+@derive(Debug)
+struct Config[a]
+  entries: BTreeMap[&a str, &a str]
+
+  fn get(self, key: &str) -> &a str?
+    self.entries.get(key).copied()
+
+  fn port(self) -> u16 ! String
+    let raw = self.get("port").ok_or("no port given")?
+    raw.parse().map_err(e => f"port {raw}: {e}")
+
+fn ports(all: &[Config]) -> Vec[u16] ! String
+  all.iter().map(.port()).collect()
+```
+
+That is this Rust, which is what rustc compiles (`rim emit` prints it):
+
+```rust
+use std::collections::BTreeMap;
+
 #[derive(Debug)]
-struct Cache<'a, V> {
-    name: &'a str,
-    entries: HashMap<String, V>,
+struct Config<'a> {
+    entries: BTreeMap<&'a str, &'a str>,
 }
-impl<'a, V> Cache<'a, V> {
-    fn get(&self, key: &str) -> Option<&V> {
-        self.entries.get(key)
+
+impl<'a> Config<'a> {
+    fn get(&self, key: &str) -> Option<&'a str> {
+        self.entries.get(key).copied()
     }
-    fn insert(&mut self, key: &str, value: V) -> Option<V> {
-        self.entries.insert(key.to_string(), value)
+
+    fn port(&self) -> Result<u16, String> {
+        let raw = self.get("port").ok_or("no port given")?;
+        raw.parse().map_err(|e| format!("port {raw}: {e}"))
     }
 }
-fn parse_all(lines: &[&str]) -> Result<Vec<i32>, std::num::ParseIntError> {
-    lines.iter().map(|l| l.trim().parse::<i32>()).collect()
+
+fn ports(all: &[Config]) -> Result<Vec<u16>, String> {
+    all.iter().map(|it| it.port()).collect()
 }
 ```
+
+## Why Rustim
+
+- **Only the spelling changes.** rustc type-checks, borrow-checks and
+  compiles every line. Nothing is inferred that rustc would not infer, and
+  no clone, box or reference count is ever inserted for you.
+- **Every crate works.** A Rustim project is a Cargo package. Add serde or
+  tokio to `Cargo.toml` and use them, and keep `.rs` files next to `.rim`
+  files in the same crate.
+- **Errors point at your code.** rustc's errors, warnings and panics name
+  the `.rim` line and quote it in Rustim.
+- **The tools you expect.** `rim` runs, builds, tests, lints, formats,
+  documents and publishes. `rim lsp` gives VS Code, Neovim and Helix
+  hover, completion, go to definition and rename, through rust-analyzer,
+  and Zed has the highlighting.
+- **No lock-in.** `rim eject` writes the project out as formatted Rust,
+  comments included. `rim import` goes the other way: Rustim's own
+  compiler, imported, passes its own test suite.
+- **Fast and stable.** 100,000 lines compile in under a second, and
+  300,000 damaged files in the fuzz test never crash it. Edition 1 is
+  stable: a program that builds today keeps building, with the same
+  meaning.
+
+## Install
+
+`rim` builds your programs with cargo, so it needs a Rust toolchain, 1.88
+or newer ([rustup.rs](https://rustup.rs)). Then any one of:
+
+```
+cargo install rustim-cli                 # the package that installs `rim`
+brew install sandboxws/rustim/rustim
+cargo install --path crates/rim          # from a checkout of this repository
+```
+
+Or take a binary for Linux, macOS or Windows from the
+[releases page](https://github.com/sandboxws/rustim/releases).
+
+## Quick start
+
+```
+rim new hello
+cd hello
+rim run
+```
+
+Or skip the project: put statements in a file and run it.
+
+```rust
+// hello.rim
+let name = std.env.args().nth(1).unwrap_or("world".to_string())
+println("hello, {name}")
+```
+
+```
+rim run hello.rim -- Rustim
+```
+
+A Rustim project is an ordinary Cargo package, or a workspace of them,
+whose sources end in `.rim`. Dependencies go in `Cargo.toml`, as in Rust,
+and `-p <name>` and `--workspace` choose packages as in cargo.
 
 ## What changes
 
@@ -71,49 +147,34 @@ fn parse_all(lines: &[&str]) -> Result<Vec<i32>, std::num::ParseIntError> {
 | `spawn(move \|\| { .. })` | `spawn move () =>` + block |
 | `#[cfg(test)] mod tests { #[test] fn ... }` | `test "what it checks"` |
 
-What does not change: the semantics. Nothing is inferred that rustc would not
-infer, and no clone, box or reference count is ever inserted for you.
+What does not change is the semantics. [docs/guide.md](docs/guide.md) is
+the short way in for someone who knows Rust, and
+[docs/spec.md](docs/spec.md) is the full reference.
 
-[docs/guide.md](docs/guide.md) is the short way in for someone who knows Rust,
-and the full reference is in [docs/spec.md](docs/spec.md).
+## Errors point at your code
 
-## Install
-
-`rim` builds with cargo, so it needs a Rust toolchain: 1.88 or newer
-([rustup.rs](https://rustup.rs)). From this repository:
+rustc's errors are mapped back to the `.rim` source, and the code they quote
+is in Rustim:
 
 ```
-cargo install --path crates/rim
+error[E0382]: borrow of moved value: `name`
+  --> src/main.rim:10:3
+   |
+10 |   println("{n} {name}")
+   |   ^^^^^^^^^^^^^^^^^^^^^ value borrowed here after move
+   |
+ 8 |   let name = String.from("rim")
+   |       ---- move occurs because `name` has type `String`, which does not implement the `Copy` trait
+   |
+ 9 |   let n = consume(name)
+   |                   ---- value moved here
 ```
 
-Rustim has not had a release yet. From the first one on, there will also
-be `cargo install rustim-cli` (the package that installs `rim`), binaries
-on the GitHub releases page, and a Homebrew formula;
-[docs/releasing.md](docs/releasing.md) says how a release is made.
+Rustim's own errors, the ones about syntax, come with a code:
+`rim explain RIM0007` prints a page about that kind of mistake, with the
+mistake and its correction.
 
-## Quick start
-
-```
-rim new hello
-cd hello
-rim run
-```
-
-Or with no project at all: put statements in a file and run it.
-
-```
-// hello.rim
-let name = std.env.args().nth(1).unwrap_or("world".to_string())
-println("hello, {name}")
-```
-
-```
-rim run hello.rim -- Rustim
-```
-
-A Rustim project is an ordinary Cargo package, or a workspace of them, whose
-sources end in `.rim`. Add dependencies to `Cargo.toml` as you would in Rust.
-In a workspace, `-p <name>` and `--workspace` choose packages as in cargo.
+## The `rim` command
 
 | Command | What it does |
 |---|---|
@@ -131,57 +192,37 @@ In a workspace, `-p <name>` and `--workspace` choose packages as in cargo.
 | `rim eject <dir>` | write the project out as a plain Rust crate |
 | `rim import <path>` | write a Rust file, package or workspace as Rustim |
 
-## Errors point at your code
-
-rustc's errors are mapped back to the `.rim` source:
-
-```
-error[E0382]: borrow of moved value: `name`
-  --> src/main.rim:10:3
-   |
-10 |   println("{n} {name}")
-   |   ^^^^^^^^^^^^^^^^^^^^^ value borrowed here after move
-   |
- 8 |   let name = String.from("rim")
-   |       ---- move occurs because `name` has type `String`, which does not implement the `Copy` trait
-   |
- 9 |   let n = consume(name)
-   |                   ---- value moved here
-```
-
-Rustim's own errors, the ones about syntax, come with a code, and
-`rim explain RIM0007` prints a page about that kind of mistake, with the
-mistake and its correction.
-
 ## You are never stuck
 
-- Any Rust can be written inline in a `rust` block.
+- Any Rust can be written inline, in a `rust` block.
 - `.rim` and `.rs` files can sit side by side in the same crate.
-- `rim eject` turns the whole project into formatted Rust with no dependency
-  on Rustim. Comments and blank lines come along.
+- `rim eject` turns the whole project into formatted Rust with no
+  dependency on Rustim. Comments and blank lines come along.
 - `rim import` goes the other way, for a file or a whole workspace. Every
-  item it writes is translated back and compared with the original Rust, and
-  what does not match stays as Rust in a `rust` block, so the imported
-  project is the same program. Rustim's own compiler, imported this way,
-  passes its own test suite.
+  item it writes is translated back and compared with the original Rust,
+  and what does not match stays as Rust in a `rust` block, so the imported
+  project is the same program.
 
 ## Editor support
 
-`rim lsp` is a language server: syntax errors as you type, rustc's errors on
-save, formatting, the outline, and (through rust-analyzer, on the generated
-Rust) hover, go to definition, find references, completion, rename,
-signature help, type hints and the "import this name" fix.
+`rim lsp` is a language server: syntax errors as you type, rustc's errors
+on save, formatting, the outline, and (through rust-analyzer, on the
+generated Rust) hover, go to definition, find references, completion,
+rename, signature help, type hints and the "import this name" fix.
 
-`editors/vscode` is the VS Code extension, with syntax highlighting and the
-client for the server:
+- **VS Code:** `editors/vscode` is the extension, with syntax highlighting
+  and the client for the server. From a checkout:
 
-```
-cd editors/vscode && npm install
-ln -s "$(pwd)" ~/.vscode/extensions/rustim-1.0.0
-```
+  ```
+  cd editors/vscode && npm install
+  ln -s "$(pwd)" ~/.vscode/extensions/rustim-1.0.0
+  ```
 
-`editors/tree-sitter-rustim` is a tree-sitter grammar for Neovim, Helix and
-Zed. [editors/README.md](editors/README.md) has the setup for each.
+- **Neovim, Helix and Zed:** `editors/tree-sitter-rustim` is a tree-sitter
+  grammar, and `editors/zed` the Zed extension, which highlights but does
+  not start the server yet. [editors/README.md](editors/README.md) has the
+  setup for each, and for any other editor that speaks the Language Server
+  Protocol.
 
 ## Examples
 
@@ -207,29 +248,31 @@ Each directory in [examples/](examples) is a runnable project
 
 `.rim` source goes through a hand-written lexer and parser, then an emitter
 that writes Rust and records where each piece came from. `rim build` writes
-the result as a shadow copy of the package or workspace under `target/rim/`, runs cargo there,
-and translates rustc's diagnostics back: locations to the `.rim` files, and
-the code quoted in each message to Rustim spelling.
+the result as a shadow copy of the package or workspace under
+`target/rim/`, runs cargo there, and translates rustc's diagnostics back:
+locations to the `.rim` files, and the code quoted in each message to
+Rustim spelling.
 
 ```
-crates/rustim   the compiler as a library: lexer, parser, emitter, source map
-                errors/ holds the page of each error code
-crates/rim      the command line tool and the language server (package rustim-cli)
+crates/rustim       the compiler as a library: lexer, parser, emitter, source map
+                    errors/ holds the page of each error code
+crates/rim          the command line tool and the language server (package rustim-cli)
 crates/rustim-wasm  the compiler as a WebAssembly module, for the playground
-website/        the playground: website/build.sh, then serve the directory
-editors/        the VS Code extension, the tree-sitter grammar, setup for other editors
-docs/spec.md    language reference, with the grammar and the error codes
-docs/guide.md   Rustim for Rust developers
-docs/releasing.md  how a release is made
-CHANGELOG.md    the notes of each release
-packaging/      the Homebrew formula
-examples/       runnable projects
-tests/golden/   .rim inputs with their expected .rs output
+website/            the playground, which compiles in the browser: website/build.sh, then serve it
+editors/            the VS Code extension, the tree-sitter grammar, the Zed extension
+docs/spec.md        the language reference, with the grammar and the error codes
+docs/guide.md       Rustim for Rust developers
+docs/releasing.md   how a release is made
+CHANGELOG.md        the notes of each release
+packaging/          the Homebrew formula
+examples/           runnable projects
+tests/golden/       .rim inputs with their expected .rs output
 ```
 
-Run the tests with `cargo test --workspace`. The end-to-end tests build every
-example, so the first run downloads the dependencies of the `json` and
-`showcase` examples.
+Run the tests with `cargo test --workspace`, or `just test`. `just` lists
+the other checks, and `just ci` runs the ones a release needs on Linux.
+The end-to-end tests build every example, so the first run downloads the
+dependencies of the `json` and `showcase` examples.
 
 Two tests say more in an optimized build:
 
