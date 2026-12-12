@@ -1286,4 +1286,16 @@ mod tests {
         assert_eq!(path_to_uri(Path::new(r"\\?\C:\work\my app\src\main.rim")), "file:///C:/work/my%20app/src/main.rim");
         assert_eq!(path_to_uri(Path::new("/home/me/app/src/main.rim")), "file:///home/me/app/src/main.rim");
     }
+
+    /// VS Code on Windows names a file `file:///c%3A/...`; the path starts
+    /// at the drive, with no `/` before it.
+    #[test]
+    fn a_uri_from_an_editor_is_a_path() {
+        assert_eq!(uri_to_path("file:///c%3A/work/my%20app/src/main.rim"), Some(PathBuf::from("c:/work/my app/src/main.rim")));
+        assert_eq!(uri_to_path("file:///C:/work/app/src/main.rim"), Some(PathBuf::from("C:/work/app/src/main.rim")));
+        assert_eq!(uri_to_path("file:///home/me/my%20app/src/main.rim"), Some(PathBuf::from("/home/me/my app/src/main.rim")));
+        // Not a path: no `/` where the path starts.
+        assert_eq!(uri_to_path(r"file://C:\work\app\src\main.rim"), None);
+        assert_eq!(uri_to_path("untitled:Untitled-1"), None);
+    }
 }

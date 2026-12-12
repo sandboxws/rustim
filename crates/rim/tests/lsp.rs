@@ -39,8 +39,20 @@ fn workspace(name: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
+/// The URI an editor names a file by: `file:///home/me/app/x.rim`, and on
+/// Windows `file:///C:/me/app/x.rim`, with no `\\?\` and no `\`.
 fn uri(path: &Path) -> String {
-    format!("file://{}", path.display())
+    let text = path.display().to_string();
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text).replace('\\', "/");
+    let mut uri = String::from(if text.starts_with('/') { "file://" } else { "file:///" });
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~' | b':') {
+            uri.push(byte as char);
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
 }
 
 /// The LSP position of the `nth` occurrence of `needle`, plus `delta` characters.

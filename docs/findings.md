@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 30 | 27 | 3 |
+| [T: the rim tool](#t-the-rim-tool) | 30 | 28 | 2 |
 | [I: rim import](#i-rim-import) | 8 | 8 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
-| **All** | **104** | **101** | **3** |
+| **All** | **104** | **102** | **2** |
 
 ## S: wrong without a word, or loses files
 
@@ -902,7 +902,9 @@ without running on Windows.
 
 ### T28. The tests of the language server fail on Windows
 
-- [ ] open
+- [x] fixed: *Send the URIs an editor sends from the tests of the language server*
+  (the server was right: with `file:///C:/...` all five tests pass on
+  Windows, and a unit test now reads the `file:///c%3A/...` VS Code sends)
 
 *(Found in the third round: the first run of the release checks on Linux and natively on Windows, 2026-12-11. Four of the five tests of `lsp.rs` fail.)*
 
