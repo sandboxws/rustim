@@ -23,11 +23,11 @@ order of importance.
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 30 | 27 | 3 |
-| [I: rim import](#i-rim-import) | 8 | 7 | 1 |
+| [I: rim import](#i-rim-import) | 8 | 8 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
-| **All** | **104** | **100** | **4** |
+| **All** | **104** | **101** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -1010,7 +1010,9 @@ import.
 
 ### I8. `rim import` names the files it wrote with `\` on Windows
 
-- [ ] open
+- [x] fixed: *Name the files `rim import` and `rim cargo add` wrote with `/` on Windows*
+  (`rim cargo add` and `remove`, in a workspace, named the manifest they
+  updated with `\` too: `Updated crates\app\Cargo.toml`)
 
 *(Found in the third round: the first run of the release checks on Linux and natively on Windows, 2026-12-11. Two tests of `e2e.rs` fail.)*
 

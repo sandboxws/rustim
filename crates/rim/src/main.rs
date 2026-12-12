@@ -422,14 +422,14 @@ fn dispatch(cmd: Cmd) -> Result<i32, String> {
                     Ok(imported) => {
                         items += imported.items;
                         kept += imported.raw.len();
-                        outln!("imported {}", shown.display());
+                        outln!("imported {}", project::path_text(shown));
                         for (line, why) in &imported.raw {
                             outln!("  line {line}: kept as Rust: {why}");
                         }
                     }
                     Err(why) => {
                         failed += 1;
-                        outln!("left as Rust {}: {why}", shown.display());
+                        outln!("left as Rust {}: {why}", project::path_text(shown));
                     }
                 }
             }
@@ -631,7 +631,7 @@ fn any_cargo(path: &Path, mut args: Vec<String>) -> Result<i32, String> {
             let before = project::manifests(&layout, &shadow);
             let code = cargo::passthrough(&project.cwd, &args)?;
             for file in project::carry_back(&layout, &shadow, &before)? {
-                outln!("Updated {}", file.strip_prefix(&here).unwrap_or(&file).display());
+                outln!("Updated {}", project::path_text(file.strip_prefix(&here).unwrap_or(&file)));
             }
             code
         }

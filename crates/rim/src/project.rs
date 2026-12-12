@@ -453,7 +453,9 @@ pub fn canonical(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
     Ok(full.to_str().and_then(strip_verbatim).map(PathBuf::from).unwrap_or(full))
 }
 
-fn path_text(path: &Path) -> String {
+/// A path as `rim` shows it, with `/` on every system, as positions in
+/// messages are.
+pub fn path_text(path: &Path) -> String {
     let text = path.display().to_string().replace('\\', "/");
     if text.is_empty() { ".".to_string() } else { text }
 }

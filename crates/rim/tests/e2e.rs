@@ -989,6 +989,8 @@ fn rim_cargo_add_takes_a_path_to_a_rustim_package() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{name}: {}", stderr(&out));
+        // Named from where rim ran, with `/` on Windows too.
+        assert_eq!(stdout(&out), "Updated crates/app/Cargo.toml\n", "{name}");
     }
     let manifest = fs::read_to_string(ws.join("crates/app/Cargo.toml")).unwrap();
     assert!(manifest.contains("geo = { version = \"0.1.0\", path = \"../geo\" }"), "{manifest}");
