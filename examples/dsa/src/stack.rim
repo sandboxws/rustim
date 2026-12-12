@@ -1,0 +1,79 @@
+//! A last in, first out stack over a `Vec`.
+//!
+//! `push` puts a value on top, `pop` takes the top one off, and `peek` looks
+//! at it. On an empty stack `pop` and `peek` return `None`, where Python
+//! raises `IndexError`.
+//!
+//! The end of the `Vec` is the top, so pushing and popping move nothing
+//! else: every operation is O(1), amortized for `push`, which now and then
+//! grows the `Vec`.
+//!
+//! A stack owns its values. `push` moves a value in and `pop` moves the
+//! same value out: no copy is made, and nothing else can reach it while it
+//! is on the stack.
+
+/// A last in, first out stack.
+@derive(Debug)
+pub struct Stack[T]
+  items: Vec[T]
+
+  /// An empty stack.
+  pub fn new() -> Self = Stack { items: Vec.new() }
+
+  /// Put `value` on top.
+  pub fn push(mut self, value: T)
+    self.items.push(value)
+
+  /// Take the top value off, or `None` if the stack is empty.
+  pub fn pop(mut self) -> T? = self.items.pop()
+
+  /// The top value, left where it is, or `None` if the stack is empty.
+  pub fn peek(self) -> &T? = self.items.last()
+
+  pub fn is_empty(self) -> bool = self.items.is_empty()
+
+  pub fn len(self) -> usize = self.items.len()
+
+  impl Default
+    fn default() -> Self = Self.new()
+
+test "an empty stack"
+  let stack = Stack[i32].new()
+  assert(stack.is_empty())
+  assert_eq(stack.len(), 0)
+
+test "last in, first out, and peek leaves the top in place"
+  let mut stack = Stack.new()
+  for value in [3, 1, 3, -2]
+    stack.push(value)
+  assert_eq(stack.len(), 4)
+  assert(not stack.is_empty())
+  assert_eq(stack.peek(), Some(&-2))
+  assert_eq(stack.len(), 4)
+  assert_eq(vec(stack.pop() for _ in 0..4), [Some(-2), Some(3), Some(1), Some(3)])
+  assert(stack.is_empty())
+
+test "pop on an empty stack is None"
+  assert_eq(Stack[i32].new().pop(), None)
+
+test "peek on an empty stack is None"
+  assert_eq(Stack[i32].new().peek(), None)
+
+test "values move in and out, and stacks are independent"
+  let (mut first, second) = (Stack.new(), Stack[String?].new())
+  let value = String.from("payload")
+  let address = value.as_ptr()
+  first.push(Some(value))
+  first.push(None)
+  assert_eq(first.pop(), Some(None))
+  let Some(Some(top)) = first.peek() else
+    panic("the payload is on top")
+  assert_eq(top.as_ptr(), address, "the same String, not a copy")
+  assert(second.is_empty())
+
+test "an emptied stack can be used again"
+  let mut stack = Stack.new()
+  stack.push("first")
+  assert_eq(stack.pop(), Some("first"))
+  stack.push("second")
+  assert_eq(stack.pop(), Some("second"))

@@ -1,0 +1,226 @@
+//! A binary min-heap, stored in an array.
+//!
+//! # Layout
+//!
+//! The tree is implicit in the array. The root is `items[0]`, the node at
+//! `i` has its children at `2i + 1` and `2i + 2`, and its parent at
+//! `(i - 1) / 2`. A heap keeps one rule: no node is smaller than its
+//! parent. So the minimum is the root, and every path down is sorted.
+//!
+//! ```text
+//! items = [1, 3, 5, 7, 9, 8]
+//!
+//!         1
+//!       /   \
+//!      3     5
+//!     / \   /
+//!    7   9 8
+//! ```
+//!
+//! # Operations
+//!
+//! | Operation | How | Cost |
+//! |---|---|---|
+//! | `push` | append, then swap with the parent while smaller | O(log n) |
+//! | `pop` | take the root, move the last item there, sift it down | O(log n) |
+//! | `down` | swap with the smaller child while larger than it | O(log n) |
+//! | `heapify` | `down` every parent, from the last back to the root | O(n) |
+//!
+//! `items` is public, so the tests can check the exact array after each
+//! operation, as the tests this was ported from do. `MinHeap.from_slice`
+//! copies values in their order *without* making them a heap: the tests of
+//! `down` start from such arrays.
+//!
+//! # Pitfalls
+//!
+//! - In `down`, swap with the *smaller* child. Swapping with the larger one
+//!   puts it above its smaller sibling. On a tie the left child wins.
+//! - `heapify` starts at the last parent, index `len / 2 - 1`: the leaves
+//!   are heaps already. Pushing the values one by one works too, in
+//!   O(n log n).
+//! - `pop` on a heap of one has nothing to move into the root's place.
+
+/// A min-heap of `i32`, in an array.
+@derive(Debug, Default)
+pub struct MinHeap
+  pub items: Vec[i32]
+
+  /// A heap holding a copy of `values`, in their order, not made a heap.
+  pub fn from_slice(values: &[i32]) -> MinHeap = MinHeap { items: values.to_vec() }
+
+  /// The index of the parent of `i`, which must not be the root.
+  pub fn parent(i: usize) -> usize = (i - 1) / 2
+
+  pub fn left(i: usize) -> usize = 2 * i + 1
+
+  pub fn right(i: usize) -> usize = 2 * i + 2
+
+  /// Add `value`.
+  ///
+  /// Steps:
+  /// 1. Append it: it is now the last leaf.
+  /// 2. While it is smaller than its parent, swap the two and go up.
+  pub fn push(mut self, value: i32)
+    self.items.push(value)  // 1.
+    let mut i = self.items.len() - 1
+    while i > 0  // 2.
+      let parent = MinHeap.parent(i)
+      if self.items[parent] <= self.items[i]
+        break
+      self.items.swap(parent, i)
+      i = parent
+
+  /// Remove and return the minimum, or `None` if the heap is empty.
+  ///
+  /// Steps:
+  /// 1. Take the last item off the array; on a heap of one, that is the root.
+  /// 2. Otherwise put it in the root's place, and sift it down.
+  pub fn pop(mut self) -> i32?
+    let last = self.items.pop()?  // 1.
+    if self.items.is_empty()
+      return Some(last)
+    let minimum = std.mem.replace(&mut self.items[0], last)  // 2.
+    self.down(0)
+    Some(minimum)
+
+  /// Sift the item at `i` down until neither child is smaller.
+  ///
+  /// Steps:
+  /// 1. Stop at a leaf: a node with no left child has no children.
+  /// 2. Pick the smaller child, the left one on a tie.
+  /// 3. Stop if the item is no larger than that child. Otherwise swap them,
+  ///    and go on from the child's place.
+  pub fn down(mut self, mut i: usize)
+    while MinHeap.left(i) < self.items.len()  // 1.
+      let mut child = MinHeap.left(i)
+      let right = MinHeap.right(i)
+      if right < self.items.len() and self.items[right] < self.items[child]  // 2.
+        child = right
+      if self.items[i] <= self.items[child]  // 3.
+        break
+      self.items.swap(i, child)
+      i = child
+
+/// A heap of a copy of `values`, which are left as they are.
+///
+/// Pattern: sift down every parent, from the last one back to the root. By
+/// the time a node is sifted, both its subtrees are heaps.
+///
+/// Complexity: O(n), not O(n log n): most nodes are near the bottom, and
+/// those can only move a little way down.
+pub fn heapify(values: &[i32]) -> MinHeap
+  let mut heap = MinHeap.from_slice(values)
+  for i in (0..heap.items.len() / 2).rev()
+    heap.down(i)
+  heap
+
+test "down sinks an item to its place"
+  let cases = [
+    ("already a min heap", vec(1, 3, 5, 7, 9, 8), vec(1, 3, 5, 7, 9, 8)),
+    ("swap with left child", vec(10, 3, 5), vec(3, 10, 5)),
+    ("swap with right child", vec(10, 5, 3), vec(3, 5, 10)),
+    ("choose smaller child", vec(10, 5, 3), vec(3, 5, 10)),
+    ("continue sinking", vec(10, 2, 3, 4, 5, 6, 7), vec(2, 4, 3, 10, 5, 6, 7)),
+    ("sink through right branch", vec(10, 2, 1, 4, 5, 6, 7), vec(1, 2, 6, 4, 5, 10, 7)),
+    ("only left child", vec(10, 2), vec(2, 10)),
+    ("leaf", vec(1, 2, 3), vec(1, 2, 3)),
+    ("single element", vec(42), vec(42)),
+    ("duplicates", vec(5, 5, 5, 5, 5), vec(5, 5, 5, 5, 5)),
+  ]
+  for (name, values, expected) in cases
+    let mut heap = MinHeap.from_slice(&values)
+    heap.down(0)
+    assert_eq(heap.items, expected, "{name}")
+
+test "push bubbles a value up to its place"
+  let cases = [
+    ("push into empty heap", vec(), 5, vec(5)),
+    ("push larger value", vec(1, 3, 5), 7, vec(1, 3, 5, 7)),
+    ("push smaller value to root", vec(2, 4, 6), 1, vec(1, 2, 6, 4)),
+    ("bubble up one level", vec(1, 3, 5, 7, 9), 2, vec(1, 3, 2, 7, 9, 5)),
+    ("bubble up multiple levels", vec(1, 4, 2, 8, 6, 5, 3), 0, vec(0, 1, 2, 4, 6, 5, 3, 8)),
+    ("push duplicate", vec(1, 2, 3, 4, 5), 3, vec(1, 2, 3, 4, 5, 3)),
+    ("push duplicate of root", vec(1, 2, 3), 1, vec(1, 1, 3, 2)),
+    ("negative value", vec(-2, 0, 3, 5), -10, vec(-10, -2, 3, 5, 0)),
+    ("push into single element", vec(5), 2, vec(2, 5)),
+    ("push equal to largest", vec(1, 3, 5, 7), 7, vec(1, 3, 5, 7, 7)),
+  ]
+  for (name, values, value, expected) in cases
+    let mut heap = MinHeap.from_slice(&values)
+    heap.push(value)
+    assert_eq(heap.items, expected, "{name}")
+
+test "pop takes the root and sinks the last item"
+  let cases = [
+    ("pop from single element", vec(1), 1, vec()),
+    ("pop root and move last element down", vec(1, 3, 5, 7, 9, 8), 1, vec(3, 7, 5, 8, 9)),
+    ("last element moves down multiple levels", vec(1, 3, 2, 7, 6, 5, 4), 1, vec(2, 3, 4, 7, 6, 5)),
+    ("right child is smaller", vec(1, 5, 2), 1, vec(2, 5)),
+    ("left child is smaller", vec(1, 2, 5), 1, vec(2, 5)),
+    ("duplicates", vec(1, 2, 2, 3, 4, 5), 1, vec(2, 3, 2, 5, 4)),
+    ("negative values", vec(-10, -5, -3, -2, 0), -10, vec(-5, -2, -3, 0)),
+    ("already nearly sorted", vec(1, 2, 3, 4, 5, 6, 7), 1, vec(2, 4, 3, 7, 5, 6)),
+  ]
+  for (name, values, minimum, remaining) in cases
+    let mut heap = MinHeap.from_slice(&values)
+    assert_eq(heap.pop(), Some(minimum), "{name}")
+    assert_eq(heap.items, remaining, "{name}")
+
+test "pop returns the values in order"
+  let mut heap = MinHeap.default()
+  for value in [5, 1, 9, 3, 7, 2, 8, 4, 6]
+    heap.push(value)
+  let mut popped = Vec.new()
+  while let Some(value) = heap.pop()
+    popped.push(value)
+  assert_eq(popped, Vec.from_iter(1..10))
+
+test "heapify copies its input and makes a heap of it"
+  for values in [vec(), vec(1), vec(5, 1, 3, 1, -2)]
+    let mut heap = heapify(&values)
+    let mut sorted = values.clone()
+    sorted.sort()
+    assert_eq(vec(heap.pop().unwrap() for _ in 0..values.len()), sorted)
+    assert_eq(heap.pop(), None)
+
+test "pop on an empty heap is None"
+  assert_eq(MinHeap.default().pop(), None)
+
+test "parent and children are found by arithmetic"
+  for index in 1..16
+    assert_eq(MinHeap.parent(index), (index - 1) / 2)
+    assert_eq(MinHeap.left(index), index * 2 + 1)
+    assert_eq(MinHeap.right(index), index * 2 + 2)
+
+test "from slice copies without making a heap"
+  let values = [9, 1, 4]
+  let mut heap = MinHeap.from_slice(&values)
+  assert_eq(heap.items, values)
+  heap.items[0] = 2
+  assert_eq(values, [9, 1, 4])
+
+test "down repairs a subtree and prefers the left child on a tie"
+  let mut heap = MinHeap.from_slice(&[0, 9, 1, 2, 2, 3, 4])
+  heap.down(1)
+  assert_eq(heap.items, [0, 2, 1, 9, 2, 3, 4])
+
+test "a mix of pushes and pops matches a list"
+  let mut rng = crate.rng.Rng.new(0)
+  let mut heap = MinHeap.default()
+  let mut expected: Vec[i32] = Vec.new()
+  for _ in 0..500
+    if expected.is_empty() or rng.below(2) == 1
+      let value = rng.between(-50, 50)
+      heap.push(value)
+      expected.push(value)
+    else
+      let minimum = *expected.iter().min().unwrap()
+      assert_eq(heap.pop(), Some(minimum))
+      let at = expected.iter().position(v => *v == minimum).unwrap()
+      expected.remove(at)
+    assert_eq(heap.items.len(), expected.len())
+  expected.sort()
+  assert_eq(vec(heap.pop().unwrap() for _ in 0..expected.len()), expected)
+  assert_eq(heap.pop(), None)
+  heap.push(7)
+  assert_eq(heap.pop(), Some(7))

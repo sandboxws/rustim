@@ -1,0 +1,477 @@
+//! A least recently used (LRU) cache, with an optional time to live.
+//!
+//! `put(key, value)` adds or updates an entry, and `get(key)` returns a
+//! copy of its value. Both make the entry the most recently used; a miss
+//! changes nothing. A `put` that takes the cache over its capacity evicts
+//! the least recently used entry. A cache of capacity 0 stores nothing.
+//!
+//! With a time to live (ttl), every `put` gives its entry a deadline `ttl`
+//! seconds later, and `get` does not move it. An entry expires at its
+//! deadline. Every method first drops the entries that have expired, so
+//! `len` and `is_empty` count only live ones. A ttl of 0 stores nothing; a
+//! negative, NaN or infinite one is an error.
+//!
+//! # How
+//!
+//! Two `OrderedMap`s, as the Python original has two `OrderedDict`s:
+//!
+//! - `items`, from the least to the most recently used. `get` and `put`
+//!   move a key to the end, and eviction takes the first.
+//! - `expires_at`, from the earliest deadline to the latest. Every `put`
+//!   sets a deadline `ttl` from now and moves its key to the end. All
+//!   entries share one ttl, so the end always has the latest deadline, and
+//!   expiring is taking the first entry while its deadline has passed.
+//!
+//! The two orders differ, because reading an entry makes it recent but
+//! does not give it longer to live.
+//!
+//! ```text
+//! put a, put b, get a            items: b, a      expires_at: a, b
+//! ```
+//!
+//! # The clock
+//!
+//! The clock is a function that returns seconds and never goes back. It is
+//! `monotonic` by default, and the tests pass one that they move by hand.
+//! It is a type parameter, so any closure will do, and Rust works out from
+//! its type whether the cache can be shared between threads.
+//!
+//! # Sharing between threads
+//!
+//! As in `priority_queue`, the state sits in a `Mutex`, so the methods take
+//! `self` and each of them is atomic. `get` returns a clone of the value: a
+//! reference into the cache would outlive the lock. A stored `None` is a
+//! hit, `Some(None)`, and is never confused with a miss.
+//!
+//! # Complexity
+//!
+//! O(1) per operation, on average; a call may first expire O(capacity)
+//! entries. O(capacity) space.
+
+use std.hash.Hash
+use std.sync.{Mutex, MutexGuard, OnceLock}
+use std.time.Instant
+
+use crate.ordered_map.OrderedMap
+
+static START: OnceLock[Instant] = OnceLock.new()
+
+/// Seconds since the first call: a clock that never goes back.
+pub fn monotonic() -> f64 = START.get_or_init(Instant.now).elapsed().as_secs_f64()
+
+/// What the lock guards.
+struct State[K, V]
+  items: OrderedMap[K, V]
+  expires_at: OrderedMap[K, f64]
+
+/// A least recently used cache, with an optional time to live, on the
+/// clock `C`.
+pub struct LruCache[K, V, C = fn() -> f64]
+  capacity: usize
+  ttl: f64?
+  timer: C
+  state: Mutex[State[K, V]]
+
+impl[K: Hash + Eq + Clone, V: Clone] LruCache[K, V]
+  /// A cache of `capacity` entries that never expire.
+  pub fn new(capacity: usize) -> Self
+    Self { capacity, ttl: None, timer: monotonic, state: Mutex.new(State.new()) }
+
+  /// A cache whose entries expire `ttl` seconds after their last `put`.
+  pub fn with_ttl(capacity: usize, ttl: f64) -> Self ! &static str
+    Self.with_timer(capacity, Some(ttl), monotonic)
+
+impl[K: Hash + Eq + Clone, V: Clone, C: Fn() -> f64] LruCache[K, V, C]
+  /// A cache on the clock `timer`; a `ttl` of `None` never expires.
+  pub fn with_timer(capacity: usize, ttl: f64?, timer: C) -> Self ! &static str
+    if ttl.is_some_and(ttl => not ttl.is_finite() or ttl < 0.0)
+      return Err("ttl must be finite and non-negative")
+    Ok(LruCache { capacity, ttl, timer, state: Mutex.new(State.new()) })
+
+  /// A copy of the value of `key`, or `None` if it is not here or has
+  /// expired. A hit makes the entry the most recently used; its deadline
+  /// stays where it was.
+  pub fn get(self, key: &K) -> V?
+    let mut state = self.lock()
+    self.expire(&mut state)
+    let value = state.items.get(key)?.clone()
+    state.items.move_to_end(key)
+    Some(value)
+
+  /// Add or update an entry, as the most recently used.
+  ///
+  /// Steps:
+  /// 1. Drop the expired entries. A capacity or ttl of 0 stores nothing.
+  /// 2. Set the value, and make the key the most recent.
+  /// 3. With a ttl, give the key a new deadline, now the latest.
+  /// 4. Over capacity: evict the least recent key, and its deadline.
+  pub fn put(self, key: K, value: V)
+    let mut state = self.lock()
+    let now = self.expire(&mut state)  // 1.
+    if self.capacity == 0 or self.ttl == Some(0.0)
+      return
+    state.items.insert(key.clone(), value)  // 2.
+    state.items.move_to_end(&key)
+    if let (Some(now), Some(ttl)) = (now, self.ttl)  // 3.
+      state.expires_at.insert(key.clone(), now + ttl)
+      state.expires_at.move_to_end(&key)
+    if state.items.len() > self.capacity  // 4.
+      if let Some((oldest, _)) = state.items.pop_first()
+        state.expires_at.remove(&oldest)
+
+  /// Whether no live entry is left.
+  pub fn is_empty(self) -> bool = self.len() == 0
+
+  /// The number of live entries.
+  pub fn len(self) -> usize
+    let mut state = self.lock()
+    self.expire(&mut state)
+    state.items.len()
+
+  /// Drop the entries whose deadline has come, earliest first, and return
+  /// the time now. Without a ttl there is nothing to drop, and the clock
+  /// is not read: `None`.
+  fn expire(self, state: &mut State[K, V]) -> f64?
+    self.ttl?  // no ttl: nothing expires, and the clock is not read
+    let now = (self.timer)()
+    while let Some((_, &deadline)) = state.expires_at.first()
+      if deadline > now
+        break
+      if let Some((key, _)) = state.expires_at.pop_first()
+        state.items.remove(&key)
+    Some(now)
+
+  fn lock(self) -> MutexGuard[_, State[K, V]] = self.state.lock().unwrap()
+
+impl[K: Hash + Eq + Clone, V] State[K, V]
+  fn new() -> Self = State { items: OrderedMap.new(), expires_at: OrderedMap.new() }
+
+/// A clock the tests move by hand: `timer` reads it, `advance` moves it on.
+@cfg(test)
+@derive(Default)
+struct FakeClock
+  now: std.rc.Rc[std.cell.Cell[f64]]
+
+  fn timer(self) -> impl Fn() -> f64
+    let now = self.now.clone()
+    move () => now.get()
+
+  fn advance(self, seconds: f64)
+    self.now.set(self.now.get() + seconds)
+
+  fn now(self) -> f64 = self.now.get()
+
+test "an empty cache"
+  let cache = LruCache[&str, i32].new(2)
+  assert(cache.is_empty())
+  assert_eq(cache.len(), 0)
+  assert_eq(cache.get(&"missing"), None)
+  assert(cache.is_empty())
+  assert_eq(cache.len(), 0)
+
+test "insertion and eviction"
+  let cache = LruCache.new(2)
+  cache.put("first", 1)
+  cache.put("second", 2)
+  assert_eq(cache.len(), 2)
+  assert(not cache.is_empty())
+
+  cache.put("third", 3)
+  assert_eq(cache.get(&"first"), None)
+  assert_eq(cache.get(&"second"), Some(2))
+  assert_eq(cache.get(&"third"), Some(3))
+  assert_eq(cache.len(), 2)
+
+test "get makes an entry the most recently used"
+  let cache = LruCache.new(2)
+  cache.put("first", 1)
+  cache.put("second", 2)
+  assert_eq(cache.get(&"first"), Some(1))
+  assert_eq(cache.get(&"first"), Some(1))
+  cache.put("third", 3)
+
+  assert_eq(cache.get(&"second"), None)
+  assert_eq(cache.get(&"first"), Some(1))
+  assert_eq(cache.get(&"third"), Some(3))
+  assert_eq(cache.len(), 2)
+
+test "put updates the value and makes it the most recently used"
+  let cache = LruCache.new(2)
+  cache.put("first", 1)
+  cache.put("second", 2)
+  cache.put("first", 10)
+  assert_eq(cache.len(), 2)
+  cache.put("third", 3)
+
+  assert_eq(cache.get(&"second"), None)
+  assert_eq(cache.get(&"first"), Some(10))
+  assert_eq(cache.get(&"third"), Some(3))
+  assert_eq(cache.len(), 2)
+
+test "repeated updates do not evict other keys"
+  let cache = LruCache.new(2)
+  cache.put("first", 1)
+  cache.put("second", 2)
+  for value in 3..10
+    cache.put("second", value)
+
+  assert_eq(cache.len(), 2)
+  assert_eq(cache.get(&"first"), Some(1))
+  assert_eq(cache.get(&"second"), Some(9))
+
+test "a miss does not change the eviction order"
+  let cache = LruCache.new(2)
+  cache.put("first", 1)
+  cache.put("second", 2)
+  assert_eq(cache.get(&"missing"), None)
+  cache.put("third", 3)
+
+  assert_eq(cache.get(&"first"), None)
+  assert_eq(cache.get(&"second"), Some(2))
+  assert_eq(cache.get(&"third"), Some(3))
+
+test "a capacity of one"
+  let cache = LruCache.new(1)
+  cache.put(0, 0)
+  cache.put(0, 10)
+  assert_eq(cache.get(&0), Some(10))
+  assert_eq(cache.len(), 1)
+
+  cache.put(1, 20)
+  assert_eq(cache.get(&0), None)
+  assert_eq(cache.get(&1), Some(20))
+  cache.put(0, 30)
+  assert_eq(cache.get(&1), None)
+  assert_eq(cache.get(&0), Some(30))
+  assert_eq(cache.len(), 1)
+
+test "a capacity of zero stays empty"
+  let cache = LruCache.new(0)
+  for value in 0..3
+    cache.put("key", value)
+    assert_eq(cache.get(&"key"), None)
+    assert_eq(cache.len(), 0)
+    assert(cache.is_empty())
+
+test "a stored None or zero is a hit, and is made the most recently used"
+  for value in [None, Some(0)]
+    let cache = LruCache.new(2)
+    cache.put("stored", value)
+    cache.put("other", Some(1))
+    assert_eq(cache.get(&"stored"), Some(value))
+    cache.put("new", Some(2))
+
+    assert_eq(cache.get(&"other"), None)
+    assert_eq(cache.get(&"stored"), Some(value))
+    assert_eq(cache.len(), 2)
+
+test "any hashable key and any value, and instances are independent"
+  use std.collections.HashMap
+  let first = LruCache.new(1)
+  let second = LruCache.new(1)
+  let key = ("task", 1)
+  first.put(key, HashMap.from([("result", 10)]))
+
+  assert_eq(first.get(&("task", 1)), Some(HashMap.from([("result", 10)])))
+  assert_eq(second.get(&key), None)
+  assert(second.is_empty())
+  second.put(key, HashMap.from([("result", 20)]))
+  first.put(("task", 2), HashMap.from([("result", 30)]))
+  assert_eq(first.get(&key), None)
+  assert_eq(second.get(&key), Some(HashMap.from([("result", 20)])))
+
+test "a mix of operations matches a model"
+  use std.collections.HashMap
+  for capacity in [0, 1, 3, 7]
+    let cache = LruCache.new(capacity)
+    let mut values: HashMap[usize, i32?] = HashMap.new()
+    let mut recency: Vec[usize] = Vec.new()
+    let mut rng = crate.rng.Rng.new(146)
+
+    for _ in 0..300
+      let key = rng.below(10)
+      if rng.below(3) == 0
+        assert_eq(cache.get(&key), values.get(&key).copied())
+        if values.contains_key(&key)
+          recency.retain(k => *k != key)
+          recency.push(key)
+      else
+        let value = *rng.choose(&[None, Some(0), Some(10), Some(20)])
+        cache.put(key, value)
+        recency.retain(k => *k != key)
+        values.insert(key, value)
+        recency.push(key)
+        if values.len() > capacity
+          values.remove(&recency.remove(0))
+
+      assert_eq(cache.len(), values.len())
+      assert_eq(cache.is_empty(), values.is_empty())
+
+    for key in 0..10
+      assert_eq(cache.get(&key), values.get(&key).copied())
+
+test "an entry expires at its deadline, and reading it does not extend it"
+  let clock = FakeClock.default()
+  let cache = LruCache.with_timer(2, Some(5.0), clock.timer()).unwrap()
+  cache.put("key", 10)
+  clock.advance(4.5)
+  assert_eq(cache.get(&"key"), Some(10))
+  clock.advance(0.5)
+
+  assert_eq(cache.get(&"key"), None)
+  assert(cache.is_empty())
+  assert_eq(cache.len(), 0)
+
+test "put resets the deadline"
+  let clock = FakeClock.default()
+  let cache = LruCache.with_timer(2, Some(5.0), clock.timer()).unwrap()
+  cache.put("key", 1)
+  clock.advance(4.0)
+  cache.put("key", 2)
+  clock.advance(1.0)
+  assert_eq(cache.get(&"key"), Some(2))
+  assert_eq(cache.len(), 1)
+  clock.advance(4.0)
+
+  assert_eq(cache.get(&"key"), None)
+  cache.put("key", 3)
+  assert_eq(cache.get(&"key"), Some(3))
+  clock.advance(5.0)
+  assert_eq(cache.get(&"key"), None)
+
+test "an expired entry goes before a live one is evicted"
+  let clock = FakeClock.default()
+  let cache = LruCache.with_timer(2, Some(5.0), clock.timer()).unwrap()
+  cache.put("older", 1)
+  clock.advance(2.0)
+  cache.put("newer", 2)
+  assert_eq(cache.get(&"older"), Some(1))
+  clock.advance(3.0)
+  cache.put("newest", 3)
+
+  assert_eq(cache.get(&"older"), None)
+  assert_eq(cache.get(&"newer"), Some(2))
+  assert_eq(cache.get(&"newest"), Some(3))
+  assert_eq(cache.len(), 2)
+
+test "an update moves the deadline, whatever the recency"
+  let clock = FakeClock.default()
+  let cache = LruCache.with_timer(2, Some(5.0), clock.timer()).unwrap()
+  cache.put("first", 1)
+  clock.advance(1.0)
+  cache.put("second", 2)
+  clock.advance(1.0)
+  cache.put("first", 10)
+  assert_eq(cache.get(&"second"), Some(2))
+  clock.advance(4.0)
+
+  assert_eq(cache.len(), 1)
+  assert_eq(cache.get(&"second"), None)
+  assert_eq(cache.get(&"first"), Some(10))
+  clock.advance(1.0)
+  assert(cache.is_empty())
+
+test "len and is empty leave out expired entries without a get"
+  let clock = FakeClock.default()
+  let cache = LruCache.with_timer(3, Some(2.0), clock.timer()).unwrap()
+  cache.put("first", 1)
+  clock.advance(1.0)
+  cache.put("second", 2)
+  cache.put("third", 3)
+  clock.advance(1.0)
+
+  assert_eq(cache.len(), 2)
+  assert(not cache.is_empty())
+  clock.advance(1.0)
+  assert(cache.is_empty())
+  assert_eq(cache.len(), 0)
+
+test "no ttl means no expiry"
+  let clock = FakeClock.default()
+  let cache = LruCache.with_timer(1, None, clock.timer()).unwrap()
+  cache.put("key", 10)
+  clock.advance(1_000_000.0)
+
+  assert_eq(cache.get(&"key"), Some(10))
+  assert_eq(cache.len(), 1)
+  assert(not cache.is_empty())
+
+test "a capacity or a ttl of zero stays empty"
+  for (capacity, ttl) in [(0, 5.0), (2, 0.0), (0, 0.0)]
+    let clock = FakeClock.default()
+    let cache = LruCache.with_timer(capacity, Some(ttl), clock.timer()).unwrap()
+    for value in 0..3
+      cache.put("key", value)
+      assert_eq(cache.get(&"key"), None)
+      assert_eq(cache.len(), 0)
+      assert(cache.is_empty())
+      clock.advance(1.0)
+
+test "a negative, NaN or infinite ttl is an error"
+  for ttl in [-1.0, f64.NAN, f64.INFINITY, f64.NEG_INFINITY]
+    let cache = LruCache[&str, i32].with_ttl(2, ttl)
+    assert_eq(cache.err(), Some("ttl must be finite and non-negative"), "{ttl}")
+
+test "a stored None or zero expires"
+  for value in [None, Some(0)]
+    let clock = FakeClock.default()
+    let cache = LruCache.with_timer(1, Some(1.0), clock.timer()).unwrap()
+    cache.put("key", value)
+    assert_eq(cache.get(&"key"), Some(value))
+    clock.advance(1.0)
+
+    assert_eq(cache.get(&"key"), None)
+    assert_eq(cache.len(), 0)
+
+test "caches expire on their own clocks"
+  let (first_clock, second_clock) = (FakeClock.default(), FakeClock.default())
+  let first = LruCache.with_timer(1, Some(2.0), first_clock.timer()).unwrap()
+  let second = LruCache.with_timer(1, Some(5.0), second_clock.timer()).unwrap()
+  first.put("key", 10)
+  second.put("key", 20)
+  first_clock.advance(2.0)
+
+  assert(first.is_empty())
+  assert_eq(second.get(&"key"), Some(20))
+  second_clock.advance(5.0)
+  assert(second.is_empty())
+
+test "with a ttl, a mix of operations matches a model"
+  use std.collections.HashMap
+  for capacity in [0, 1, 3]
+    for ttl in [0.0, 0.5, 3.0]
+      let clock = FakeClock.default()
+      let cache = LruCache.with_timer(capacity, Some(ttl), clock.timer()).unwrap()
+      let mut values: HashMap[usize, (i32?, f64)] = HashMap.new()
+      let mut recency: Vec[usize] = Vec.new()
+      let mut rng = crate.rng.Rng.new(146)
+
+      for _ in 0..300
+        clock.advance(*rng.choose(&[0.0, 0.25, 0.5, 1.0]))
+        let now = clock.now()
+        let expired = vec(*key for (key, (_, deadline)) in &values if *deadline <= now)
+        for key in expired
+          values.remove(&key)
+          recency.retain(k => *k != key)
+
+        let key = rng.below(6)
+        if rng.below(3) == 0
+          assert_eq(cache.get(&key), values.get(&key).map(.0))
+          if values.contains_key(&key)
+            recency.retain(k => *k != key)
+            recency.push(key)
+        else
+          let value = *rng.choose(&[None, Some(0), Some(10), Some(20)])
+          cache.put(key, value)
+          recency.retain(k => *k != key)
+          if ttl > 0.0
+            values.insert(key, (value, now + ttl))
+            recency.push(key)
+            if values.len() > capacity
+              values.remove(&recency.remove(0))
+
+        assert_eq(cache.len(), values.len(), "capacity {capacity}, ttl {ttl}")
+        assert_eq(cache.is_empty(), values.is_empty())
+
+      for key in 0..6
+        assert_eq(cache.get(&key), values.get(&key).map(.0))

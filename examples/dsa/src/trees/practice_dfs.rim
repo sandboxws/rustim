@@ -43,7 +43,7 @@
 //! | Serialize and Deserialize Binary Tree | preorder, with a marker for `None` |
 //! | Construct Binary Tree from Preorder and Inorder Traversal | preorder picks the root, inorder splits left from right |
 
-use crate.helpers.{Tree, TreeNode}
+use crate.trees.helpers.{Tree, TreeNode}
 
 /// LeetCode 104 · Maximum Depth of Binary Tree.
 ///
@@ -470,7 +470,7 @@ pub fn lowest_common_ancestor_bst[a](root: &a TreeNode?, p: &TreeNode, q: &TreeN
   None
 
 @cfg(test)
-fn tree(text: &str) -> Tree = crate.helpers.parse_tree(text)
+fn tree(text: &str) -> Tree = crate.trees.helpers.parse_tree(text)
 
 /// The node holding `val`, for the tests: the first found in preorder.
 @cfg(test)
@@ -493,13 +493,13 @@ test "max depth counts the nodes of the longest path"
 test "invert tree mirrors in place"
   for text in ["[]", "[1]", "[2, 1, 3]", "[4, 2, 7, 1, 3, 6, 9]"]
     let mut root = tree(text)
-    let mut before = crate.dfs.inorder(root.as_deref())
+    let mut before = crate.trees.dfs.inorder(root.as_deref())
     invert_tree(&mut root)
     before.reverse()
-    assert_eq(crate.dfs.inorder(root.as_deref()), before, "{text}")
+    assert_eq(crate.trees.dfs.inorder(root.as_deref()), before, "{text}")
   let mut root = tree("[4, 2, 7, 1, 3]")
   invert_tree(&mut root)
-  assert_eq(crate.dfs.preorder(root.as_deref()), vec(4, 7, 2, 3, 1))
+  assert_eq(crate.trees.dfs.preorder(root.as_deref()), vec(4, 7, 2, 3, 1))
 
 test "has path sum needs a path that ends at a leaf"
   let example = "[5, 4, 8, 11, null, 13, 4, 7, 2]"
@@ -611,7 +611,7 @@ test "kth smallest on a deep chain, and past the end"
   let n = 5000
   let mut values = vec(Some(0))
   values.extend(vec(v for i in 1..n for v in [None, Some(i)]))
-  let chain = crate.helpers.build_tree(&values)
+  let chain = crate.trees.helpers.build_tree(&values)
   assert_eq(kth_smallest(chain.as_deref(), n as usize), Some(n - 1))
   assert_eq(kth_smallest(chain.as_deref(), n as usize + 1), None)
   assert_eq(kth_smallest(chain.as_deref(), 0), None)

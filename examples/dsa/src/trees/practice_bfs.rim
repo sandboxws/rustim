@@ -28,7 +28,7 @@
 
 use std.collections.VecDeque
 
-use crate.helpers.TreeNode
+use crate.trees.helpers.TreeNode
 
 /// LeetCode 199 · Binary Tree Right Side View.
 ///
@@ -173,7 +173,7 @@ pub fn average_of_levels(root: &TreeNode?) -> Vec[f64]
 const EXAMPLE: &str = "[3, 9, 20, null, null, 15, 7]"
 
 @cfg(test)
-fn tree(text: &str) -> crate.helpers.Tree = crate.helpers.parse_tree(text)
+fn tree(text: &str) -> crate.trees.helpers.Tree = crate.trees.helpers.parse_tree(text)
 
 test "right side view keeps the last node of each level"
   let cases = [

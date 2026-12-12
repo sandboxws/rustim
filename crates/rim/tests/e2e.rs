@@ -122,14 +122,14 @@ fn test_blocks_run_as_rust_tests() {
     assert!(stdout(&out).contains("2 passed"), "{}", stdout(&out));
 }
 
-/// The tests of the `trees` example, a library in seven modules, run
-/// without a failure or a warning.
+/// The tests of the `dsa` example, a library whose `trees` module has
+/// seven modules of its own, run without a failure or a warning.
 #[test]
 fn the_tests_of_a_library_example_pass() {
-    let dir = root().join("examples/trees");
+    let dir = root().join("examples/dsa");
     let out = rim(&["test", "--path", path_str(&dir)]);
     assert!(out.status.success(), "{}", stderr(&out));
-    assert!(stdout(&out).contains("34 passed; 0 failed"), "{}", stdout(&out));
+    assert!(stdout(&out).contains("106 passed; 0 failed"), "{}", stdout(&out));
     assert!(!stderr(&out).contains("warning"), "{}", stderr(&out));
 
     // `--path` is rim's, also after an option of cargo's.
@@ -139,7 +139,7 @@ fn the_tests_of_a_library_example_pass() {
         args.extend(path);
         let out = Command::new(env!("CARGO_BIN_EXE_rim")).args(&args).current_dir(std::env::temp_dir()).output().unwrap();
         assert!(out.status.success(), "{args:?}: {}", stderr(&out));
-        assert!(stdout(&out).contains("34 passed; 0 failed"), "{args:?}: {}", stdout(&out));
+        assert!(stdout(&out).contains("106 passed; 0 failed"), "{args:?}: {}", stdout(&out));
     }
 }
 
@@ -147,7 +147,7 @@ fn the_tests_of_a_library_example_pass() {
 /// before `--`, and the test runner's after it.
 #[test]
 fn rim_test_takes_the_arguments_of_cargo_test() {
-    let dir = root().join("examples/trees");
+    let dir = root().join("examples/dsa");
     let ran = |args: &[&str]| {
         let mut all = vec!["test", "--path", path_str(&dir)];
         all.extend(args);
@@ -155,14 +155,14 @@ fn rim_test_takes_the_arguments_of_cargo_test() {
         assert!(out.status.success(), "{args:?}: {}", stderr(&out));
         stdout(&out)
     };
-    for args in [&["max_depth"][..], &["--", "max_depth"], &["--lib", "max_depth", "--", "--exact", "practice_dfs::rim_tests::max_depth_counts_the_nodes_of_the_longest_path"]] {
-        assert!(ran(args).contains("1 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out"), "{args:?}");
+    for args in [&["max_depth"][..], &["--", "max_depth"], &["--lib", "max_depth", "--", "--exact", "trees::practice_dfs::rim_tests::max_depth_counts_the_nodes_of_the_longest_path"]] {
+        assert!(ran(args).contains("1 passed; 0 failed; 0 ignored; 0 measured; 105 filtered out"), "{args:?}");
     }
     // The runner's arguments after an option of cargo's filter nothing out.
     let out = ran(&["--lib", "--", "--nocapture"]);
-    assert!(out.contains("34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"), "{out}");
+    assert!(out.contains("106 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"), "{out}");
     let out = ran(&["--lib", "--", "--list"]);
-    assert_eq!(out.matches(": test\n").count(), 34, "{out}");
+    assert_eq!(out.matches(": test\n").count(), 106, "{out}");
     assert!(!ran(&["--no-run"]).contains("passed"));
     let out = rim(&["test", "--path", path_str(&dir), "--no-such-option"]);
     assert!(!out.status.success());

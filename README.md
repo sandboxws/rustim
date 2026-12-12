@@ -240,7 +240,7 @@ Each directory in [examples/](examples) is a runnable project
 | `mixed` | `.rim` and `.rs` modules in one crate, and a `rust` block |
 | `workspace` | a Cargo workspace: two Rustim packages and a plain Rust one |
 | `dsl` | extension traits, operators, pipes, comprehensions and closure shorthands: a router, a query, a vector type |
-| `trees` | DFS and BFS on trees, graphs and grids, with 18 interview problems: a library in seven modules, with 34 tests |
+| `dsa` | data structures and algorithms: a stack, a min-heap, a priority queue that threads share, union-find, two LRU caches, and DFS and BFS on trees, graphs and grids with 18 interview problems; a library with 106 tests |
 | `tour` | most of the language in one file |
 | `showcase` | sixteen short programs, one idea each, with the Rust each one becomes next to it: run one with `--bin hero` |
 

@@ -1,0 +1,227 @@
+//! A min-priority queue that threads can share.
+//!
+//! `push(value, priority)` adds a value, and `pop` takes out the value of
+//! lowest priority; `peek` returns a copy of it and leaves it in. Values of
+//! equal priority come out in the order they went in, and the values
+//! themselves are never compared, so they need no ordering of their own.
+//!
+//! # How
+//!
+//! A `BinaryHeap` of entries `(priority, order, value)`, where `order`
+//! counts the pushes. Entries compare by priority, then by order, and no
+//! two share an order, so a comparison never gets as far as the values.
+//! `BinaryHeap` is a max-heap: the comparison is turned round, so that the
+//! entry to come out first is the greatest.
+//!
+//! A priority is anything that turns into an `f64` without loss: `f64`,
+//! `f32` and the integers up to 32 bits, as Python takes `int | float`.
+//! Priorities compare with `f64.total_cmp`, which orders every `f64`, NaN
+//! included, where `<` has no answer for NaN.
+//!
+//! # Sharing between threads
+//!
+//! The heap sits in a `Mutex`, so the methods take `self`, a shared
+//! reference, and each of them is atomic. A sequence of them is not:
+//! another thread can pop between `is_empty` and `pop`. That is why `pop`
+//! returns an `Option` instead of trusting a check made before it.
+//!
+//! Threads from `std.thread.scope` borrow a queue as it is; a queue that
+//! outlives the scope goes in an `Arc`. Rust checks the rest: the queue can
+//! be shared only if its values can be sent between threads, and without
+//! the `Mutex`, `push` would need `mut self`, which a shared queue cannot
+//! give.
+//!
+//! # Complexity
+//!
+//! `push` and `pop` O(log n); `peek`, `is_empty` and `len` O(1).
+
+use std.cmp.Ordering
+use std.collections.BinaryHeap
+use std.sync.{Mutex, MutexGuard}
+
+/// A queued value, with what orders it.
+struct Entry[T]
+  priority: f64
+  order: u64
+  value: T
+
+  /// Turned round: the lowest priority, then the earliest push, is the
+  /// greatest, so it is the one the max-heap gives first.
+  impl Ord
+    fn cmp(self, other: &Self) -> Ordering
+      other.priority.total_cmp(&self.priority).then(other.order.cmp(&self.order))
+
+  impl PartialOrd
+    fn partial_cmp(self, other: &Self) -> Ordering? = Some(self.cmp(other))
+
+  impl PartialEq
+    fn eq(self, other: &Self) -> bool = self.cmp(other) == Ordering.Equal
+
+  impl Eq
+
+/// What the lock guards.
+struct Heap[T]
+  entries: BinaryHeap[Entry[T]]
+  next_order: u64
+
+/// A min-priority queue, first in first out among equal priorities.
+pub struct PriorityQueue[T]
+  heap: Mutex[Heap[T]]
+
+  pub fn new() -> Self
+    PriorityQueue { heap: Mutex.new(Heap { entries: BinaryHeap.new(), next_order: 0 }) }
+
+  /// Add `value`: the lower its `priority`, the sooner it comes out.
+  pub fn push(self, value: T, priority: impl Into[f64])
+    let mut heap = self.lock()
+    let order = heap.next_order
+    heap.next_order += 1
+    heap.entries.push(Entry { priority: priority.into(), order, value })
+
+  /// Take out the value of lowest priority, or `None` if there is none.
+  pub fn pop(self) -> T? = self.lock().entries.pop().map(.value)
+
+  /// A copy of the value that `pop` would take out.
+  ///
+  /// A copy, because a reference into the heap would outlive the lock, and
+  /// another thread could pop the value while it was still being read.
+  pub fn peek(self) -> T? where T: Clone = self.lock().entries.peek().map(.value.clone())
+
+  /// Whether the queue is empty, as of the call: another thread may change
+  /// it at once.
+  pub fn is_empty(self) -> bool = self.lock().entries.is_empty()
+
+  /// The number of values queued, as of the call.
+  pub fn len(self) -> usize = self.lock().entries.len()
+
+  fn lock(self) -> MutexGuard[_, Heap[T]] = self.heap.lock().unwrap()
+
+  impl Default
+    fn default() -> Self = Self.new()
+
+test "an empty queue"
+  let queue = PriorityQueue[&str].new()
+  assert(queue.is_empty())
+  assert_eq(queue.len(), 0)
+
+test "the lowest priority comes out first, and peek leaves it in"
+  let queue = PriorityQueue.new()
+  queue.push("last", 5)
+  queue.push("third", 0.5)
+  queue.push("first", -3)
+  queue.push("second", -1.5)
+  assert_eq(queue.len(), 4)
+  assert(not queue.is_empty())
+  assert_eq(queue.peek(), Some("first"))
+  assert_eq(queue.peek(), Some("first"))
+  assert_eq(queue.len(), 4)
+  assert_eq(vec(queue.pop().unwrap() for _ in 0..4), ["first", "second", "third", "last"])
+  assert(queue.is_empty())
+  assert_eq(queue.len(), 0)
+
+test "equal priorities come out in the order they went in"
+  let queue = PriorityQueue.new()
+  queue.push("first", 1)
+  queue.push("second", 1.0)
+  queue.push("urgent", 0)
+  queue.push("third", 1)
+  assert_eq(vec(queue.pop().unwrap() for _ in 0..4), ["urgent", "first", "second", "third"])
+
+test "pop on an empty queue is None"
+  assert_eq(PriorityQueue[i32].new().pop(), None)
+
+test "peek on an empty queue is None"
+  assert_eq(PriorityQueue[i32].new().peek(), None)
+
+test "values move in and out, and queues are independent"
+  let (first, second) = (PriorityQueue.new(), PriorityQueue[String?].new())
+  let value = String.from("payload")
+  let address = value.as_ptr()
+  first.push(Some(value), 2)
+  first.push(None, 1)
+  assert_eq(first.pop(), Some(None))
+  assert_eq(first.peek(), Some(Some(String.from("payload"))), "a copy")
+  let popped = first.pop().flatten().unwrap()
+  assert_eq(popped.as_ptr(), address, "the same String, not a copy")
+  assert(second.is_empty())
+
+test "pushes and pops interleave, and an emptied queue can be used again"
+  let queue = PriorityQueue.new()
+  queue.push("later", 2)
+  queue.push("first", 1)
+  assert_eq(queue.pop(), Some("first"))
+  queue.push("next", 0)
+  assert_eq(queue.pop(), Some("next"))
+  queue.push("tied", 2)
+  assert_eq(queue.pop(), Some("later"))
+  assert_eq(queue.pop(), Some("tied"))
+  assert(queue.is_empty())
+
+  queue.push("reused", -1)
+  assert_eq(queue.peek(), Some("reused"))
+  assert_eq(queue.pop(), Some("reused"))
+  assert(queue.is_empty())
+
+test "concurrent pushes keep each producer's order among equal priorities"
+  use std.sync.Barrier
+  use std.thread
+  let queue = PriorityQueue.new()
+  let (producers, per_producer) = (8, 100)
+  let start = Barrier.new(producers)
+  thread.scope s =>
+    for producer in 0..producers
+      let (queue, start) = (&queue, &start)
+      s.spawn move () =>
+        start.wait()
+        for index in 0..per_producer
+          queue.push((producer, index), 1)
+
+  assert_eq(queue.len(), producers * per_producer)
+  let items = vec(queue.pop().unwrap() for _ in 0..queue.len())
+  for producer in 0..producers
+    let indices = vec(index for &(from, index) in &items if from == producer)
+    assert_eq(indices, Vec.from_iter(0..per_producer))
+  assert(queue.is_empty())
+
+test "concurrent producers and consumers lose nothing"
+  use std.sync.Barrier
+  use std.sync.atomic.{AtomicBool, Ordering}
+  use std.thread
+  let queue = PriorityQueue.new()
+  let (producers, consumers, per_producer) = (4, 4, 200)
+  let total = producers * per_producer
+  let start = Barrier.new(producers + consumers)
+  let producers_done = AtomicBool.new(false)
+  let mut items = thread.scope s =>
+    let mut pushing = Vec.new()
+    for producer in 0..producers
+      let (queue, start) = (&queue, &start)
+      pushing.push(s.spawn(move () =>
+        start.wait()
+        for index in 0..per_producer
+          let value = producer * per_producer + index
+          queue.push(value, -(value as f64))
+      ))
+    let mut popping = Vec.new()
+    for _ in 0..consumers
+      let (queue, start, producers_done) = (&queue, &start, &producers_done)
+      popping.push(s.spawn(move () =>
+        start.wait()
+        let mut items = Vec.new()
+        while not producers_done.load(Ordering.SeqCst) or not queue.is_empty()
+          if let Some(head) = queue.peek()
+            assert(head < total)
+          // Another consumer can empty the queue after any check.
+          if let Some(item) = queue.pop()
+            items.push(item)
+        items
+      ))
+    for producer in pushing
+      producer.join().unwrap()
+    producers_done.store(true, Ordering.SeqCst)
+    vec(item for consumer in popping for item in consumer.join().unwrap())
+
+  items.sort()
+  assert_eq(items, Vec.from_iter(0..total))
+  assert(queue.is_empty())
+  assert_eq(queue.len(), 0)

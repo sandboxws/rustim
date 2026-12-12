@@ -1,0 +1,140 @@
+// The demo of every module of the library, in the order of study.
+
+use std.cell.Cell
+use std.rc.Rc
+
+use dsa.dsu.Dsu
+use dsa.lru_cache.LruCache
+use dsa.min_heap.heapify
+use dsa.priority_lru_cache.PriorityLruCache
+use dsa.priority_queue.PriorityQueue
+use dsa.stack.Stack
+use dsa.trees.helpers.parse_tree
+use dsa.trees.{bfs, dfs, graphs, practice_bfs, practice_dfs, practice_graphs}
+
+fn main()
+  structures()
+  trees()
+
+fn structures()
+  println("stack")
+  let mut stack = Stack.new()
+  for word in ["first", "second", "third"]
+    stack.push(word)
+  println("  peek         {:?}", stack.peek())
+  println("  pop order    {:?}", vec(stack.pop().unwrap() for _ in 0..stack.len()))
+
+  println("min_heap")
+  let mut heap = heapify(&[5, 3, 8, 1, 9, 2])
+  println("  heapify      {:?}", heap.items)
+  heap.push(0)
+  println("  push 0       {:?}", heap.items)
+  println("  pop order    {:?}", vec(heap.pop().unwrap() for _ in 0..heap.items.len()))
+
+  println("priority_queue")
+  let queue = PriorityQueue.new()
+  queue.push("write tests", 2)
+  queue.push("fix the build", 0)
+  queue.push("review", 2)
+  queue.push("deploy", 1.5)
+  println("  peek         {:?}", queue.peek())
+  println("  pop order    {:?}", vec(queue.pop().unwrap() for _ in 0..queue.len()))
+
+  println("dsu")
+  let mut dsu = Dsu.new(6)
+  for (a, b) in [(0, 1), (1, 2), (3, 4)]
+    dsu.union(a, b)
+  println("  groups       {}", dsu.count)
+  println("  0 and 2      {}", dsu.connected(0, 2))
+  println("  0 and 3      {}", dsu.connected(0, 3))
+  println("  size of 1    {}", dsu.size(1))
+
+  println("lru_cache")
+  let cache = LruCache.new(2)
+  println("  empty        {}, size {}", cache.is_empty(), cache.len())
+  cache.put("first", 1)
+  cache.put("second", 2)
+  println("  get first    {:?}", cache.get(&"first"))  // now the most recently used
+  cache.put("third", 3)  // evicts second, the least recently used
+  println("  get second   {:?}", cache.get(&"second"))
+  cache.put("first", 10)  // an update makes first recent again
+  cache.put("fourth", 4)  // so this evicts third
+  println(
+    "  then         first {:?}, third {:?}, fourth {:?}, size {}",
+    cache.get(&"first"),
+    cache.get(&"third"),
+    cache.get(&"fourth"),
+    cache.len()
+  )
+  let now = Rc.new(Cell.new(0.0))
+  let clock = now.clone()
+  let expiring = LruCache.with_timer(2, Some(5.0), move () => clock.get()).unwrap()
+  expiring.put("token", 123)
+  now.set(4.0)
+  println("  ttl 5, at 4  {:?}", expiring.get(&"token"))
+  now.set(5.0)  // reading at 4 did not extend the deadline
+  println("  ttl 5, at 5  {:?}, size {}", expiring.get(&"token"), expiring.len())
+  let disabled = LruCache.new(0)
+  disabled.put("ignored", 1)
+  println("  capacity 0   {:?}, size {}", disabled.get(&"ignored"), disabled.len())
+
+  println("priority_lru_cache")
+  let mut cache = PriorityLruCache.new(2)
+  cache.put(1, 100, 5)
+  cache.put(2, 200, 1)
+  cache.get(2)  // the most recent now, but still the lowest priority
+  cache.put(3, 300, 5)  // full: evicts 2
+  println("  get 1, 2, 3  {:?} {:?} {:?}", cache.get(1), cache.get(2), cache.get(3))
+
+fn trees()
+  println("dfs")
+  let tree = parse_tree("[1, 2, 3, 4, 5]")
+  let root = tree.as_deref()
+  println("  preorder     {:?}", dfs.preorder(root))
+  println("  inorder      {:?}", dfs.inorder(root))
+  println("  postorder    {:?}", dfs.postorder(root))
+  println("  iterative    {:?} {:?}", dfs.preorder_iterative(root), dfs.inorder_iterative(root))
+
+  println("bfs")
+  let tree = parse_tree("[3, 9, 20, null, null, 15, 7]")
+  let root = tree.as_deref()
+  println("  bfs          {:?}", bfs.bfs(root))
+  println("  level order  {:?}", bfs.level_order(root))
+
+  println("practice_dfs")
+  let tree = parse_tree("[5, 4, 8, 11, null, 13, 4, 7, 2]")
+  let root = tree.as_deref()
+  println("  max depth    {}", practice_dfs.max_depth(root))
+  println("  path sum 22  {}", practice_dfs.has_path_sum(root, 22))
+  println("  diameter     {}", practice_dfs.diameter(root))
+  println("  valid BST    {}", practice_dfs.is_valid_bst(root))
+
+  println("practice_bfs")
+  let tree = parse_tree("[3, 9, 20, null, null, 15, 7]")
+  let root = tree.as_deref()
+  println("  right view   {:?}", practice_bfs.right_side_view(root))
+  println("  min depth    {}", practice_bfs.min_depth(root))
+  println("  zigzag       {:?}", practice_bfs.zigzag_level_order(root))
+  println("  averages     {:?}", practice_bfs.average_of_levels(root))
+
+  println("graphs")
+  let graph = graphs.build_graph(7, &graphs.EDGES)
+  println("  dfs          {:?} {:?}", graphs.dfs(&graph, 0), graphs.dfs_iterative(&graph, 0))
+  println("  bfs          {:?}", graphs.bfs(&graph, 0))
+  match graphs.shortest_path(&graph, 0, 4)
+    Some(edges) -> println("  0 -> 4       {edges} edges")
+    None -> println("  0 -> 4       no path")
+  println("  components   {}", graphs.count_components(&graph))
+
+  println("practice_graphs")
+  let mut image = vec(vec(1, 1, 1), vec(1, 1, 0), vec(1, 0, 1))
+  practice_graphs.flood_fill(&mut image, 1, 1, 2)
+  println("  flood fill   {image:?}")
+  println(
+    "  01 matrix    {:?}",
+    practice_graphs.update_matrix(&[vec(0, 0, 0), vec(0, 1, 0), vec(1, 1, 1)])
+  )
+  let grid = [vec(0, 0, 0), vec(1, 1, 0), vec(1, 1, 0)]
+  match practice_graphs.shortest_path_binary_matrix(&grid)
+    Some(cells) -> println("  shortest     {cells} cells")
+    None -> println("  shortest     no path")

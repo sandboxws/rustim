@@ -1,0 +1,27 @@
+//! Random numbers for the tests that run a structure next to a simple
+//! model, step by random step. The standard library has no generator, and
+//! these tests need no more than splitmix64: a counter, scrambled.
+
+/// The splitmix64 generator: the same seed gives the same numbers.
+pub struct Rng
+  state: u64
+
+  pub fn new(seed: u64) -> Rng = Rng { state: seed }
+
+  /// The next 64 random bits.
+  pub fn next_u64(mut self) -> u64
+    self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15)
+    let mut z = self.state
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB)
+    z ^ (z >> 31)
+
+  /// A number in `0..n`, as Python's `randrange(n)`.
+  pub fn below(mut self, n: usize) -> usize = (self.next_u64() % n as u64) as usize
+
+  /// A number in `low..=high`, as Python's `randint(low, high)`.
+  pub fn between(mut self, low: i32, high: i32) -> i32
+    low + self.below((high - low + 1) as usize) as i32
+
+  /// One of `items`, as Python's `choice`.
+  pub fn choose[a, T](mut self, items: &a [T]) -> &a T = &items[self.below(items.len())]

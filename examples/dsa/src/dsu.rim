@@ -1,0 +1,187 @@
+//! Disjoint-set union (union-find): which items are in the same group?
+//!
+//! # Idea
+//!
+//! Each group is a tree, stored as one parent index per item, and the root
+//! of a tree names its group. Two items are in the same group exactly when
+//! they have the same root. Joining two groups hangs one root under the
+//! other.
+//!
+//! ```text
+//! parents = [0, 0, 1, 3]        0     3
+//!                               |
+//!  groups: {0, 1, 2} and {3}    1
+//!                               |
+//!                               2
+//! ```
+//!
+//! # Two rules keep the trees flat
+//!
+//! - **Union by size**: hang the smaller tree under the root of the larger
+//!   one. Then a tree of n items is at most log n high.
+//! - **Path compression**: after a `find`, point every item on the path
+//!   straight at the root, so the next `find` from any of them is one step.
+//!
+//! With both, any sequence of operations takes near-constant time per
+//! operation: the inverse Ackermann function, which is below 5 for any n
+//! that fits in memory.
+//!
+//! # Pitfalls
+//!
+//! - Join the *roots*, never the items: `parents[a] = b` cuts `a` loose from
+//!   whatever it was joined to before.
+//! - Keep sizes at the roots only; the size of an item that is not a root
+//!   is stale.
+//! - `find` changes `parents`, so in Rust it takes `mut self`, and so do
+//!   `connected` and `size`, which call it.
+
+/// Disjoint-set union over the items `0..n`.
+@derive(Debug)
+pub struct Dsu
+  parents: Vec[usize]
+  sizes: Vec[usize]
+  /// The number of groups.
+  pub count: usize
+
+  /// `n` groups of one item each; `n` may be zero.
+  pub fn new(n: usize) -> Dsu = Dsu { parents: Vec.from_iter(0..n), sizes: vec(1; n), count: n }
+
+  /// The root of the group of `x`.
+  ///
+  /// Steps:
+  /// 1. Walk up from `x` to the root: the item that is its own parent.
+  /// 2. Walk the same path again, pointing each item at the root.
+  ///
+  /// Complexity: O(α(n)) amortized. O(1) space: there is no recursion.
+  pub fn find(mut self, x: usize) -> usize
+    let mut root = x  // 1.
+    while self.parents[root] != root
+      root = self.parents[root]
+    let mut x = x  // 2.
+    while x != root
+      let parent = self.parents[x]
+      self.parents[x] = root
+      x = parent
+    root
+
+  /// `find` with recursion: the call stack keeps the path, and each call
+  /// points its item at the root that the call below it found.
+  ///
+  /// Pitfall: one frame per step of the path. Union by size keeps paths
+  /// to log n; without it, a chain of n items would take n frames.
+  pub fn find_recursive(mut self, x: usize) -> usize
+    if self.parents[x] != x
+      self.parents[x] = self.find_recursive(self.parents[x])
+    self.parents[x]
+
+  /// Join the groups of `a` and `b`. Return `true` if they were apart.
+  ///
+  /// Steps:
+  /// 1. Find both roots. The same root means one group already.
+  /// 2. Make `root_a` the root of the larger group.
+  /// 3. Hang `root_b` under it, add the sizes, and count one group less.
+  pub fn union(mut self, a: usize, b: usize) -> bool
+    let (mut root_a, mut root_b) = (self.find(a), self.find(b))  // 1.
+    if root_a == root_b
+      return false
+    if self.sizes[root_a] < self.sizes[root_b]  // 2.
+      (root_a, root_b) = (root_b, root_a)
+    self.parents[root_b] = root_a  // 3.
+    self.sizes[root_a] += self.sizes[root_b]
+    self.count -= 1
+    true
+
+  /// Whether `a` and `b` are in the same group.
+  pub fn connected(mut self, a: usize, b: usize) -> bool = self.find(a) == self.find(b)
+
+  /// The number of items in the group of `x`.
+  pub fn size(mut self, x: usize) -> usize
+    let root = self.find(x)
+    self.sizes[root]
+
+/// One step of a test, with what it should give.
+@cfg(test)
+enum Step
+  Union(usize, usize, bool)
+  Connected(usize, usize, bool)
+  Size(usize, usize)
+  Count(usize)
+
+test "union, connected, size and count, step by step"
+  use Step.*
+  let cases = [
+    (
+      "basic union and connected",
+      5,
+      vec(Connected(0, 1, false), Union(0, 1, true), Connected(0, 1, true), Connected(1, 2, false)),
+    ),
+    ("cycle detection", 4, vec(Union(0, 1, true), Union(1, 2, true), Union(2, 0, false))),
+    (
+      "component counting",
+      4,
+      vec(
+        Count(4),
+        Union(0, 1, true),
+        Count(3),
+        Union(2, 3, true),
+        Count(2),
+        Union(1, 3, true),
+        Count(1)
+      ),
+    ),
+    (
+      "size maintenance",
+      6,
+      vec(
+        Size(0, 1),
+        Union(0, 1, true),
+        Size(0, 2),
+        Size(1, 2),
+        Union(2, 3, true),
+        Union(4, 5, true),
+        Union(3, 5, true),
+        Size(2, 4),
+        Union(1, 4, true),
+        Size(0, 6),
+      ),
+    ),
+    (
+      "deep tree chain",
+      5,
+      vec(
+        Union(0, 1, true),
+        Union(1, 2, true),
+        Union(2, 3, true),
+        Union(3, 4, true),
+        Connected(0, 4, true),
+        Size(4, 5),
+      ),
+    ),
+  ]
+  for (name, n, steps) in cases
+    let mut dsu = Dsu.new(n)
+    for step in steps
+      match step
+        Union(a, b, expected) -> assert_eq(dsu.union(a, b), expected, "{name}: union({a}, {b})")
+        Connected(a, b, expected) -> assert_eq(
+          dsu.connected(a, b),
+          expected,
+          "{name}: connected({a}, {b})"
+        )
+        Size(x, expected) -> assert_eq(dsu.size(x), expected, "{name}: size({x})")
+        Count(expected) -> assert_eq(dsu.count, expected, "{name}: count")
+
+test "find and find recursive agree, and instances are independent"
+  let (mut first, mut second) = (Dsu.new(4), Dsu.new(4))
+  assert(first.union(0, 1))
+  assert(first.union(2, 3))
+  assert(first.union(1, 3))
+  let representative = first.find(0)
+  for member in 0..4
+    assert_eq(first.find(member), representative)
+    assert_eq(first.find_recursive(member), representative)
+  assert_eq(second.count, 4)
+  assert(not second.connected(0, 1))
+
+test "an empty DSU has no groups"
+  assert_eq(Dsu.new(0).count, 0)

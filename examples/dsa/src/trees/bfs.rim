@@ -50,7 +50,7 @@
 
 use std.collections.VecDeque
 
-use crate.helpers.TreeNode
+use crate.trees.helpers.TreeNode
 
 /// Return values in BFS order: top to bottom, left to right in each level.
 ///
@@ -106,6 +106,6 @@ test "bfs and level order"
     ("[0, 0, null, 0]", vec(0, 0, 0), vec(vec(0), vec(0), vec(0))),
   ]
   for (text, flat, levels) in cases
-    let tree = crate.helpers.parse_tree(text)
+    let tree = crate.trees.helpers.parse_tree(text)
     assert_eq(bfs(tree.as_deref()), flat, "{text}")
     assert_eq(level_order(tree.as_deref()), levels, "{text}")

@@ -1,0 +1,195 @@
+//! A hash map that keeps its keys in order, as Python's `OrderedDict`.
+//!
+//! The standard library has none, and `lru_cache` needs one: its Python
+//! original keeps its entries in two `OrderedDict`s. This is the part of
+//! `OrderedDict` the cache uses: lookups, updates that keep a key's place,
+//! `move_to_end`, and taking out the first entry or any other.
+//!
+//! # How
+//!
+//! The entries sit in a `Vec`, in no particular order, and each one holds
+//! the indices of the entries before and after it: a doubly linked list
+//! whose links are indices. A `HashMap` from each key to its index finds an
+//! entry in O(1), and the links give the order.
+//!
+//! ```text
+//! index    {a: 0, c: 1, b: 2}            first: 0, last: 1
+//! entries  0: a, prev -, next 2
+//!          1: c, prev 2, next -
+//!          2: b, prev 0, next 1          order: a, b, c
+//! ```
+//!
+//! # Why indices and not pointers
+//!
+//! In a doubly linked list every entry is pointed at by two others, so no
+//! entry has the single owner that a `Box` stands for. A `Vec` that owns
+//! every entry, and indices into it, need no owner at all. The price is
+//! bookkeeping: removing with `swap_remove` moves the last entry into the
+//! hole, and its key and its neighbours must be told where it went.
+//!
+//! # Complexity
+//!
+//! O(1) per operation, on average for the hash map. Each key is stored
+//! twice, in the map and in its entry, so keys are `Clone`.
+
+use std.collections.HashMap
+use std.hash.Hash
+
+/// A key and its value, linked to the entries before and after it.
+struct Entry[K, V]
+  key: K
+  value: V
+  prev: usize?
+  next: usize?
+
+/// A hash map that keeps its keys in order: oldest first, newest last.
+pub struct OrderedMap[K, V]
+  index: HashMap[K, usize]
+  entries: Vec[Entry[K, V]]
+  first: usize?
+  last: usize?
+
+impl[K: Hash + Eq + Clone, V] OrderedMap[K, V]
+  pub fn new() -> Self
+    OrderedMap { index: HashMap.new(), entries: Vec.new(), first: None, last: None }
+
+  pub fn len(self) -> usize = self.entries.len()
+
+  pub fn is_empty(self) -> bool = self.entries.is_empty()
+
+  /// The value of `key`, if it is here.
+  pub fn get(self, key: &K) -> &V? = self.index.get(key).map(at => &self.entries[*at].value)
+
+  /// The first entry, the oldest, as `next(iter(d.items()))`.
+  pub fn first(self) -> (&K, &V)?
+    let entry = &self.entries[self.first?]
+    Some((&entry.key, &entry.value))
+
+  /// The keys in order, oldest first.
+  pub fn keys(self) -> impl Iterator[Item = &K]
+    let order = std.iter.successors(self.first, move at => self.entries[*at].next)
+    order.map(move at => &self.entries[at].key)
+
+  /// Set the value of `key`, as `d[key] = value`: a new key goes last, and
+  /// a key already here keeps its place.
+  pub fn insert(mut self, key: K, value: V)
+    if let Some(&at) = self.index.get(&key)
+      self.entries[at].value = value
+      return
+    let at = self.entries.len()
+    self.index.insert(key.clone(), at)
+    self.entries.push(Entry { key, value, prev: None, next: None })
+    self.link_last(at)
+
+  /// Move `key` to the end, as the newest. A key that is not here is left out.
+  pub fn move_to_end(mut self, key: &K)
+    if let Some(&at) = self.index.get(key)
+      self.unlink(at)
+      self.link_last(at)
+
+  /// Take out `key` and return its value, as `d.pop(key, None)`.
+  pub fn remove(mut self, key: &K) -> V?
+    let at = self.index.remove(key)?
+    Some(self.take(at).1)
+
+  /// Take out the first entry, the oldest, as `d.popitem(last=False)`.
+  pub fn pop_first(mut self) -> (K, V)?
+    let at = self.first?
+    self.index.remove(&self.entries[at].key)
+    Some(self.take(at))
+
+  /// Take the entry at `at` out of the list and the `Vec`; its key is
+  /// already out of `index`.
+  ///
+  /// Steps:
+  /// 1. Unlink it: its neighbours now point at each other.
+  /// 2. `swap_remove` it: the last entry of the `Vec` moves to `at`.
+  /// 3. If an entry moved, tell its key and its neighbours where it is.
+  fn take(mut self, at: usize) -> (K, V)
+    self.unlink(at)  // 1.
+    let entry = self.entries.swap_remove(at)  // 2.
+    if at < self.entries.len()  // 3.
+      if let Some(index) = self.index.get_mut(&self.entries[at].key)
+        *index = at
+      match self.entries[at].prev
+        Some(prev) -> self.entries[prev].next = Some(at)
+        None -> self.first = Some(at)
+      match self.entries[at].next
+        Some(next) -> self.entries[next].prev = Some(at)
+        None -> self.last = Some(at)
+    (entry.key, entry.value)
+
+  /// Join the neighbours of the entry at `at` to each other; its own links
+  /// are left as they were.
+  fn unlink(mut self, at: usize)
+    let Entry { prev, next, .. } = self.entries[at]
+    match prev
+      Some(prev) -> self.entries[prev].next = next
+      None -> self.first = next
+    match next
+      Some(next) -> self.entries[next].prev = prev
+      None -> self.last = prev
+
+  /// Link the entry at `at` in at the end.
+  fn link_last(mut self, at: usize)
+    self.entries[at].prev = self.last
+    self.entries[at].next = None
+    match self.last
+      Some(last) -> self.entries[last].next = Some(at)
+      None -> self.first = Some(at)
+    self.last = Some(at)
+
+impl[K: Hash + Eq + Clone, V] Default for OrderedMap[K, V]
+  fn default() -> Self = Self.new()
+
+test "keys keep the order they first went in"
+  let mut map = OrderedMap.new()
+  for (key, value) in [("a", 1), ("b", 2), ("c", 3)]
+    map.insert(key, value)
+  map.insert("a", 10)
+  assert_eq(vec(*key for key in map.keys()), ["a", "b", "c"])
+  assert_eq(map.get(&"a"), Some(&10))
+  assert_eq(map.get(&"d"), None)
+  assert_eq(map.first(), Some((&"a", &10)))
+  assert_eq(map.len(), 3)
+
+test "move to end, pop first and remove keep the links whole"
+  let mut map = OrderedMap.new()
+  for key in 0..5
+    map.insert(key, key * 10)
+  map.move_to_end(&1)
+  map.move_to_end(&9)
+  assert_eq(Vec.from_iter(map.keys().copied()), [0, 2, 3, 4, 1])
+  assert_eq(map.pop_first(), Some((0, 0)))
+  assert_eq(map.remove(&3), Some(30))
+  assert_eq(map.remove(&3), None)
+  assert_eq(Vec.from_iter(map.keys().copied()), [2, 4, 1])
+  assert_eq(map.pop_first(), Some((2, 20)))
+  assert_eq(map.pop_first(), Some((4, 40)))
+  assert_eq(map.pop_first(), Some((1, 10)))
+  assert_eq(map.pop_first(), None)
+  assert(map.is_empty())
+  assert_eq(map.first(), None)
+
+test "a mix of operations matches a list of pairs"
+  let mut rng = crate.rng.Rng.new(7)
+  let mut map = OrderedMap.new()
+  let mut model: Vec[(usize, usize)] = Vec.new()
+  for step in 0..2000
+    let key = rng.below(8)
+    let at = model.iter().position(entry => entry.0 == key)
+    match rng.below(4)
+      0 ->
+        map.insert(key, step)
+        match at
+          Some(at) -> model[at].1 = step
+          None -> model.push((key, step))
+      1 ->
+        map.move_to_end(&key)
+        if let Some(at) = at
+          let entry = model.remove(at)
+          model.push(entry)
+      2 -> assert_eq(map.remove(&key), at.map(at => model.remove(at).1))
+      _ -> assert_eq(map.pop_first(), if model.is_empty() then None else Some(model.remove(0)))
+    assert_eq(vec((*key, *map.get(key).unwrap()) for key in map.keys()), model)
+    assert_eq(map.first(), model.first().map(entry => (&entry.0, &entry.1)))

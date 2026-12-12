@@ -1,0 +1,41 @@
+//! Data structures and algorithms, ported from a set of Python study notes
+//! with their tests. README.md says what changed on the way to Rust.
+//!
+//! # Study order
+//!
+//! | Module | What it covers |
+//! |---|---|
+//! | `stack` | last in, first out, over a `Vec` |
+//! | `min_heap` | a binary heap in an array: push, pop, sift down, heapify |
+//! | `priority_queue` | a min-priority queue that threads can share, first in first out on ties |
+//! | `dsu` | disjoint-set union: union by size and path compression |
+//! | `ordered_map` | a hash map that keeps its keys in order, as Python's `OrderedDict` |
+//! | `lru_cache` | a least recently used cache, with an optional time to live |
+//! | `priority_lru_cache` | evicts by priority, then by recency: linked rings in an arena |
+//! | `trees` | DFS and BFS on trees, graphs and grids, with 18 interview problems |
+//!
+//! The linked structures (`ordered_map`, `priority_lru_cache`) keep their
+//! nodes in a `Vec` and link them by index: a node that two others point at
+//! has no single owner, and an index needs none. The shared ones
+//! (`priority_queue`, `lru_cache`) hold their state in a `Mutex`, so their
+//! methods take `self` and the compiler knows they can cross threads.
+//!
+//! Every function's documentation follows the same plan: the pattern, the
+//! steps (marked `// 1.` `// 2.` in the code), the complexity and the
+//! pitfalls. The examples are the `test` blocks at the end of each module;
+//! `rim test lru` runs the tests whose name contains `lru`.
+//!
+//! `rim run` prints the demo of every module. Everything uses the standard
+//! library only.
+
+pub mod stack
+pub mod min_heap
+pub mod priority_queue
+pub mod dsu
+pub mod ordered_map
+pub mod lru_cache
+pub mod priority_lru_cache
+pub mod trees
+
+@cfg(test)
+mod rng

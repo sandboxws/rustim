@@ -1,3 +1,28 @@
+stack
+  peek         Some("third")
+  pop order    ["third", "second", "first"]
+min_heap
+  heapify      [1, 3, 2, 5, 9, 8]
+  push 0       [0, 3, 1, 5, 9, 8, 2]
+  pop order    [0, 1, 2, 3, 5, 8, 9]
+priority_queue
+  peek         Some("fix the build")
+  pop order    ["fix the build", "deploy", "write tests", "review"]
+dsu
+  groups       3
+  0 and 2      true
+  0 and 3      false
+  size of 1    3
+lru_cache
+  empty        true, size 0
+  get first    Some(1)
+  get second   None
+  then         first Some(10), third None, fourth Some(4), size 2
+  ttl 5, at 4  Some(123)
+  ttl 5, at 5  None, size 0
+  capacity 0   None, size 0
+priority_lru_cache
+  get 1, 2, 3  Some(100) None Some(300)
 dfs
   preorder     [1, 2, 4, 5, 3]
   inorder      [4, 2, 5, 1, 3]
