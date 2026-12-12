@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 30 | 29 | 1 |
+| [T: the rim tool](#t-the-rim-tool) | 31 | 30 | 1 |
 | [I: rim import](#i-rim-import) | 8 | 8 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
-| **All** | **104** | **103** | **1** |
+| **All** | **105** | **104** | **1** |
 
 ## S: wrong without a word, or loses files
 
@@ -944,6 +944,20 @@ of the analysis than the hover did is not waited for.
 `rim cargo remove plain` succeeds. It passed in the three other full runs
 of `e2e.rs` that day, and alone four times; its message was not kept. Only
 the full runs have several cargo processes on one package cache at once.
+
+### T31. The tests of rust-analyzer wait for one the toolchain does not have
+
+- [x] fixed: *Skip the tests of rust-analyzer where the toolchain has none*
+
+*(Found in the third round, while fixing T29, 2026-12-12. On Linux, under Rust 1.94, which has no rust-analyzer.)*
+
+Both tests that need rust-analyzer are skipped where it is not installed,
+checked by starting `rust-analyzer --version`. The `rust-analyzer` that
+rustup puts on the path runs the one of the toolchain in use; it starts,
+and fails where that toolchain has none. The tests then ran, the server's
+rust-analyzer exited at once, and each test waited 240 s for an answer
+before it failed with "rust-analyzer never answered". The check now asks
+that `--version` succeed, as the showcase's test does for rustfmt.
 
 ## I: rim import
 

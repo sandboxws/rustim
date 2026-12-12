@@ -55,6 +55,12 @@ fn uri(path: &Path) -> String {
     uri
 }
 
+/// Whether rust-analyzer runs here. rustup's `rust-analyzer`, for a
+/// toolchain without it, starts and then fails.
+fn has_rust_analyzer() -> bool {
+    Command::new("rust-analyzer").arg("--version").output().is_ok_and(|out| out.status.success())
+}
+
 /// The LSP position of the `nth` occurrence of `needle`, plus `delta` characters.
 fn at(text: &str, needle: &str, nth: usize, delta: usize) -> Value {
     let found = text.match_indices(needle).nth(nth).unwrap_or_else(|| panic!("`{needle}` #{nth} not in the text")).0 + delta;
@@ -291,7 +297,7 @@ fn errors_formatting_and_the_outline() {
 
 #[test]
 fn hover_definition_references_and_completion() {
-    if Command::new("rust-analyzer").arg("--version").output().is_err() {
+    if !has_rust_analyzer() {
         eprintln!("skipped: rust-analyzer is not installed");
         return;
     }
@@ -369,7 +375,7 @@ fn hover_definition_references_and_completion() {
 
 #[test]
 fn rename_hints_signatures_imports_and_a_changed_manifest() {
-    if Command::new("rust-analyzer").arg("--version").output().is_err() {
+    if !has_rust_analyzer() {
         eprintln!("skipped: rust-analyzer is not installed");
         return;
     }
