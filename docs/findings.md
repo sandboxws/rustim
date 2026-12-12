@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 30 | 28 | 2 |
+| [T: the rim tool](#t-the-rim-tool) | 30 | 29 | 1 |
 | [I: rim import](#i-rim-import) | 8 | 8 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
-| **All** | **104** | **102** | **2** |
+| **All** | **104** | **103** | **1** |
 
 ## S: wrong without a word, or loses files
 
@@ -921,7 +921,10 @@ outline and rust-analyzer's hover.
 
 ### T29. A test of rust-analyzer's answers fails when the machine is busy *(seen once)*
 
-- [ ] open
+- [x] fixed: *Ask rust-analyzer again in the tests of the language server, as an editor does*
+  (not seen again: on Linux, both tests passed five times with every core
+  busy and three times during release builds, in 7 to 12 s; every request
+  that needs rust-analyzer is now asked again until it is answered)
 
 *(Found in the third round: the first run of the release checks on Linux and natively on Windows, 2026-12-11. On Linux, while another project compiled on the same machine.)*
 

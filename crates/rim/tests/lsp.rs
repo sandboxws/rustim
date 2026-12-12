@@ -143,6 +143,26 @@ impl Editor {
         }
     }
 
+    /// Ask rust-analyzer, through the server, until it answers with
+    /// something, as an editor asks again. It answers with nothing until it
+    /// has loaded the project, and the server gives up on it after 20 s,
+    /// which a busy machine may take for an answer that needs more of the
+    /// analysis than the last one did.
+    fn answered(&mut self, method: &str, params: Value) -> Value {
+        let something = |v: &Value| {
+            !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty()) && v["items"].as_array().is_none_or(|a| !a.is_empty())
+        };
+        let deadline = Instant::now() + Duration::from_secs(240);
+        loop {
+            let answer = self.request(method, params.clone());
+            if something(&answer) {
+                return answer;
+            }
+            assert!(Instant::now() < deadline, "rust-analyzer never answered {method}: {answer}");
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
     /// Wait for diagnostics on `uri` that satisfy `wanted`.
     fn diagnostics(&mut self, uri: &str, wanted: impl Fn(&[Value]) -> bool) -> Vec<Value> {
         let deadline = Instant::now() + Duration::from_secs(180);
@@ -281,17 +301,8 @@ fn hover_definition_references_and_completion() {
     let (main_uri, text) = editor.open(&main);
     let document = json!({ "uri": main_uri });
 
-    // rust-analyzer answers with nothing until it has loaded the project.
     let on_largest = at(&text, "largest(&all)", 0, 2);
-    let deadline = Instant::now() + Duration::from_secs(240);
-    let hover = loop {
-        let hover = editor.request("textDocument/hover", json!({ "textDocument": document, "position": on_largest }));
-        if !hover.is_null() {
-            break hover;
-        }
-        assert!(Instant::now() < deadline, "rust-analyzer never answered");
-        std::thread::sleep(Duration::from_secs(1));
-    };
+    let hover = editor.answered("textDocument/hover", json!({ "textDocument": document, "position": on_largest }));
     let shown = hover["contents"]["value"].as_str().unwrap();
     // The signature is rust-analyzer's, respelled as it is written in the .rim file.
     assert!(shown.contains("```rustim\npub fn largest(shapes: &[Shape]) -> &Shape?\n```"), "{shown}");
@@ -299,27 +310,27 @@ fn hover_definition_references_and_completion() {
 
     // A function in another member, written in Rustim: its name in the .rim file.
     let lib_text = fs::read_to_string(dir.join("crates/shapes/src/lib.rim")).unwrap();
-    let found = editor.request("textDocument/definition", json!({ "textDocument": document, "position": on_largest }));
+    let found = editor.answered("textDocument/definition", json!({ "textDocument": document, "position": on_largest }));
     assert_eq!(found[0]["uri"], uri(&dir.join("crates/shapes/src/lib.rim")));
     assert_eq!(found[0]["range"]["start"], at(&lib_text, "pub fn largest", 0, 7));
     assert_eq!(found[0]["range"]["end"], at(&lib_text, "pub fn largest", 0, 14));
 
     // A method, reached through a local variable.
     let on_name = at(&text, "shape.name()", 0, 7);
-    let found = editor.request("textDocument/definition", json!({ "textDocument": document, "position": on_name }));
+    let found = editor.answered("textDocument/definition", json!({ "textDocument": document, "position": on_name }));
     assert_eq!(found[0]["range"]["start"], at(&lib_text, "pub fn name", 0, 7));
 
     // A function in a member written in Rust: the .rs file in the project,
     // not its copy under target/.
     let on_round = at(&text, "round_to(shape", 0, 2);
-    let found = editor.request("textDocument/definition", json!({ "textDocument": document, "position": on_round }));
+    let found = editor.answered("textDocument/definition", json!({ "textDocument": document, "position": on_round }));
     assert_eq!(found[0]["uri"], uri(&dir.join("crates/legacy/src/lib.rs")));
     assert_eq!(found[0]["range"]["start"], json!({ "line": 3, "character": 7 }));
 
     // Every use of a local variable, including one inside a loop header.
     let on_all = at(&text, "let all", 0, 5);
     let params = json!({ "textDocument": document, "position": on_all, "context": { "includeDeclaration": true } });
-    let found = editor.request("textDocument/references", params);
+    let found = editor.answered("textDocument/references", params);
     let mut starts: Vec<String> = found.as_array().unwrap().iter().map(|l| l["range"]["start"].to_string()).collect();
     starts.sort();
     let expected = [at(&text, "let all", 0, 4), at(&text, "in &all", 0, 4), at(&text, "largest(&all)", 0, 9)];
@@ -339,14 +350,14 @@ fn hover_definition_references_and_completion() {
         "position": at(&typing, "biggest.\n", 0, 8),
         "context": { "triggerKind": 2, "triggerCharacter": "." },
     });
-    let methods = labels(&editor.request("textDocument/completion", params));
+    let methods = labels(&editor.answered("textDocument/completion", params));
     assert!(methods.contains(&"area".to_string()) && methods.contains(&"name".to_string()), "{methods:?}");
 
     // After a type, Rust's `::` is Rustim's `.`: variants and functions.
     let typing = text.replace("    println(\"largest:", "    let s = Shape.\n    println(\"largest:");
     editor.replace(&main_uri, &typing);
     let params = json!({ "textDocument": document, "position": at(&typing, "Shape.\n", 0, 6) });
-    let result = editor.request("textDocument/completion", params);
+    let result = editor.answered("textDocument/completion", params);
     let members = labels(&result);
     assert!(members.contains(&"Circle".to_string()) && members.contains(&"area".to_string()), "{members:?}");
     let items = result["items"].as_array().unwrap();
@@ -371,20 +382,8 @@ fn rename_hints_signatures_imports_and_a_changed_manifest() {
     let lib_uri = uri(&dir.join("crates/shapes/src/lib.rim"));
     let lib_text = fs::read_to_string(dir.join("crates/shapes/src/lib.rim")).unwrap();
 
-    // rust-analyzer answers with nothing until it has loaded the project.
-    let wait_for_hover = |editor: &mut Editor, position: &Value| {
-        let deadline = Instant::now() + Duration::from_secs(240);
-        loop {
-            let hover = editor.request("textDocument/hover", json!({ "textDocument": document, "position": position }));
-            if !hover.is_null() {
-                break hover;
-            }
-            assert!(Instant::now() < deadline, "rust-analyzer never answered");
-            std::thread::sleep(Duration::from_secs(1));
-        }
-    };
     let on_largest = at(&text, "largest(&all)", 0, 2);
-    wait_for_hover(&mut editor, &on_largest);
+    editor.answered("textDocument/hover", json!({ "textDocument": document, "position": on_largest }));
 
     // The server asked to be told when a manifest changes.
     assert!(editor.seen.iter().any(|m| m["method"] == "client/registerCapability"
@@ -393,7 +392,7 @@ fn rename_hints_signatures_imports_and_a_changed_manifest() {
     // Types that were not written, in Rustim spelling and at the name they
     // belong to; and the name of a parameter, before its argument.
     let whole = json!({ "start": { "line": 0, "character": 0 }, "end": at(&text, "assert(HEADING", 0, 0) });
-    let hints = editor.request("textDocument/inlayHint", json!({ "textDocument": document, "range": whole }));
+    let hints = editor.answered("textDocument/inlayHint", json!({ "textDocument": document, "range": whole }));
     let hints = hints.as_array().unwrap();
     let hint_at = |position: Value| hints.iter().find(|h| h["position"] == position).map(|h| h["label"].as_str().unwrap().to_string());
     assert_eq!(hint_at(at(&text, "let all", 0, 7)).as_deref(), Some(": Vec[Shape]"), "{hints:?}");
@@ -402,18 +401,18 @@ fn rename_hints_signatures_imports_and_a_changed_manifest() {
 
     // The signature of the function whose arguments the cursor is in.
     let inside = at(&text, "largest(&all)", 0, 8);
-    let help = editor.request("textDocument/signatureHelp", json!({ "textDocument": document, "position": inside }));
+    let help = editor.answered("textDocument/signatureHelp", json!({ "textDocument": document, "position": inside }));
     let signature = &help["signatures"][0];
     assert_eq!(signature["label"], "fn largest(shapes: &[Shape]) -> &Shape?", "{help}");
     assert_eq!(signature["parameters"][0]["label"], "shapes: &[Shape]", "{help}");
 
     // Renaming a function: where it is used, and where it is written, in
     // another package.
-    let ready = editor.request("textDocument/prepareRename", json!({ "textDocument": document, "position": on_largest }));
+    let ready = editor.answered("textDocument/prepareRename", json!({ "textDocument": document, "position": on_largest }));
     assert_eq!(ready["placeholder"], "largest");
     assert_eq!(ready["range"]["start"], at(&text, "largest(&all)", 0, 0));
     let params = json!({ "textDocument": document, "position": on_largest, "newName": "biggest_of" });
-    let renamed = editor.request("textDocument/rename", params);
+    let renamed = editor.answered("textDocument/rename", params);
     let starts = |uri: &str| -> Vec<String> {
         let edits = renamed["changes"][uri].as_array().unwrap_or_else(|| panic!("no edits for {uri}: {renamed}"));
         assert!(edits.iter().all(|e| e["newText"] == "biggest_of"), "{renamed}");
@@ -447,7 +446,7 @@ fn rename_hints_signatures_imports_and_a_changed_manifest() {
     editor.replace(&main_uri, &typing);
     let on_map = at(&typing, "HashMap.new", 0, 2);
     let params = json!({ "textDocument": document, "range": { "start": on_map, "end": on_map }, "context": { "diagnostics": [] } });
-    let actions = editor.request("textDocument/codeAction", params);
+    let actions = editor.answered("textDocument/codeAction", params);
     let import = actions
         .as_array()
         .unwrap()
@@ -471,7 +470,7 @@ fn rename_hints_signatures_imports_and_a_changed_manifest() {
     editor.notify("workspace/didChangeWatchedFiles", json!({ "changes": [{ "uri": uri(&manifest), "type": 2 }] }));
     let typing = text.replace("  print(\"{HEADING}\")\n", "  let n = extra.seven()\n  print(\"{HEADING} {n}\")\n");
     editor.replace(&main_uri, &typing);
-    let hover = wait_for_hover(&mut editor, &at(&typing, "extra.seven()", 0, 8));
+    let hover = editor.answered("textDocument/hover", json!({ "textDocument": document, "position": at(&typing, "extra.seven()", 0, 8) }));
     let shown = hover["contents"]["value"].as_str().unwrap();
     assert!(shown.contains("pub fn seven() -> i64"), "{shown}");
 
