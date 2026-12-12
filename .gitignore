@@ -8,3 +8,4 @@ editors/zed/*.wasm
 website/rustim.wasm
 # Recipes for one's own machines: see the end of the justfile.
 local.just
+.idea/
