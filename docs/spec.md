@@ -546,6 +546,9 @@ let tv = libc.timeval { tv_sec: 0, @cfg(unix) tv_usec: 0 }
 let formats = [Format.Png, @cfg(feature = "jpeg") Format.Jpeg]
 ```
 
+The attribute belongs to the whole element: `f(@cfg(unix) a + b)` is
+`f(#[cfg(unix)] (a + b))`.
+
 The arguments of an attribute may run over several lines, with comments
 between them:
 

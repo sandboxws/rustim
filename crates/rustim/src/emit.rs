@@ -2734,7 +2734,20 @@ impl Emitter {
                     self.meta_in_line(m);
                     self.w(" ");
                 }
-                self.expr(expr, ctx);
+                // The attribute is the whole element's. Rust takes none
+                // before a binary operation, a cast, a range or an
+                // assignment, and gives `#[a] x + y` to `x` alone.
+                let operation = matches!(
+                    expr.kind,
+                    ExprKind::Binary { .. } | ExprKind::Cast { .. } | ExprKind::Range { .. } | ExprKind::Assign { .. }
+                );
+                if operation {
+                    self.w("(");
+                    self.no_cond(|s| s.expr(expr, Ctx::Value));
+                    self.w(")");
+                } else {
+                    self.expr(expr, ctx);
+                }
             }
             ExprKind::Paren(inner) => {
                 self.w("(");

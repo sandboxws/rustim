@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 32 | 32 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 33 | 33 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 17 | 17 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 16 | 14 | 2 |
-| **All** | **143** | **139** | **4** |
+| **All** | **144** | **140** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -742,6 +742,25 @@ name alone, `Lim6[0]`, and read `m1.Lim6[0]` and `crate::Table[1]` by the
 spelling, as generic arguments. Cause: `try_generic_args` in
 `parser/expr.rs` looked at the declared values only when the base was a
 single name.
+
+### C33. An attribute before an argument is given to its first operand
+
+- [x] fixed: *Put an argument in parentheses after its attribute where Rust would give it to the first operand*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+let _ = g1(@cfg(unix) a + b, b)                // g1(#[cfg(unix)] a + b, b)
+let _ = [@allow(unused) a as i64, 2]           // [#[allow(unused)] a as i64, 2]
+```
+
+Appendix A: `argument = { attribute } ( expression | ... )`, so the
+attribute belongs to the whole argument, and so with an element of a list
+or a tuple. Rust takes no attribute before a binary operation, a cast, a
+range or an assignment, and reads `#[cfg(unix)] a + b` as an attribute of
+`a`, which it refuses there. Cause: the emitter wrote the expression after
+the attribute as it was. Now it puts those four in parentheses, and the
+spec says whose the attribute is.
 
 ## R: valid Rustim, rejected
 
