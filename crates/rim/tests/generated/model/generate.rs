@@ -895,8 +895,9 @@ impl Gen {
                     self.strings += 1;
                     let e = self.expr(d.min(2));
                     self.strings -= 1;
-                    // `{1}` is the explicit argument 1, as in Rust.
-                    let e = if index_like(&e) { Expr::Paren(Box::new(e)) } else { e };
+                    // `{1}` is the explicit argument 1, as in Rust; an
+                    // `f"..."` string has none, and there it is code.
+                    let e = if arguments && index_like(&e) { Expr::Paren(Box::new(e)) } else { e };
                     pieces.push(Piece::Code(e, spec));
                 }
             }

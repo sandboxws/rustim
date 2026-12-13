@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 21 | 4 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 22 | 3 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 11 | 4 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 7 | 6 | 1 |
-| **All** | **122** | **111** | **11** |
+| **All** | **122** | **112** | **10** |
 
 ## S: wrong without a word, or loses files
 
@@ -550,7 +550,7 @@ or `||` in its value. Both lines are written to Rust as they are.
 
 ### C23. A number in the braces of an `f"..."` string is kept as an argument's place
 
-- [ ] open
+- [x] fixed: *Read a number in the braces of an f-string as code*
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 

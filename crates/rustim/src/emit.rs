@@ -2384,7 +2384,7 @@ impl Emitter {
             ExprKind::Str { kind, raw } => match kind {
                 StrKind::Format => {
                     self.w("format!(");
-                    self.format_args(raw, &[], e.span);
+                    self.format_args(raw, None, e.span);
                     self.w(")");
                 }
                 _ => self.w(raw),
@@ -2913,7 +2913,7 @@ impl Emitter {
                     self.w(", ");
                 }
                 let ExprKind::Str { raw, .. } = &args[i].kind else { unreachable!() };
-                self.format_args(raw, &args[i + 1..], args[i].span);
+                self.format_args(raw, Some(&args[i + 1..]), args[i].span);
             }
             _ => self.list(args),
         }
@@ -2929,7 +2929,12 @@ impl Emitter {
     /// place (`{0}`, `{:.*}`, `{:1$}`), that would move them, so the lifted
     /// ones then go after the explicit positional arguments, each named by
     /// its index.
-    fn format_args(&mut self, raw: &str, rest: &[Expr], span: Span) {
+    ///
+    /// `rest` is `None` for an `f"..."` string, which takes no explicit
+    /// arguments: a number in its braces is code, not an argument's place.
+    fn format_args(&mut self, raw: &str, rest: Option<&[Expr]>, span: Span) {
+        let places = rest.is_some();
+        let rest = rest.unwrap_or_default();
         enum Piece {
             Text(String),
             /// `{}` or `{:spec}`: the next explicit argument. Holds what
@@ -3007,7 +3012,7 @@ impl Emitter {
                     by_place |= spec.is_some_and(takes_argument_by_place);
                     if trimmed.is_empty() {
                         pieces.push(Piece::Next(spec_text));
-                    } else if is_plain_capture(trimmed) {
+                    } else if is_plain_capture(trimmed) && (places || !trimmed.starts_with(|c: char| c.is_ascii_digit())) {
                         by_place |= trimmed.chars().all(|c| c.is_ascii_digit());
                         pieces.push(Piece::Kept(format!("{trimmed}{spec_text}")));
                     } else {

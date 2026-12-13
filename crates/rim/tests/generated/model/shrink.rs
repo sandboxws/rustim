@@ -1136,6 +1136,9 @@ impl Validator {
                 }
             }
             Expr::FString(f) | Expr::FormatCall(_, f) => {
+                // A number in braces is an argument's place, but in an
+                // `f"..."` string, which has no arguments.
+                let places = matches!(e, Expr::FormatCall(..));
                 for a in &f.args {
                     self.mid(a);
                 }
@@ -1163,7 +1166,7 @@ impl Validator {
                             }
                         }
                         Piece::Code(x, _) => {
-                            if super::generate::index_like(x) {
+                            if places && super::generate::index_like(x) {
                                 self.ok = false;
                             }
                             self.mid(x);
