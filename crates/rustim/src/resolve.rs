@@ -261,8 +261,17 @@ impl Scopes {
             },
             ExprKind::PathSeg { base, name } => {
                 // After a type comes a variant, constant or function, as it
-                // does after `.`: `Ordering::Less.reverse()`.
-                if is_all_caps(name) || self.kind(base) == Kind::Type {
+                // does after `.`: `Ordering::Less.reverse()`. After a module
+                // comes what the file declares there: `m::limit.pow(2)`.
+                // `self::` is the module, not the receiver.
+                let base_kind = match &base.kind {
+                    ExprKind::Ident(n) if n == "self" => Kind::Module,
+                    _ => self.kind(base),
+                };
+                if is_all_caps(name)
+                    || base_kind == Kind::Type
+                    || (base_kind == Kind::Module && self.module_value(base, name))
+                {
                     Kind::Value
                 } else if is_capitalized(name) {
                     Kind::Type
@@ -279,7 +288,7 @@ impl Scopes {
     /// that module. `self` and `super` may be any module.
     fn module_value(&self, module: &Expr, name: &str) -> bool {
         let module = match &module.kind {
-            ExprKind::Ident(n) | ExprKind::Field { name: n, .. } => n.as_str(),
+            ExprKind::Ident(n) | ExprKind::Field { name: n, .. } | ExprKind::PathSeg { name: n, .. } => n.as_str(),
             _ => return false,
         };
         if matches!(module, "self" | "super") {

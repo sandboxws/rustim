@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 30 | 30 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 31 | 31 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 16 | 16 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 13 | 11 | 2 |
-| **All** | **137** | **133** | **4** |
+| **All** | **138** | **134** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -700,6 +700,28 @@ Rust takes it there only for an associated type in an impl, and before the
 in either place, and the spec did not say where it goes in the Rust. It
 now says: where Rust takes it, whichever place it was written in. Cause:
 the emitter wrote `type` items the same way inside and outside an impl.
+
+### C31. A constant or static the file declares is not a value after `::`
+
+- [x] fixed: *Read a constant the file declares as a value after :: too*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+mod m1
+  pub const Lim6: [i32; 2] = [1, 2]
+  pub fn g1() -> usize = self::Lim6.len()     // self::Lim6::len()
+
+fn g2() -> i32 = m1::m2.Lim8.1                // m1::m2::Lim8::1
+```
+
+Spec 3: what the file declares overrides the spelling, and `::` still
+means a path, so the chain reaches a value at the constant. C13 made a
+declared constant a value after a module and a dot (`m1.Lim6.len()`), but
+not after `::` (`m1::Lim6.len()`, `self::lim5.pow(2)`), nor after a dot
+that follows `::` (`m1::m2.Lim8`). Cause: `kind()` in `resolve.rs` did not
+look at the declared values for a `::` segment, `module_value` did not know
+a module written before `::`, and `self::` was read as the receiver.
 
 ## R: valid Rustim, rejected
 
