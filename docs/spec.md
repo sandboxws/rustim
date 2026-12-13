@@ -337,10 +337,16 @@ enum Shape
       Shape.Empty -> 0.0
 ```
 
-This becomes the type definition, one inherent `impl` block and one
-`impl Trait for Type` block per nested `impl`, each with the type's generic
-parameters repeated for you. Doc comments above a nested `impl` are its own.
-A `cfg` attribute on the type is given to each of these impls; its other
+This becomes the type definition, one inherent `impl` block for its
+functions and constants and one `impl Trait for Type` block per nested
+`impl`, each with the type's generic parameters repeated for you, without
+their defaults, and with the type's `where` clause. A nested `impl` may have
+parameters and a `where` clause of its own, which come after the type's: its
+lifetimes after the type's lifetimes, its other parameters last, so
+`impl[U: Into[T]] From[U]` in `struct Data[T]` is
+`impl<T, U: Into<T>> From<U> for Data<T>`. Doc comments above a nested
+`impl` are its own; it takes no other attributes. A `cfg` attribute on the
+type is given to each of these impls, after their doc comments; its other
 attributes (`derive`, `repr`, docs) are the type's.
 
 Top-level `impl Type` and `impl Trait for Type` blocks work as in Rust and are

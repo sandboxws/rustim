@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 10 | 10 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 11 | 9 | 2 |
-| **All** | **131** | **127** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 12 | 10 | 2 |
+| **All** | **132** | **128** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1639,3 +1639,27 @@ reads `a` as `Option<&dyn Debug>`, the everyday `Option<&dyn Error>`, and
 part of the last bound (`dyn Debug?`, `dyn A + B?`), because a bound is any
 `_type_no_bounds` and `optional_type` is one of them. So does A.5's
 grammar, which lets `bound` be any `type_no_bounds`.
+
+### E12. The spec does not say what a nested `impl` takes from the type, and with what
+
+- [x] fixed: *Say what the impls made from a type body take from the type*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+struct Data[a, T = u8] where T: Clone
+  /// From a reference.
+  impl[b, U] From[&b U] where U: Copy
+// impl<'a, 'b, T, U> From<&'b U> for Data<'a, T> where T: Clone, U: Copy
+```
+
+Section 6 said that each impl made from a type body has the type's generic
+parameters repeated. It did not say that their defaults are left out, which
+Rust takes on no impl, nor that the type's `where` clause is repeated too.
+Nor did it say what a nested `impl` with parameters or a `where` clause of
+its own becomes, or where the `cfg` given to each impl goes among the doc
+comments of a nested `impl`. The order counts for the comparison of two
+programs, though not for Rust. The spec now says what the compiler does:
+the impl's lifetimes after the type's, its other parameters after the
+type's, its predicates after the type's, and the `cfg` after the doc
+comments.
