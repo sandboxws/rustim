@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 24 | 1 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 25 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 12 | 3 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 7 | 6 | 1 |
-| **All** | **122** | **115** | **7** |
+| **All** | **122** | **116** | **6** |
 
 ## S: wrong without a word, or loses files
 
@@ -517,7 +517,7 @@ name that Rust reserves may stay: rustc reads `{final}` as `r#final`.
 
 ### C21. After a `::`, the member of a type is read as more of the path
 
-- [ ] open
+- [x] fixed: *Read the member after a type name as a value after :: too*
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 
@@ -530,7 +530,9 @@ let b = Ordering.Less.reverse()     // Ordering::Less.reverse(), as it should be
 
 Spec 3: a path runs until a value, and the member after a type name is one;
 `::` means a path where it is written. Written with `::`, the variant does
-not end the path.
+not end the path. Cause: `Scopes::kind` in `resolve.rs` (around line 262)
+reads a segment after `::` by its spelling alone, and `Less` is spelled
+like a type.
 
 ### C22. A `let ... else` whose value Rust needs in parentheses does not get them
 

@@ -582,8 +582,7 @@ impl Gen {
                 .map(|(i, s)| Seg {
                     name: s.to_string(),
                     args: if i + 1 == n { last_args.to_vec() } else { Vec::new() },
-                    // KNOWN(C21): `::` before a variant keeps the path going.
-                    sep: if i == 1 && hidden || (self.r.one_in(10) && !s.starts_with(|c: char| c.is_ascii_uppercase())) {
+                    sep: if i == 1 && hidden || self.r.one_in(10) {
                         Sep::Colons
                     } else {
                         Sep::Dot

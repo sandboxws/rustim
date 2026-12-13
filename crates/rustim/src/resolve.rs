@@ -259,8 +259,10 @@ impl Scopes {
                     }
                 }
             },
-            ExprKind::PathSeg { name, .. } => {
-                if is_all_caps(name) {
+            ExprKind::PathSeg { base, name } => {
+                // After a type comes a variant, constant or function, as it
+                // does after `.`: `Ordering::Less.reverse()`.
+                if is_all_caps(name) || self.kind(base) == Kind::Type {
                     Kind::Value
                 } else if is_capitalized(name) {
                     Kind::Type
