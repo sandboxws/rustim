@@ -590,8 +590,10 @@ that name is also the name of something the module defines, declares or
 imports by name, or of a function of Rust's prelude (`drop`, `size_of`,
 `size_of_val`, `align_of`, `align_of_val`), `_test` is added, because a
 function of the test module with that name would hide it from the test: `test "take"` in a module with
-a function `take` is `fn take_test`, and the test can call `take`. A name
-that two tests share gets a `_` on the second, and another on the third.
+a function `take` is `fn take_test`, and the test can call `take`. Then
+a `_` is added for as long as the name is the module's or an earlier
+test's: a name that two tests share gets a `_` on the second, and another
+on the third.
 
 ## 7. Statements and expressions
 

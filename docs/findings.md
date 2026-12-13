@@ -2051,7 +2051,9 @@ module is `rim_tests`, at the end of its module, with `use super::*` under
 other characters is one `_`, none at either end, and `test_` comes first
 where the name would be empty, start with a digit or be a word Rust
 reserves; a test's attributes go on its function. The spec now says all of
-it, and that the name comes from what the string says.
+it, and that the name comes from what the string says. It also says what
+the compiler does when the name with `_test` is taken too: a `_` is added
+for as long as the name is the module's or an earlier test's.
 
 ### E18. Any string can name a test, a format string too
 
