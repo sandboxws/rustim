@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 32 | 32 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 16 | 16 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 17 | 17 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 14 | 12 | 2 |
-| **All** | **140** | **136** | **4** |
+| **All** | **141** | **137** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -946,6 +946,29 @@ the block of a match with no arms. Cause: the parser read `{}` as that
 block in the head of every `if`, `while`, `for` and `match`, inside
 brackets too. Now `{}` ends the head of a `match` only when no arms follow
 it: `match Marker {}` with arms under it matches on a `Marker {}`.
+
+### R17. An item after `@name = value` on its line is refused
+
+- [x] fixed: *End the value of @name = value after one expression*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+@must_use = "why" fn f1() -> i32 = 1   // RIM0001: expected an item, found the end of the file
+
+fn f2()
+  @doc = "z" let b = 2                // #[doc = "z" let b = 2]
+```
+
+Appendix A: an attribute is `"@" attribute_path [ "(" TOKENS ")" | "="
+expression ]`, and a line is `{ attribute [ NEWLINE ] } statement`, so
+what the attribute belongs to may follow it on its line, as it does after
+`@inline`. The compiler took the rest of the line as the value: it refused
+the item, field, member or match arm after it, and took a statement into
+the attribute, which Rust then refused. Cause: `attr_value_end` in
+`lexer.rs` read to the end of the line or a comment. Now the value ends
+after one expression: an operand with what touches it (`.name`, a call,
+`!(...)`, an index, `?`), joined to the next only by a binary operator.
 
 ## B: robustness
 

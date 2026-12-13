@@ -419,6 +419,13 @@ fn format_call_before(code: &str) -> Option<usize> {
     crate::resolve::format_arg_index(&code[name_at..])
 }
 
+/// The binary operators that may join the operands of an attribute's value,
+/// longest first.
+const ATTR_VALUE_OPERATORS: &[&str] = &[
+    "..=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "..", "+", "-", "*", "/", "%", "^", "&", "|", "<", ">",
+    "and", "or", "as",
+];
+
 fn is_ident_start(c: char) -> bool {
     c == '_' || c.is_alphabetic()
 }
@@ -1279,26 +1286,66 @@ impl<'a> Lexer<'a> {
         Ok(Some(p))
     }
 
-    /// Where the value of `@name = value` ends: at the end of the line or at
-    /// a comment, outside the strings in it, which may run over several lines.
+    /// Where the value of `@name = value` ends: after one expression (A.3),
+    /// so that what the attribute belongs to may follow on its line, as in
+    /// `@must_use = "why" fn f()`. Its strings and brackets may run over
+    /// several lines.
     fn attr_value_end(&self, from: usize) -> Result<usize, Diag> {
-        let mut p = from;
-        while p < self.b.len() {
-            match self.b[p] {
-                b'\n' => break,
-                b'/' if self.b[p..].starts_with(b"//") || self.b[p..].starts_with(b"/*") => break,
-                b'"' => p = self.string_end(p, false, 0)?,
-                b'r' | b'b' | b'c' if self.raw_string_at(p).is_some() => {
-                    let (quote, hashes) = self.raw_string_at(p).unwrap();
-                    p = self.string_end(quote, true, hashes)?;
-                }
-                _ => p += 1,
+        let spaces = |p: usize| p + self.b[p..].iter().take_while(|&&c| c == b' ').count();
+        let mut p = spaces(from);
+        loop {
+            while matches!(self.b.get(p), Some(b'-' | b'!' | b'&' | b'*')) {
+                p = spaces(p + 1);
+            }
+            p = self.operand_end(p)?;
+            // What touches it: `.name`, `::name`, `!(...)`, a call, an index, `?`.
+            loop {
+                p = match &self.b[p..] {
+                    [b'.', c, ..] if is_ident_char(*c as char) => self.word_end(p + 1),
+                    [b':', b':', c, ..] if is_ident_char(*c as char) => self.word_end(p + 2),
+                    [b'!', b'(' | b'[' | b'{', ..] => self.capture_balanced(p + 1)?,
+                    [b'(' | b'[', ..] => self.capture_balanced(p)?,
+                    [b'?', ..] => p + 1,
+                    _ => break,
+                };
+            }
+            // A binary operator joins another operand: `1 + 2`, `n as u8`.
+            let q = spaces(p);
+            let rest = &self.src[q..];
+            if rest.starts_with("//") || rest.starts_with("/*") {
+                return Ok(p);
+            }
+            let word = |w: &str| rest.strip_prefix(w).is_some_and(|after| !after.starts_with(is_ident_char));
+            let op = ATTR_VALUE_OPERATORS.iter().find(|op| {
+                if op.starts_with(char::is_alphabetic) { word(op) } else { rest.starts_with(*op) }
+            });
+            match op {
+                Some(op) => p = spaces(q + op.len()),
+                None => return Ok(p),
             }
         }
-        while p > from && matches!(self.b[p - 1], b' ' | b'\r') {
-            p -= 1;
+    }
+
+    /// The end of the operand of an attribute's value that starts at `p`: a
+    /// literal, a name or a bracket.
+    fn operand_end(&self, p: usize) -> Result<usize, Diag> {
+        if let Some((quote, hashes)) = self.raw_string_at(p) {
+            return self.string_end(quote, true, hashes);
         }
-        Ok(p)
+        match &self.b[p..] {
+            [b'"', ..] => self.string_end(p, false, 0),
+            [b'f', b'"', ..] => self.format_string_end(p + 1).map_or_else(|| self.string_end(p + 1, false, 0), Ok),
+            [b'b' | b'c', b'"', ..] => self.string_end(p + 1, false, 0),
+            [b'b', b'\'', ..] => self.char_end(p + 1),
+            [b'\'', ..] => self.char_end(p),
+            [b'(' | b'[' | b'{', ..] => self.capture_balanced(p),
+            _ => Ok(self.word_end(p)),
+        }
+    }
+
+    /// The end of the name or number that starts at `p`, if one does.
+    fn word_end(&self, p: usize) -> usize {
+        p + self.src[p..].chars().take_while(|&c| is_ident_char(c)).map(char::len_utf8).sum::<usize>()
     }
 
     /// Decide whether `!` at `start` is a macro bang. A macro bang touches the
