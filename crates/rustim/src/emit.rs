@@ -1733,6 +1733,10 @@ impl Emitter {
                     self.scopes.declare(name);
                 }
             }
+            // Its lifetimes are in scope in it, also in the code in braces of
+            // a format string.
+            let outer_lifetimes = self.lifetimes.len();
+            self.lifetimes.extend(lifetime_params(&imp.generics.params));
             self.w(&imp.qualifiers);
             self.w("impl");
             self.generic_params(&params);
@@ -1745,6 +1749,7 @@ impl Emitter {
             self.params_as_args(&generics.params);
             self.where_clause(&preds);
             self.item_body(&imp.items);
+            self.lifetimes.truncate(outer_lifetimes);
             self.scopes.pop();
             self.seg(start, imp.span);
         }

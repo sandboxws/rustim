@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 28 | 28 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 29 | 29 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 16 | 16 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 12 | 10 | 2 |
-| **All** | **134** | **130** | **4** |
+| **All** | **135** | **131** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -660,6 +660,27 @@ brackets after a constant index (spec 5), and it read `*const i32:` and
 `&static i32:` as declarations of a constant `i32`. Each `parse[i32]()`,
 `sum[i32]()` or `size_of[i32]()` in the file was then indexing, which is no
 Rust.
+
+### C29. The code in braces of a format string does not know a nested impl's lifetimes
+
+- [x] fixed: *Put the lifetimes of a nested impl in scope in it*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+struct Wrap[a](&a str)
+
+  impl[b] PartialEq[Wrap[b]]
+    fn eq(self, other: &Wrap[b]) -> bool
+      f"{Vec[&b str].new().len()}".is_empty()   // RIM0001: expected `]`, found `str`
+```
+
+C27 gave the code in braces the lifetimes of the items around it. An
+`impl` in a type body is no item of its own, and its lifetimes were left
+out: there `dyn Debug + b` named a trait `b`, and `&b str` was refused.
+Outside a string the same code is read right. Cause: `members` in
+`emit.rs` (around line 1720) put the impl's const parameters in scope, and
+not its lifetimes.
 
 ## R: valid Rustim, rejected
 
