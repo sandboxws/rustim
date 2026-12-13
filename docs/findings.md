@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 9 | 9 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 9 | 9 | 0 |
-| **All** | **124** | **122** | **2** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 10 | 9 | 1 |
+| **All** | **125** | **122** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -1512,3 +1512,28 @@ Section 4 says that `?` applies to everything on its left: `&Shape?` is
 `Option<&Shape>`. A.5 said the opposite: "`T?` binds tighter than `&`, so
 `&T?` is a reference to an optional". The compiler and the tree-sitter
 grammar read it as section 4 does, and so does the respeller.
+
+### E10. The spec does not say how `?` and `!` after the return type of a function type group
+
+- [ ] open: a choice of the language to make
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+fn() -> u8?                  // compiler: fn() -> Option<u8>
+fn() -> u8 ! E               // compiler: Result<fn() -> u8, E>
+impl Fn(u8) -> u8?           // compiler: impl Fn(u8) -> Option<u8>
+                             // tree-sitter: an optional of `Fn(u8) -> u8`
+Box[dyn FnMut() -> u8 ! E]   // compiler: Box<dyn FnMut() -> Result<u8, E>>
+                             // tree-sitter: a Result of `dyn FnMut() -> u8`
+```
+
+Section 4 says that `?` applies to everything on its left and that `!` binds
+loosest. Read so, `fn() -> u8?` is an optional function pointer, and
+`impl Fn(u8) -> u8 ! E` a `Result` of an `impl`. The compiler reads the
+return type of a function pointer with its `?` and without its `!`
+(`ty_opt` in `parser/ty.rs`), and the return type of `Fn(...)` with both
+(`ty`); the tree-sitter grammar reads the return type of `Fn(...)` with
+neither. The respeller writes what the compiler reads (P1). The spec should
+say which grouping is meant, and both parsers follow it. Until then the
+generated programs put these in parentheses.
