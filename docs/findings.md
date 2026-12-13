@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 9 | 9 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 10 | 9 | 1 |
-| **All** | **125** | **122** | **3** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 11 | 9 | 2 |
+| **All** | **126** | **122** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1537,3 +1537,20 @@ return type of a function pointer with its `?` and without its `!`
 neither. The respeller writes what the compiler reads (P1). The spec should
 say which grouping is meant, and both parsers follow it. Until then the
 generated programs put these in parentheses.
+
+### E11. Tree-sitter reads `?` after `dyn` and `impl` as part of the last bound
+
+- [ ] open: to be fixed with the tree-sitter stage of the generated programs
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+fn p(a: &dyn Debug?, b: &dyn A + B?, c: Box[dyn A + B?], d: &impl A?)
+```
+
+Section 4 says that `?` applies to everything on its left, and the compiler
+reads `a` as `Option<&dyn Debug>`, the everyday `Option<&dyn Error>`, and
+`c` as `Box<Option<dyn A + B>>`. The tree-sitter grammar reads each `?` as
+part of the last bound (`dyn Debug?`, `dyn A + B?`), because a bound is any
+`_type_no_bounds` and `optional_type` is one of them. So does A.5's
+grammar, which lets `bound` be any `type_no_bounds`.
