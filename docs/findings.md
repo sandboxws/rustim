@@ -25,9 +25,9 @@ order of importance.
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 9 | 9 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
-| [F: rim fmt](#f-rim-fmt) | 4 | 3 | 1 |
+| [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 7 | 6 | 1 |
-| **All** | **122** | **108** | **14** |
+| **All** | **122** | **109** | **13** |
 
 ## S: wrong without a word, or loses files
 
@@ -1370,7 +1370,7 @@ is a string. `tests/golden/macros.rim:92` is 105 columns.
 
 ### F4. `rim fmt` joins `..` to an `=` after it
 
-- [ ] open
+- [x] fixed: *Keep a space between a range and the operator after it in rim fmt*
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 

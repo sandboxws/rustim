@@ -204,9 +204,12 @@ fn space(p: &Tok, pf: Flags, n: &Tok, nf: Flags) -> Option<bool> {
     if matches!(pp, Some("." | "::")) || matches!(np, Some("." | "::")) {
         return Some(false);
     }
-    // Ranges bind tightly to their operands.
+    // Ranges bind tightly to their operands, and to nothing else: `3.. = n`
+    // would read `3..= n`.
     if matches!(pp, Some(".." | "..=" | "...")) {
-        return Some(false);
+        let apart = matches!(np, Some(op) if BINARY.contains(&op))
+            || matches!(n, Tok::Ident(k) if matches!(k.as_str(), "then" | "else" | "and" | "or" | "as" | "in"));
+        return Some(apart);
     }
     if matches!(np, Some(".." | "..=" | "...")) {
         if ends_operand(p) {

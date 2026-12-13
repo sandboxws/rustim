@@ -991,8 +991,6 @@ impl Gen {
                     (None, Some("9")),
                     (Some("3"), None),
                 ]);
-                // KNOWN(F4): `3.. =` is refused by the formatter.
-                let (s, e) = if e.is_none() { (s, Some("9")) } else { (s, e) };
                 let inclusive = e.is_some() && (s.is_none() || self.r.one_in(2));
                 (Pat::Range { start: s.map(str::to_string), end: e.map(str::to_string), inclusive }, vec![])
             }
