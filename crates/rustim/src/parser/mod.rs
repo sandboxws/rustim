@@ -53,9 +53,10 @@ pub struct Parser {
     labels: Vec<String>,
     /// Greater than zero while parsing inside a function body.
     body_depth: usize,
-    /// True while parsing a match guard, where `(cond) -> body` ends the
-    /// guard and is not a closure with a return type.
-    in_guard: bool,
+    /// The token where the match guard being read starts. At its top level
+    /// `(cond) -> body` ends the guard and is not a closure with a return
+    /// type; inside a bracket it is a closure again.
+    guard_at: Option<usize>,
     /// Types the file declares under a name that is not spelled like a type
     /// (`struct c_string`, `type handle = ...`).
     declared_types: HashSet<String>,
@@ -178,7 +179,7 @@ impl Parser {
             lifetimes: Vec::new(),
             labels: Vec::new(),
             body_depth: 0,
-            in_guard: false,
+            guard_at: None,
             declared_types,
             declared_values,
             in_clause: false,

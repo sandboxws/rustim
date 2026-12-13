@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 25 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 13 | 2 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 14 | 1 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 9 | 9 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 7 | 6 | 1 |
-| **All** | **122** | **117** | **5** |
+| **All** | **122** | **118** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -753,7 +753,7 @@ quote in a character literal, an escaped quote or `}}` is misread.
 
 ### R14. A closure with a return type is refused in a guard, even in parentheses
 
-- [ ] open
+- [x] fixed: *Read a closure with a return type in brackets in a match guard*
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 
@@ -764,7 +764,9 @@ match n
 ```
 
 The closure's `->` is taken for the arm's, though a parenthesis is still
-open. Appendix A: a guard is a `condition`, and may hold any expression.
+open. Appendix A: a guard is a `condition`, and may hold any expression;
+spec 13 rules out only a closure with a return type *directly* inside a
+guard. Cause: the parser's guard flag held in every bracket of the guard.
 
 ### R15. A local named `union` is refused at the start of a line before `as`
 

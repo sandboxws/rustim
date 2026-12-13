@@ -78,8 +78,6 @@ pub struct Gen {
     returns: bool,
     /// How many format strings the code being made is inside.
     strings: usize,
-    /// Whether it is a match guard.
-    guard: bool,
 }
 
 pub fn file(seed: u64) -> File {
@@ -91,7 +89,6 @@ pub fn file(seed: u64) -> File {
         breakables: Vec::new(),
         returns: false,
         strings: 0,
-        guard: false,
     };
     let mut items: Vec<Item> = PRELUDE.iter().map(|&(rim, rust)| Item::Fixed { rim, rust }).collect();
     for i in 0..g.r.below(3) + 1 {
@@ -474,10 +471,7 @@ impl Gen {
     fn arm(&mut self, depth: usize, value: bool) -> Arm {
         let (pat, names) = self.refutable_pat(2);
         self.scopes.push(names);
-        // KNOWN(R14): no closure with a return type in a guard.
-        self.guard = true;
         let guard = if self.r.one_in(4) { Some(self.expr(depth.min(1))) } else { None };
-        self.guard = false;
         let body = if self.r.one_in(4) {
             ArmBody::Block(self.block(depth, value))
         } else if depth > 0 && self.r.one_in(8) {
@@ -720,10 +714,7 @@ impl Gen {
                 let x = self.expr(d);
                 let (p, names) = self.refutable_pat(2);
                 self.scopes.push(names);
-                self.guard = true;
-                let guard = if self.r.one_in(3) { Some(self.expr(d)) } else { None };
-                self.guard = false;
-                let guard = guard.map(Box::new);
+                let guard = if self.r.one_in(3) { Some(Box::new(self.expr(d))) } else { None };
                 self.scopes.pop();
                 Expr::Matches(Box::new(x), p, guard)
             }
@@ -792,7 +783,7 @@ impl Gen {
 
     fn closure(&mut self, d: usize) -> Expr {
         let (moves, params, names) = self.closure_params();
-        let ret = if !self.guard && self.r.one_in(6) { Some(self.ty(1)) } else { None };
+        let ret = if self.r.one_in(6) { Some(self.ty(1)) } else { None };
         self.scopes.push(names);
         self.breakables.push(None);
         let saved = std::mem::replace(&mut self.returns, ret.is_some());

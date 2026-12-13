@@ -658,7 +658,7 @@ impl Parser {
                         return match self.toks.get(i + 1).map(|t| &t.tok) {
                             Some(Tok::Punct("=>")) => true,
                             // `(x: u8) -> u8 => body`: a return type, then the arrow.
-                            Some(Tok::Punct("->")) if !self.in_guard => self.arrow_follows(i + 2),
+                            Some(Tok::Punct("->")) if !self.at_guard_level() => self.arrow_follows(i + 2),
                             _ => false,
                         };
                     }
@@ -669,6 +669,22 @@ impl Parser {
             i += 1;
         }
         false
+    }
+
+    /// Whether the cursor is in a match guard and in no bracket opened since
+    /// the guard started: `_ if (cond) -> body` against
+    /// `_ if f((x) -> bool => x) -> body`.
+    fn at_guard_level(&self) -> bool {
+        let Some(from) = self.guard_at else { return false };
+        let mut depth = 0usize;
+        for t in &self.toks[from..self.pos] {
+            match &t.tok {
+                Tok::Punct("(" | "[" | "{") => depth += 1,
+                Tok::Punct(")" | "]" | "}") => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        depth == 0
     }
 
     /// Whether a `=>` comes before the end of the line, starting at token `i`
@@ -1082,9 +1098,9 @@ impl Parser {
             let meta = self.meta();
             let pat = self.pattern()?;
             let guard = if self.eat_kw("if") {
-                let outer = std::mem::replace(&mut self.in_guard, true);
+                let outer = self.guard_at.replace(self.pos);
                 let g = self.range();
-                self.in_guard = outer;
+                self.guard_at = outer;
                 Some(g?)
             } else {
                 None
