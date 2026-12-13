@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 12 | 10 | 2 |
-| **All** | **135** | **131** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 13 | 11 | 2 |
+| **All** | **136** | **132** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1726,3 +1726,25 @@ programs, though not for Rust. The spec now says what the compiler does:
 the impl's lifetimes after the type's, its other parameters after the
 type's, its predicates after the type's, and the `cfg` after the doc
 comments.
+
+### E13. The spec does not say whether a name the file declares is a binding in a pattern
+
+- [x] fixed: *Say that a lowercase name in a pattern is a binding whatever the file declares*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+struct marker
+fn f()
+  let marker = 1
+  marker.len()    // marker.len(), or marker::len()?
+```
+
+Section 8 said that a single lowercase name in a pattern is a new binding,
+and section 3 that what the file declares overrides the spelling, without
+saying which wins. The compiler reads the name as a binding, and the chain
+after it as member access. Rust reads a pattern of that name as the unit
+struct, as it reads one of a constant's name as the constant, but binds the
+name when the type has braces: `let timeval = now()` beside `struct timeval
+{ ... }` is a local. The spec now says what the compiler does, and that a
+unit struct with a lowercase name is matched with braces.

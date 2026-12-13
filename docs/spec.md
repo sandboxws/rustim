@@ -854,8 +854,10 @@ match value
   'a'..='z' -> ...
 ```
 
-A single lowercase name is a new binding. A Capitalized or dotted name is a
-constant, variant or struct.
+A single lowercase name is a new binding, even where the file declares a
+type, a constant or a static by that name: a unit struct `marker` is
+matched as `marker {}`. A Capitalized or dotted name is a constant, variant
+or struct.
 
 ## 9. Macros and format strings
 
