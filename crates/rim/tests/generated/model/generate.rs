@@ -8,6 +8,7 @@
 //! compiled by rustc.
 
 mod items;
+mod modules;
 mod types;
 
 use super::ast::*;
@@ -51,7 +52,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
 /// and a function of the prelude, and names the translator uses for itself.
 const TRICKY: &[&str] = &[
     "then", "and", "or", "not", "do", "gen", "try", "yield", "box", "final", "macro", "priv", "own", "test", "rust",
-    "union", "safe", "raw", "m0", "helper", "it", "out",
+    "union", "safe", "raw", "m0", "helper", "it", "out", "dbg", "todo", "matches",
 ];
 
 const INTEGERS: &[&str] =
@@ -111,6 +112,24 @@ pub struct Gen {
     values: Vec<String>,
     /// The type aliases the file declares, with their parameters.
     aliases: Vec<(String, Vec<GenericParam>)>,
+    next_mod: usize,
+    /// The module whose items are being made, from the crate's root.
+    mod_path: Vec<String>,
+    /// The functions of modules made so far, from the crate's root, with
+    /// how many parameters they take.
+    mod_fns: Vec<(Vec<String>, usize)>,
+    /// The constants and statics of modules made so far.
+    mod_values: Vec<Vec<String>>,
+    /// Builtin macros' names that a function takes over where the code is
+    /// made (spec 9), with how many arguments it takes: in the whole file,
+    /// then in the blocks around.
+    imports: Vec<(String, usize)>,
+    /// A `use` at the top of the file that gives a function a builtin's
+    /// name, and a function a module defines under one, still to be made.
+    pending_use: Option<(Vec<String>, String)>,
+    pending_fn: Option<String>,
+    /// Whether the code is that of a function declared in a block.
+    in_block_fn: bool,
 }
 
 pub fn file(seed: u64) -> File {
@@ -132,9 +151,19 @@ pub fn file(seed: u64) -> File {
         next_type: 0,
         values: Vec::new(),
         aliases: Vec::new(),
+        next_mod: 1,
+        mod_path: Vec::new(),
+        mod_fns: Vec::new(),
+        mod_values: Vec::new(),
+        imports: Vec::new(),
+        pending_use: None,
+        pending_fn: None,
+        in_block_fn: false,
     };
     let mut items: Vec<Item> = PRELUDE.iter().map(|&(rim, rust)| Item::Fixed { rim, rust }).collect();
+    g.shadow();
     g.items(&mut items);
+    g.modules(&mut items);
     for _ in 0..g.r.below(3) + 1 {
         items.push(Item::Fn(Box::new(g.func())));
     }
@@ -233,6 +262,9 @@ impl Gen {
 
     fn block(&mut self, depth: usize, value: bool) -> Block {
         self.scopes.push(Vec::new());
+        let outer_imports = self.imports.len();
+        // A `use` of the block, which counts in all of it.
+        let import = if depth > 0 && self.r.one_in(12) { self.block_import() } else { None };
         let n = if depth == 0 { 1 } else { self.r.below(4) + 1 };
         let mut stmts = Vec::new();
         for _ in 0..n - 1 {
@@ -254,6 +286,11 @@ impl Gen {
             let s = self.stmt(depth.saturating_sub(1));
             stmts.push(s);
         }
+        if let Some(s) = import {
+            let at = self.r.below(stmts.len());
+            stmts.insert(at, s);
+        }
+        self.imports.truncate(outer_imports);
         self.scopes.pop();
         Block { stmts }
     }
@@ -347,6 +384,10 @@ impl Gen {
                 }
                 let takes_value = target.takes_value;
                 let value = if takes_value && self.r.one_in(2) { Some(Box::new(self.expr(depth))) } else { None };
+                let value = match value {
+                    Some(v) if label.is_some() && starts_global(&v) => Some(Box::new(Expr::Paren(v))),
+                    v => v,
+                };
                 Some(Expr::Break { label, value })
             }
             _ => {
@@ -574,7 +615,15 @@ impl Gen {
         if !self.values.is_empty() && self.r.one_in(3) {
             let values = self.values.clone();
             let name = self.r.pick(&values).clone();
-            return self.path(&[&name], &[]);
+            return self.top_value(&name);
+        }
+        if self.r.one_in(5)
+            && let Some(e) = self.mod_value()
+        {
+            return e;
+        }
+        if self.r.one_in(12) {
+            return self.path(&["", "std", "f64", "consts", "PI"], &[]);
         }
         let paths: &[&[&str]] = &[
             &["LIMIT"],
@@ -593,9 +642,11 @@ impl Gen {
 
     /// A path, its separators chosen as spec 3 allows. A path cannot start
     /// with a local: one that has the name of its first segment hides it,
-    /// and then only `::` makes it a path.
+    /// and then only `::` makes it a path. Nor can it start with `self`,
+    /// which spec 3 reads as the receiver, or with the `::` of an empty
+    /// first segment.
     fn path(&mut self, segs: &[&str], last_args: &[Type]) -> Expr {
-        let hidden = self.in_scope(segs[0]);
+        let hidden = self.in_scope(segs[0]) || segs[0] == "self" || segs[0].is_empty();
         let n = segs.len();
         Expr::Path(
             segs.iter()
@@ -625,6 +676,20 @@ impl Gen {
         {
             return c;
         }
+        if self.r.one_in(5)
+            && let Some(c) = self.mod_callee()
+        {
+            return c;
+        }
+        if !self.imports.is_empty() && self.r.one_in(6) {
+            let (name, arity) = self.imports[self.r.below(self.imports.len())].clone();
+            if !self.in_scope(&name) {
+                return (self.path(&[&name], &[]), arity);
+            }
+        }
+        if self.r.one_in(16) {
+            return (self.path(&["", "std", "mem", "size_of"], &[Type::Name("u64".into())]), 0);
+        }
         match self.r.below(12) {
             0 => (self.path(&["helper"], &[]), 2),
             1 => (self.path(&["m0", "f0"], &[]), 1),
@@ -644,12 +709,10 @@ impl Gen {
             8 => (self.path(&["std", "cmp", "max"], &[]), 2),
             9 => (self.path(&["std", "mem", "size_of"], &[Type::Name("u64".into())]), 0),
             10 => (self.path(&["Shape", "Circle"], &[]), 1),
-            _ => match self.locals().first() {
-                Some(_) => {
-                    let locals = self.locals();
-                    (Expr::Local(self.r.pick(&locals).clone()), self.r.below(3))
-                }
-                None => (self.path(&["char", "from_u32"], &[]), 1),
+            // `matches` is the macro, whatever is named so (spec 9).
+            _ => match self.locals().into_iter().filter(|n| n != "matches").collect::<Vec<_>>() {
+                locals if !locals.is_empty() => (Expr::Local(self.r.pick(&locals).clone()), self.r.below(3)),
+                _ => (self.path(&["char", "from_u32"], &[]), 1),
             },
         }
     }
@@ -663,7 +726,7 @@ impl Gen {
             return self.atom();
         }
         let d = depth - 1;
-        let weights = [12, 16, 6, 4, 4, 3, 12, 14, 5, 3, 3, 4, 4, 3, 3, 3, 3, 2, 2, 2, 3];
+        let weights = [12, 16, 6, 4, 4, 3, 12, 14, 5, 3, 3, 4, 4, 3, 3, 3, 3, 2, 2, 2, 3, 2];
         match self.r.weighted(&weights) {
             0 => self.atom(),
             1 => {
@@ -759,9 +822,14 @@ impl Gen {
             }
             16 => {
                 let n = self.r.below(3);
+                if self.taken("vec") {
+                    return self.call_taken("vec", d).expect("taken");
+                }
                 Expr::Vec(self.args(n, d))
             }
-            17 if self.r.one_in(3) => Expr::FormatCall(FormatMacro::Format, self.format(d, true)),
+            17 if self.r.one_in(3) && !self.taken("format") => {
+                Expr::FormatCall(FormatMacro::Format, self.format(d, true))
+            }
             17 => Expr::FString(self.format(d, false)),
             18 => {
                 let x = self.expr(d);
@@ -772,7 +840,8 @@ impl Gen {
                 Expr::Matches(Box::new(x), p, guard)
             }
             19 => Expr::Paren(Box::new(self.expr(d))),
-            _ => self.literal_receiver(),
+            20 => self.literal_receiver(),
+            _ => self.builtin(d),
         }
     }
 
@@ -888,7 +957,14 @@ impl Gen {
             FormatMacro::Format,
             FormatMacro::Panic,
         ]);
+        // A function that has the builtin's name is called instead.
+        if self.taken(super::rust::format_macro(m)) {
+            return self.call_taken(super::rust::format_macro(m), d).expect("taken");
+        }
         if self.r.one_in(8) {
+            if self.taken("assert_eq") {
+                return self.call_taken("assert_eq", d).expect("taken");
+            }
             let a = self.expr(d);
             let b = self.expr(d);
             return Expr::AssertEq(Box::new(a), Box::new(b));

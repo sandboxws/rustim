@@ -79,10 +79,25 @@ impl Edit {
                 Item::Trait(t) => unused(&t.name),
                 Item::Value(v) => v.name == "_" || unused(&v.name),
                 Item::Alias(a) => unused(&a.name),
+                Item::Mod(m) => unused(&m.name),
+                Item::Use(_) => true,
             };
             if removable {
                 let mut smaller = f.clone();
                 smaller.items.remove(i);
+                options.push(smaller);
+            }
+        }
+        // An item of a module, at any depth, on the same terms.
+        for (items, taken) in mod_removals(&f.items) {
+            let smaller = File { items };
+            let unused = |name: &str| !mentions(&super::rim::file(&smaller).text, name);
+            let removable = match &taken {
+                Item::Value(v) => v.name == "_" || unused(&v.name),
+                Item::Mod(m) => unused(&m.name),
+                _ => true,
+            };
+            if removable {
                 options.push(smaller);
             }
         }
@@ -107,7 +122,26 @@ impl Edit {
                     self.params(&mut a.generics, &mut a.preds);
                     self.ty(&mut a.ty);
                 }
-                Item::Fixed { .. } => {}
+                Item::Mod(m) => self.mod_items(&mut m.items),
+                Item::Use(_) | Item::Fixed { .. } => {}
+            }
+            if self.made {
+                return;
+            }
+        }
+    }
+
+    /// The items of a module, each made smaller; `file` takes them out.
+    fn mod_items(&mut self, items: &mut [Item]) {
+        for item in items {
+            match item {
+                Item::Fn(f) => self.func(f),
+                Item::Value(v) => {
+                    self.ty(&mut v.ty);
+                    self.expr(&mut v.value);
+                }
+                Item::Mod(m) => self.mod_items(&mut m.items),
+                _ => {}
             }
             if self.made {
                 return;
@@ -400,7 +434,7 @@ impl Edit {
                 }
             }
             Stmt::Discard(e) => options.push(Stmt::Expr(e.clone())),
-            Stmt::Expr(_) | Stmt::Unit => {}
+            Stmt::Expr(_) | Stmt::Unit | Stmt::Item(_) => {}
         }
         if let Some(t) = self.pick(options) {
             *s = t;
@@ -420,6 +454,11 @@ impl Edit {
                 }
             }
             Stmt::Expr(e) | Stmt::Discard(e) => self.expr(e),
+            Stmt::Item(item) => {
+                if let Item::Fn(f) = &mut **item {
+                    self.func(f);
+                }
+            }
             Stmt::Unit => {}
         }
     }
@@ -464,6 +503,11 @@ impl Edit {
             }
             Expr::Call(f, args) => {
                 self.expr(f);
+                for a in args {
+                    self.expr(a);
+                }
+            }
+            Expr::Builtin(_, args) => {
                 for a in args {
                     self.expr(a);
                 }
@@ -794,6 +838,13 @@ fn replacements(e: &Expr) -> Vec<Expr> {
             out.extend(args.iter().cloned());
             for i in 0..args.len() {
                 out.push(Expr::Call(f.clone(), without(args, i)));
+            }
+        }
+        Expr::Builtin(name, args) => {
+            out.extend(args.iter().cloned());
+            let min = if matches!(*name, "assert" | "debug_assert") { 1 } else { 0 };
+            if args.len() > min {
+                out.extend((0..args.len()).map(|i| Expr::Builtin(name, without(args, i))));
             }
         }
         Expr::Method { recv, name, args_ty, args } => {
@@ -1166,6 +1217,29 @@ fn mentions(text: &str, word: &str) -> bool {
     })
 }
 
+/// Each way to take one item out of a module, at any depth: the items of
+/// the file left, and the item taken.
+fn mod_removals(items: &[Item]) -> Vec<(Vec<Item>, Item)> {
+    let mut out = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        let Item::Mod(m) = item else { continue };
+        let mut inner: Vec<(Vec<Item>, Item)> = (0..m.items.len())
+            .map(|j| {
+                let mut left = m.items.clone();
+                let taken = left.remove(j);
+                (left, taken)
+            })
+            .collect();
+        inner.extend(mod_removals(&m.items));
+        for (left, taken) in inner {
+            let mut all = items.to_vec();
+            all[i] = Item::Mod(Box::new(ModDef { items: left, ..(**m).clone() }));
+            out.push((all, taken));
+        }
+    }
+    out
+}
+
 /// Whether a program is one the generator could have made: every name it
 /// uses in scope, a path after a local of its first name written with
 /// `::`, every `break` and `continue` inside what it leaves, a block only
@@ -1180,9 +1254,48 @@ pub fn valid(file: &File) -> bool {
             _ => None,
         })
         .collect();
-    let mut v = Validator { scopes: Vec::new(), breakables: Vec::new(), lifetimes: Vec::new(), types, ok: true };
+    let mut imports = Vec::new();
+    taken_over(&file.items, &mut imports);
+    let mut v = Validator { scopes: Vec::new(), breakables: Vec::new(), lifetimes: Vec::new(), types, imports, ok: true };
     for item in &file.items {
         v.lifetimes.clear();
+        v.item(item);
+    }
+    v.ok
+}
+
+/// The builtin macros' names that a function of the file, or one it
+/// imports by name, takes over in the whole file (spec 9).
+fn taken_over(items: &[Item], out: &mut Vec<String>) {
+    for item in items {
+        match item {
+            Item::Fn(f) if TAKEN_OVER.contains(&f.name.as_str()) => out.push(f.name.clone()),
+            Item::Mod(m) => taken_over(&m.items, out),
+            Item::Use(u) => imported(&u.tree, out),
+            _ => {}
+        }
+    }
+}
+
+/// The builtin macros' names that a `use` gives a function: by its own
+/// name or by `as`. A glob imports none (spec 9).
+fn imported(t: &UseTree, out: &mut Vec<String>) {
+    match t {
+        UseTree::Name(segs, rename) => {
+            let name = rename.as_ref().or(segs.last());
+            if let Some(n) = name.filter(|n| TAKEN_OVER.contains(&n.as_str())) {
+                out.push(n.clone());
+            }
+        }
+        UseTree::Glob(_) => {}
+        UseTree::List(_, trees) => trees.iter().for_each(|t| imported(t, out)),
+    }
+}
+
+impl Validator {
+    /// An item of the file, of a module, or of a block.
+    fn item(&mut self, item: &Item) {
+        let v = self;
         match item {
             Item::Fn(f) => v.func(f),
             Item::Type(t) => v.type_def(t),
@@ -1209,10 +1322,15 @@ pub fn valid(file: &File) -> bool {
                 v.params(&a.generics, &a.preds);
                 v.ty(&a.ty);
             }
-            Item::Fixed { .. } => {}
+            Item::Mod(m) => {
+                for i in &m.items {
+                    v.lifetimes.clear();
+                    v.item(i);
+                }
+            }
+            Item::Use(_) | Item::Fixed { .. } => {}
         }
     }
-    v.ok
 }
 
 struct Target {
@@ -1229,6 +1347,9 @@ struct Validator {
     lifetimes: Vec<String>,
     /// The types the file defines, whatever their names look like.
     types: Vec<String>,
+    /// The builtin macros' names that a function takes over: in the whole
+    /// file, then in the blocks around.
+    imports: Vec<String>,
     ok: bool,
 }
 
@@ -1453,6 +1574,13 @@ impl Validator {
         self.scopes.iter().any(|s| s.iter().any(|n| n == name))
     }
 
+    /// A builtin macro is called only where no function takes its name.
+    fn builtin_free(&mut self, name: &str) {
+        if self.imports.iter().any(|n| n == name) || self.bound(name) {
+            self.ok = false;
+        }
+    }
+
     /// No range at the top of a slice pattern, anywhere in `p`.
     fn slices(&mut self, p: &Pat) {
         match p {
@@ -1509,6 +1637,13 @@ impl Validator {
             self.ok = false;
         }
         self.scopes.push(Vec::new());
+        // A function a block imports takes a builtin's name in all of it.
+        let outer_imports = self.imports.len();
+        for s in &b.stmts {
+            if let Stmt::Item(item) = s {
+                taken_over(std::slice::from_ref(&**item), &mut self.imports);
+            }
+        }
         for s in &b.stmts {
             match s {
                 Stmt::Let { pat, ty, init, els } => {
@@ -1528,8 +1663,20 @@ impl Validator {
                 }
                 Stmt::Expr(e) | Stmt::Discard(e) => self.tail(e),
                 Stmt::Unit => {}
+                // An item in a block sees none of the locals, loops and
+                // lifetimes around it, only the items of the block.
+                Stmt::Item(item) => {
+                    let scopes = std::mem::take(&mut self.scopes);
+                    let breakables = std::mem::take(&mut self.breakables);
+                    let lifetimes = std::mem::take(&mut self.lifetimes);
+                    self.item(item);
+                    self.scopes = scopes;
+                    self.breakables = breakables;
+                    self.lifetimes = lifetimes;
+                }
             }
         }
+        self.imports.truncate(outer_imports);
         self.scopes.pop();
     }
 
@@ -1702,6 +1849,9 @@ impl Validator {
             | Expr::Index(a, b)
             | Expr::Repeat(a, b)
             | Expr::AssertEq(a, b) => {
+                if matches!(e, Expr::AssertEq(..)) {
+                    self.builtin_free("assert_eq");
+                }
                 self.mid(a);
                 self.mid(b);
             }
@@ -1712,9 +1862,28 @@ impl Validator {
             }
             Expr::Call(f, args) => {
                 match &**f {
-                    Expr::Path(segs) => self.path(segs, true),
+                    Expr::Path(segs) => {
+                        // A builtin's name is the macro, unless a function
+                        // takes it over (spec 9).
+                        if let [s] = &segs[..]
+                            && TAKEN_OVER.contains(&s.name.as_str())
+                            && !self.imports.contains(&s.name)
+                            && !self.bound(&s.name)
+                        {
+                            self.ok = false;
+                        }
+                        self.path(segs, true)
+                    }
+                    // `matches` is the macro, whatever is named so.
+                    Expr::Local(n) if n == "matches" => self.ok = false,
                     f => self.mid(f),
                 }
+                for a in args {
+                    self.mid(a);
+                }
+            }
+            Expr::Builtin(name, args) => {
+                self.builtin_free(name);
                 for a in args {
                     self.mid(a);
                 }
@@ -1746,6 +1915,10 @@ impl Validator {
             }
             Expr::Break { label, value } => {
                 self.jump(label, value.is_some(), false);
+                // See `starts_global`.
+                if label.is_some() && value.as_deref().is_some_and(starts_global) {
+                    self.ok = false;
+                }
                 if let Some(v) = value {
                     self.mid(v);
                 }
@@ -1772,11 +1945,17 @@ impl Validator {
                 }
             }
             Expr::Tuple(xs) | Expr::Array(xs) | Expr::Vec(xs) => {
+                if matches!(e, Expr::Vec(_)) {
+                    self.builtin_free("vec");
+                }
                 for x in xs {
                     self.mid(x);
                 }
             }
             Expr::FString(f) | Expr::FormatCall(_, f) => {
+                if let Expr::FormatCall(m, _) = e {
+                    self.builtin_free(super::rust::format_macro(*m));
+                }
                 // A number in braces is an argument's place, but in an
                 // `f"..."` string, which has no arguments.
                 let places = matches!(e, Expr::FormatCall(..));

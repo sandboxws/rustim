@@ -195,14 +195,8 @@ pub fn file(f: &File) -> Printed {
             _ => None,
         })
         .collect();
-    let values = f
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Value(v) if v.name != "_" => Some(v.name.clone()),
-            _ => None,
-        })
-        .collect();
+    let mut values = Vec::new();
+    declared_values(&f.items, &mut values);
     let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, types, values };
     for (i, item) in f.items.iter().enumerate() {
         if i > 0 {
@@ -244,12 +238,41 @@ struct Printer {
 /// Whether spec 3 reads a name as a type by its spelling: capitalized,
 /// or one capital letter, or a primitive.
 fn type_by_spelling(n: &str) -> bool {
+    let capital = n.starts_with(|c: char| c.is_ascii_uppercase());
+    (capital && (n.len() == 1 || n.chars().any(|c| c.is_ascii_lowercase()))) || primitive(n)
+}
+
+fn primitive(n: &str) -> bool {
     const PRIMITIVES: &[&str] = &[
         "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "bool",
         "char", "str",
     ];
-    let capital = n.starts_with(|c: char| c.is_ascii_uppercase());
-    (capital && (n.len() == 1 || n.chars().any(|c| c.is_ascii_lowercase()))) || PRIMITIVES.contains(&n)
+    PRIMITIVES.contains(&n)
+}
+
+/// The constants and statics that items declare, in modules too.
+fn declared_values(items: &[Item], out: &mut Vec<String>) {
+    for item in items {
+        match item {
+            Item::Value(v) if v.name != "_" => out.push(v.name.clone()),
+            Item::Mod(m) => declared_values(&m.items, out),
+            _ => {}
+        }
+    }
+}
+
+/// A path of a `use`: `::` for an empty first segment, dots after.
+fn use_path(segs: &[String]) -> String {
+    let mut out = String::new();
+    for (i, s) in segs.iter().enumerate() {
+        match i {
+            0 => {}
+            1 if segs[0].is_empty() => out.push_str("::"),
+            _ => out.push('.'),
+        }
+        out.push_str(s);
+    }
+    out
 }
 
 /// The expression in any parentheses written around it.
@@ -294,9 +317,14 @@ impl Printer {
     }
 
     fn item(&mut self, item: &Item) {
+        self.item_in(item, 0);
+    }
+
+    /// An item whose first line is indented by `indent`, already written.
+    fn item_in(&mut self, item: &Item, indent: usize) {
         match item {
             Item::Fixed { rim, .. } => self.w(rim),
-            Item::Fn(f) => self.func(f, 0),
+            Item::Fn(f) => self.func(f, indent),
             Item::Type(t) => self.type_def(t),
             Item::Trait(t) => self.trait_def(t),
             Item::Impl(i) => self.impl_def(i),
@@ -305,7 +333,21 @@ impl Printer {
                 self.w(&format!("{} {}: ", v.keyword, v.name));
                 self.ty(&v.ty, TyCtx::Top);
                 self.w(" = ");
-                self.tail(&v.value, 0);
+                self.tail(&v.value, indent);
+            }
+            Item::Mod(m) => {
+                self.public(m.public);
+                self.w(&format!("mod {}\n", m.name));
+                for i in &m.items {
+                    self.indent(indent + 2);
+                    self.item_in(i, indent + 2);
+                }
+            }
+            Item::Use(u) => {
+                self.public(u.public);
+                self.w("use ");
+                self.use_tree(&u.tree);
+                self.w("\n");
             }
             Item::Alias(a) => {
                 self.public(a.public);
@@ -320,6 +362,32 @@ impl Printer {
                     self.preds(&a.preds);
                 }
                 self.w("\n");
+            }
+        }
+    }
+
+    fn use_tree(&mut self, t: &UseTree) {
+        match t {
+            UseTree::Name(segs, rename) => {
+                self.w(&use_path(segs));
+                if let Some(r) = rename {
+                    self.w(&format!(" as {r}"));
+                }
+            }
+            UseTree::Glob(segs) if segs.is_empty() => self.w("*"),
+            UseTree::Glob(segs) => self.w(&format!("{}.*", use_path(segs))),
+            UseTree::List(segs, trees) => {
+                if !segs.is_empty() {
+                    self.w(&format!("{}.", use_path(segs)));
+                }
+                self.w("{");
+                for (i, t) in trees.iter().enumerate() {
+                    if i > 0 {
+                        self.w(", ");
+                    }
+                    self.use_tree(t);
+                }
+                self.w("}");
             }
         }
     }
@@ -607,6 +675,7 @@ impl Printer {
                 self.tail(e, indent);
             }
             Stmt::Unit => self.w("()\n"),
+            Stmt::Item(item) => self.item_in(item, indent),
         }
     }
 
@@ -822,12 +891,19 @@ impl Printer {
     /// name, or it names a constant, or it is `None`. Otherwise a dot after
     /// it would go on with the path.
     fn path_value(&self, segs: &[Seg]) -> bool {
-        segs.iter().enumerate().any(|(i, s)| {
-            (i > 0 && self.is_type(&segs[i - 1].name))
+        let mut after_type = false;
+        for (i, s) in segs.iter().enumerate() {
+            if after_type
                 || (constant_by_spelling(&s.name) && !self.types.contains(&s.name))
-                || (i == 0 && self.values.contains(&s.name))
+                || self.values.contains(&s.name)
                 || s.name == "None"
-        })
+            {
+                return true;
+            }
+            // A primitive's name after a module is a module: `std.f64`.
+            after_type = self.is_type(&s.name) && !(i > 0 && primitive(&s.name));
+        }
+        false
     }
 
     /// Whether the path goes on after a dot: see `path_value`.
@@ -1066,6 +1142,12 @@ impl Printer {
             Expr::Vec(items) => {
                 self.w("vec(");
                 self.list(items);
+                self.w(")");
+            }
+            Expr::Builtin(name, args) => {
+                self.w(name);
+                self.w("(");
+                self.list(args);
                 self.w(")");
             }
             Expr::AssertEq(a, b) => {

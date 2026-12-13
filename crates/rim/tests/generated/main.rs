@@ -481,9 +481,16 @@ fn member_probes<'a>(
 
 /// Every place of the file with types in it.
 fn probes(file: &model::ast::File) -> Vec<Probe<'_>> {
-    use model::ast::{Item, Shape, VariantShape};
     let mut out = Vec::new();
-    for item in &file.items {
+    item_probes(&file.items, &mut out);
+    out.retain(|p| !p.is_empty());
+    out
+}
+
+/// The places with types in them of some items, those of modules too.
+fn item_probes<'a>(items: &'a [model::ast::Item], out: &mut Vec<Probe<'a>>) {
+    use model::ast::{Item, Shape, VariantShape};
+    for item in items {
         match item {
             Item::Fn(f) => out.push(Probe::of_fn(f, &[], &[])),
             Item::Type(t) => {
@@ -504,24 +511,23 @@ fn probes(file: &model::ast::File) -> Vec<Probe<'_>> {
                     Shape::Unit | Shape::Braces => {}
                 }
                 out.push(Probe::new(generics.clone(), t.preds.clone(), fields));
-                member_probes(&mut out, &generics, &t.preds, &t.members);
+                member_probes(out, &generics, &t.preds, &t.members);
                 for imp in &t.impls {
                     let preds = [&t.preds[..], &imp.preds].concat();
-                    member_probes(&mut out, &merged(&t.generics, &imp.generics), &preds, &imp.members);
+                    member_probes(out, &merged(&t.generics, &imp.generics), &preds, &imp.members);
                 }
             }
-            Item::Trait(tr) => member_probes(&mut out, &merged(&tr.generics, &[]), &tr.preds, &tr.members),
+            Item::Trait(tr) => member_probes(out, &merged(&tr.generics, &[]), &tr.preds, &tr.members),
             Item::Impl(imp) => {
                 out.push(Probe::new(imp.generics.clone(), imp.preds.clone(), vec![&imp.self_ty]));
-                member_probes(&mut out, &imp.generics, &imp.preds, &imp.members);
+                member_probes(out, &imp.generics, &imp.preds, &imp.members);
             }
             Item::Value(v) => out.push(Probe::new(Vec::new(), Vec::new(), vec![&v.ty])),
             Item::Alias(a) => out.push(Probe::new(merged(&a.generics, &[]), a.preds.clone(), vec![&a.ty])),
-            Item::Fixed { .. } => {}
+            Item::Mod(m) => item_probes(&m.items, out),
+            Item::Use(_) | Item::Fixed { .. } => {}
         }
     }
-    out.retain(|p| !p.is_empty());
-    out
 }
 
 /// Each type of the file, written in Rust as rustc quotes it and respelled

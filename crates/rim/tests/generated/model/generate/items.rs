@@ -67,7 +67,7 @@ impl Gen {
 
     /// A constant or a static, under a name of any spelling: what the file
     /// declares this way is a value (spec 3). `const _` names nothing.
-    fn value_def(&mut self) -> ValueDef {
+    pub(super) fn value_def(&mut self) -> ValueDef {
         self.clear_generics();
         let keyword = *self.r.pick(&["const", "const", "static", "static mut"]);
         self.next_fn += 1;
@@ -118,7 +118,7 @@ impl Gen {
         Some((p, 0))
     }
 
-    fn clear_generics(&mut self) {
+    pub(super) fn clear_generics(&mut self) {
         self.lifetimes.clear();
         self.ty_params.clear();
         self.const_params.clear();

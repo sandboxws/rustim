@@ -103,6 +103,26 @@ impl Printer {
                 self.sub(&v.value);
                 self.w(";");
             }
+            // A module with nothing in it is in a file of its own.
+            Item::Mod(m) if m.items.is_empty() => {
+                self.public(m.public);
+                self.w(&format!("mod {};", m.name));
+            }
+            Item::Mod(m) => {
+                self.public(m.public);
+                self.w(&format!("mod {} {{ ", m.name));
+                for i in &m.items {
+                    self.item(i);
+                    self.w(" ");
+                }
+                self.w("}");
+            }
+            Item::Use(u) => {
+                self.public(u.public);
+                self.w("use ");
+                self.use_tree(&u.tree);
+                self.w(";");
+            }
             // A type alias has its `where` clause before the `=` in Rust,
             // wherever the Rustim has it (spec 6).
             Item::Alias(a) => {
@@ -117,10 +137,37 @@ impl Printer {
         }
     }
 
+    /// `pub(in crate.m1)` has a path, with `::` in Rust.
     fn public(&mut self, v: Option<&str>) {
         if let Some(v) = v {
-            self.w(v);
+            self.w(&v.replace('.', "::"));
             self.w(" ");
+        }
+    }
+
+    fn use_tree(&mut self, t: &UseTree) {
+        match t {
+            UseTree::Name(segs, rename) => {
+                self.w(&segs.join("::"));
+                if let Some(r) = rename {
+                    self.w(&format!(" as {r}"));
+                }
+            }
+            UseTree::Glob(segs) if segs.is_empty() => self.w("*"),
+            UseTree::Glob(segs) => self.w(&format!("{}::*", segs.join("::"))),
+            UseTree::List(segs, trees) => {
+                if !segs.is_empty() {
+                    self.w(&format!("{}::", segs.join("::")));
+                }
+                self.w("{");
+                for (i, t) in trees.iter().enumerate() {
+                    if i > 0 {
+                        self.w(", ");
+                    }
+                    self.use_tree(t);
+                }
+                self.w("}");
+            }
         }
     }
 
@@ -333,10 +380,7 @@ impl Printer {
     }
 
     fn func(&mut self, f: &Func) {
-        if let Some(v) = f.public {
-            self.w(v);
-            self.w(" ");
-        }
+        self.public(f.public);
         let q = &f.quals;
         for (on, word) in [(q.is_const, "const "), (q.is_async, "async "), (q.is_unsafe, "unsafe ")] {
             if on {
@@ -807,6 +851,10 @@ impl Printer {
                     self.w("; ");
                 }
                 Stmt::Unit => {}
+                Stmt::Item(item) => {
+                    self.item(item);
+                    self.w(" ");
+                }
             }
         }
         self.w("}");
@@ -1241,6 +1289,11 @@ impl Printer {
                 self.w("vec![");
                 self.args(items);
                 self.w("]");
+            }
+            Expr::Builtin(name, args) => {
+                self.w(&format!("{name}!("));
+                self.args(args);
+                self.w(")");
             }
             Expr::AssertEq(a, b) => {
                 self.w("assert_eq!(");

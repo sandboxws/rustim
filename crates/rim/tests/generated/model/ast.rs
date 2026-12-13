@@ -22,6 +22,67 @@ pub enum Item {
     Value(Box<ValueDef>),
     /// `type Alias3[T] = Vec[T]`.
     Alias(Box<AliasDef>),
+    /// `mod m1`, with the items it holds.
+    Mod(Box<ModDef>),
+    /// `use m0.inner.{self, f1}`.
+    Use(Box<UseDef>),
+}
+
+/// Builtin macros that the generator calls like functions, with a name that
+/// a function the file defines or imports by name takes over (spec 9).
+pub const FREE_BUILTINS: &[&str] = &["dbg", "todo", "unimplemented", "unreachable", "assert", "debug_assert"];
+
+/// All the builtins whose name a function may take over in a generated
+/// file: those above, and some the generator has forms of its own for.
+/// `panic` is left out: a `let ... else` may need it.
+pub const TAKEN_OVER: &[&str] =
+    &["dbg", "todo", "unimplemented", "unreachable", "assert", "debug_assert", "vec", "format", "println", "assert_eq"];
+
+/// Whether an expression's Rust starts with the `::` of a path from a
+/// crate. After `break 'l`, syn reads that `:` as a label's, as in `break
+/// 'l: loop {}`, and fails, where rustc does not: such a value goes in
+/// parentheses, as Rust tools need it.
+pub fn starts_global(e: &Expr) -> bool {
+    match e {
+        Expr::Path(segs) => segs[0].name.is_empty(),
+        Expr::Method { recv: x, .. }
+        | Expr::Field(x, _)
+        | Expr::TupleField(x, _)
+        | Expr::Try(x)
+        | Expr::Cast(x, _)
+        | Expr::Call(x, _)
+        | Expr::Index(x, _)
+        | Expr::Binary(_, x, _)
+        | Expr::Assign(x, _)
+        | Expr::Compound(_, x, _)
+        | Expr::Range { start: Some(x), .. } => starts_global(x),
+        _ => false,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ModDef {
+    pub public: Option<&'static str>,
+    pub name: String,
+    pub items: Vec<Item>,
+}
+
+#[derive(Clone, Debug)]
+pub struct UseDef {
+    pub public: Option<&'static str>,
+    pub tree: UseTree,
+}
+
+/// What a `use` names. A path whose first segment is empty starts with
+/// `::`: `::std.mem`.
+#[derive(Clone, Debug)]
+pub enum UseTree {
+    /// `m0.f0`, `m0.f0 as dbg`, `m0.f0 as _`, and `self` in a list.
+    Name(Vec<String>, Option<String>),
+    /// `m0.*`.
+    Glob(Vec<String>),
+    /// `std.io.{self, Read}`, or `{std.fmt, std.rc.*}` with no path.
+    List(Vec<String>, Vec<UseTree>),
 }
 
 #[derive(Clone, Debug)]
@@ -293,6 +354,8 @@ pub enum Stmt {
     Discard(Expr),
     /// `()` as the last line: the block has no value.
     Unit,
+    /// An item in a block: a `use` or a function.
+    Item(Box<Item>),
 }
 
 /// How a path separator is written in Rustim: `.`, or `::`, which always
@@ -496,6 +559,9 @@ pub enum Expr {
     AssertEq(Box<Expr>, Box<Expr>),
     /// `matches(x, P if guard)`.
     Matches(Box<Expr>, Pat, Option<Box<Expr>>),
+    /// `dbg(x)`, `assert(c)`, `todo()`: a builtin macro called like a
+    /// function, where no function takes its name.
+    Builtin(&'static str, Vec<Expr>),
 }
 
 /// The parameters of a closure, each with its type if written.
