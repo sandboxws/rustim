@@ -66,13 +66,17 @@ impl Edit {
     fn file(&mut self, f: &mut File) {
         let mut options = Vec::new();
         for i in 0..f.items.len() {
+            // An item that declares a name the others use stays.
+            let unused = |name: &str| {
+                let others: Vec<Item> =
+                    f.items.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, item)| item.clone()).collect();
+                !mentions(&super::rim::file(&File { items: others }).text, name)
+            };
             let removable = match &f.items[i] {
-                Item::Fn(_) => true,
-                Item::Fixed { rim, .. } => declared_name(rim).is_none_or(|name| {
-                    let others: Vec<Item> =
-                        f.items.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, item)| item.clone()).collect();
-                    !mentions(&super::rim::file(&File { items: others }).text, name)
-                }),
+                Item::Fn(_) | Item::Impl(_) => true,
+                Item::Fixed { rim, .. } => declared_name(rim).is_none_or(unused),
+                Item::Type(t) => unused(&t.name),
+                Item::Trait(t) => unused(&t.name),
             };
             if removable {
                 let mut smaller = f.clone();
@@ -85,11 +89,214 @@ impl Edit {
             return;
         }
         for item in &mut f.items {
-            if let Item::Fn(func) = item {
-                self.func(func);
+            match item {
+                Item::Fn(func) => self.func(func),
+                Item::Type(t) => self.type_def(t),
+                Item::Trait(t) => self.trait_def(t),
+                Item::Impl(i) => self.impl_def(i),
+                Item::Fixed { .. } => {}
             }
             if self.made {
                 return;
+            }
+        }
+    }
+
+    /// Smaller versions of a list, each without one of its elements, as
+    /// long as `min` are left.
+    fn smaller<T: Clone>(items: &[T], min: usize) -> Vec<Vec<T>> {
+        if items.len() <= min {
+            return Vec::new();
+        }
+        (0..items.len()).map(|i| without(items, i)).collect()
+    }
+
+    fn type_def(&mut self, t: &mut TypeDef) {
+        let mut options = Vec::new();
+        let with = |f: &dyn Fn(&mut TypeDef)| {
+            let mut c = t.clone();
+            f(&mut c);
+            c
+        };
+        for ms in Self::smaller(&t.members, 0) {
+            options.push(with(&|c| c.members = ms.clone()));
+        }
+        for is in Self::smaller(&t.impls, 0) {
+            options.push(with(&|c| c.impls = is.clone()));
+        }
+        for gs in Self::smaller(&t.generics, 0) {
+            options.push(with(&|c| c.generics = gs.clone()));
+        }
+        for ps in Self::smaller(&t.preds, 0) {
+            options.push(with(&|c| c.preds = ps.clone()));
+        }
+        if !t.attrs.is_empty() || t.cfg.is_some() || t.public.is_some() {
+            options.push(with(&|c| {
+                c.attrs.clear();
+                c.cfg = None;
+                c.public = None;
+            }));
+        }
+        match &t.shape {
+            Shape::Fields(fs) => {
+                for fs in Self::smaller(fs, 1) {
+                    options.push(with(&|c| c.shape = Shape::Fields(fs.clone())));
+                }
+            }
+            Shape::Union(fs) => {
+                for fs in Self::smaller(fs, 1) {
+                    options.push(with(&|c| c.shape = Shape::Union(fs.clone())));
+                }
+            }
+            Shape::Tuple(fs) => {
+                for fs in Self::smaller(fs, 1) {
+                    options.push(with(&|c| c.shape = Shape::Tuple(fs.clone())));
+                }
+            }
+            Shape::Enum(vs) => {
+                for vs in Self::smaller(vs, 1) {
+                    options.push(with(&|c| c.shape = Shape::Enum(vs.clone())));
+                }
+                for (i, v) in vs.iter().enumerate() {
+                    if !matches!(v.shape, VariantShape::Unit) || v.value.is_some() {
+                        let mut vs = vs.clone();
+                        vs[i] = Variant { name: v.name.clone(), shape: VariantShape::Unit, value: None };
+                        options.push(with(&|c| c.shape = Shape::Enum(vs.clone())));
+                    }
+                }
+            }
+            Shape::Unit | Shape::Braces => {}
+        }
+        if let Some(c) = self.pick(options) {
+            *t = c;
+            return;
+        }
+        match &mut t.shape {
+            Shape::Fields(fs) | Shape::Union(fs) => fs.iter_mut().for_each(|f| self.ty(&mut f.ty)),
+            Shape::Tuple(fs) => fs.iter_mut().for_each(|(_, ty)| self.ty(ty)),
+            Shape::Enum(vs) => {
+                for v in vs {
+                    match &mut v.shape {
+                        VariantShape::Unit => {}
+                        VariantShape::Tuple(ts) => ts.iter_mut().for_each(|ty| self.ty(ty)),
+                        VariantShape::Fields(fs) => fs.iter_mut().for_each(|f| self.ty(&mut f.ty)),
+                    }
+                }
+            }
+            Shape::Unit | Shape::Braces => {}
+        }
+        self.params(&mut t.generics, &mut t.preds);
+        for m in &mut t.members {
+            self.member(m);
+        }
+        for i in &mut t.impls {
+            let mut options = Vec::new();
+            for ms in Self::smaller(&i.members, 0) {
+                options.push(NestedImpl { members: ms, ..i.clone() });
+            }
+            if !i.generics.is_empty() || !i.preds.is_empty() || i.doc.is_some() {
+                options.push(NestedImpl { generics: Vec::new(), preds: Vec::new(), doc: None, ..i.clone() });
+            }
+            if let Some(c) = self.pick(options) {
+                *i = c;
+                return;
+            }
+            self.trait_ref(&mut i.trait_ref);
+            self.params(&mut i.generics, &mut i.preds);
+            for m in &mut i.members {
+                self.member(m);
+            }
+        }
+    }
+
+    fn trait_def(&mut self, t: &mut TraitDef) {
+        let mut options = Vec::new();
+        for ms in Self::smaller(&t.members, 0) {
+            options.push(TraitDef { members: ms, ..t.clone() });
+        }
+        for bs in Self::smaller(&t.supers, 0) {
+            options.push(TraitDef { supers: bs, ..t.clone() });
+        }
+        for gs in Self::smaller(&t.generics, 0) {
+            options.push(TraitDef { generics: gs, ..t.clone() });
+        }
+        for ps in Self::smaller(&t.preds, 0) {
+            options.push(TraitDef { preds: ps, ..t.clone() });
+        }
+        if t.public.is_some() || t.is_unsafe {
+            options.push(TraitDef { public: None, is_unsafe: false, ..t.clone() });
+        }
+        if let Some(c) = self.pick(options) {
+            *t = c;
+            return;
+        }
+        self.params(&mut t.generics, &mut t.preds);
+        for m in &mut t.members {
+            self.member(m);
+        }
+    }
+
+    fn impl_def(&mut self, i: &mut ImplDef) {
+        let mut options = Vec::new();
+        for ms in Self::smaller(&i.members, 0) {
+            options.push(ImplDef { members: ms, ..i.clone() });
+        }
+        for gs in Self::smaller(&i.generics, 0) {
+            options.push(ImplDef { generics: gs, ..i.clone() });
+        }
+        for ps in Self::smaller(&i.preds, 0) {
+            options.push(ImplDef { preds: ps, ..i.clone() });
+        }
+        if i.trait_ref.is_some() {
+            options.push(ImplDef { trait_ref: None, is_unsafe: false, ..i.clone() });
+        }
+        if let Some(c) = self.pick(options) {
+            *i = c;
+            return;
+        }
+        self.ty(&mut i.self_ty);
+        if let Some(tr) = &mut i.trait_ref {
+            self.trait_ref(tr);
+        }
+        self.params(&mut i.generics, &mut i.preds);
+        for m in &mut i.members {
+            self.member(m);
+        }
+    }
+
+    fn member(&mut self, m: &mut Member) {
+        match m {
+            Member::Fn(f) => self.func(f),
+            Member::Const { ty, value, .. } => {
+                self.ty(ty);
+                if let Some(e) = value {
+                    self.expr(e);
+                }
+            }
+            Member::Type { bounds, value, .. } => {
+                self.bounds(bounds, 0);
+                if let Some(t) = value {
+                    self.ty(t);
+                }
+            }
+        }
+    }
+
+    /// Into the bounds and defaults of generic parameters, and the `where`
+    /// clause.
+    fn params(&mut self, generics: &mut [GenericParam], preds: &mut [Pred]) {
+        for g in generics {
+            if let GenericParam::Type(_, bounds, default) = g {
+                self.bounds(bounds, 0);
+                if let Some(t) = default {
+                    self.ty(t);
+                }
+            }
+        }
+        for p in preds {
+            if let Pred::Type(t, bounds) = p {
+                self.ty(t);
+                self.bounds(bounds, 1);
             }
         }
     }
@@ -120,20 +327,18 @@ impl Edit {
         if f.ret.is_some() && matches!(f.body, Body::Block(_)) {
             options.push(Func { ret: None, ..f.clone() });
         }
+        match &f.receiver {
+            Some(Receiver::Ref) => options.push(Func { receiver: None, ..f.clone() }),
+            Some(_) => options.push(Func { receiver: Some(Receiver::Ref), ..f.clone() }),
+            None => {}
+        }
         if let Some(g) = self.pick(options) {
             *f = g;
             return;
         }
-        for g in &mut f.generics {
-            if let GenericParam::Type(_, bounds) = g {
-                self.bounds(bounds, 0);
-            }
-        }
-        for p in &mut f.preds {
-            if let Pred::Type(t, bounds) = p {
-                self.ty(t);
-                self.bounds(bounds, 1);
-            }
+        self.params(&mut f.generics, &mut f.preds);
+        if let Some(Receiver::Typed(t)) = &mut f.receiver {
+            self.ty(t);
         }
         for p in &mut f.params {
             self.pat(&mut p.pat);
@@ -145,6 +350,7 @@ impl Edit {
         match &mut f.body {
             Body::Block(b) => self.block(b),
             Body::Expr(e) => self.expr(e),
+            Body::Decl => {}
         }
     }
 
@@ -952,10 +1158,34 @@ fn mentions(text: &str, word: &str) -> bool {
 /// `::`, every `break` and `continue` inside what it leaves, a block only
 /// where a line can end, and every lifetime declared around it.
 pub fn valid(file: &File) -> bool {
-    let mut v = Validator { scopes: Vec::new(), breakables: Vec::new(), lifetimes: Vec::new(), ok: true };
+    let types = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Type(t) => Some(t.name.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut v = Validator { scopes: Vec::new(), breakables: Vec::new(), lifetimes: Vec::new(), types, ok: true };
     for item in &file.items {
-        if let Item::Fn(f) = item {
-            v.func(f);
+        v.lifetimes.clear();
+        match item {
+            Item::Fn(f) => v.func(f),
+            Item::Type(t) => v.type_def(t),
+            Item::Trait(t) => {
+                v.params(&t.generics, &t.preds);
+                v.bounds(&t.supers);
+                t.members.iter().for_each(|m| v.member(m));
+            }
+            Item::Impl(i) => {
+                v.params(&i.generics, &i.preds);
+                v.ty(&i.self_ty);
+                if let Some(tr) = &i.trait_ref {
+                    v.trait_ref(tr);
+                }
+                i.members.iter().for_each(|m| v.member(m));
+            }
+            Item::Fixed { .. } => {}
         }
     }
     v.ok
@@ -973,6 +1203,8 @@ struct Validator {
     breakables: Vec<Option<Target>>,
     /// The lifetimes declared around.
     lifetimes: Vec<String>,
+    /// The types the file defines, whatever their names look like.
+    types: Vec<String>,
     ok: bool,
 }
 
@@ -1070,24 +1302,27 @@ impl Validator {
         }
     }
 
-    /// The generic parameters, `where` clause and types of a signature.
-    fn signature(&mut self, f: &Func) {
-        self.lifetimes = f
-            .generics
-            .iter()
-            .filter_map(|g| match g {
-                GenericParam::Lifetime(n, _) => Some(n.clone()),
-                _ => None,
-            })
-            .collect();
-        for g in &f.generics {
-            match g {
-                GenericParam::Lifetime(_, bounds) => bounds.iter().for_each(|l| self.lifetime(l)),
-                GenericParam::Type(_, bounds) => self.bounds(bounds),
-                GenericParam::Const(_, t) => self.ty(t),
+    /// Generic parameters, whose lifetimes stay declared until the caller
+    /// drops them, and a `where` clause.
+    fn params(&mut self, generics: &[GenericParam], preds: &[Pred]) {
+        for g in generics {
+            if let GenericParam::Lifetime(n, _) = g {
+                self.lifetimes.push(n.clone());
             }
         }
-        for p in &f.preds {
+        for g in generics {
+            match g {
+                GenericParam::Lifetime(_, bounds) => bounds.iter().for_each(|l| self.lifetime(l)),
+                GenericParam::Type(_, bounds, default) => {
+                    self.bounds(bounds);
+                    if let Some(t) = default {
+                        self.ty(t);
+                    }
+                }
+                GenericParam::Const(_, t, _) => self.ty(t),
+            }
+        }
+        for p in preds {
             match p {
                 // `for[a] T: Fn(&a u8)`: the `for` stands before a type
                 // parameter here.
@@ -1105,11 +1340,88 @@ impl Validator {
                 }
             }
         }
+    }
+
+    /// The parameters, `where` clause and types of a signature.
+    fn signature(&mut self, f: &Func) {
+        self.params(&f.generics, &f.preds);
+        match &f.receiver {
+            Some(Receiver::RefLife(l, _)) => self.lifetime(&Lifetime::Named(l.clone())),
+            Some(Receiver::Typed(t)) => self.ty(t),
+            _ => {}
+        }
         for p in &f.params {
             self.ty(&p.ty);
         }
         if let Some(r) = &f.ret {
             self.ty(r);
+        }
+    }
+
+    /// A struct, an enum or a union: a shape the spec allows with its body,
+    /// and everything in it.
+    fn type_def(&mut self, t: &TypeDef) {
+        self.params(&t.generics, &t.preds);
+        let body = !t.members.is_empty() || !t.impls.is_empty();
+        match &t.shape {
+            Shape::Fields(fs) | Shape::Union(fs) => {
+                if fs.is_empty() {
+                    self.ok = false;
+                }
+                fs.iter().for_each(|f| self.ty(&f.ty));
+            }
+            Shape::Tuple(fs) => {
+                if fs.is_empty() {
+                    self.ok = false;
+                }
+                fs.iter().for_each(|(_, ty)| self.ty(ty));
+            }
+            Shape::Enum(vs) => {
+                if body && vs.is_empty() {
+                    self.ok = false;
+                }
+                for v in vs {
+                    match &v.shape {
+                        VariantShape::Unit => {}
+                        VariantShape::Tuple(ts) => ts.iter().for_each(|ty| self.ty(ty)),
+                        VariantShape::Fields(fs) => fs.iter().for_each(|f| self.ty(&f.ty)),
+                    }
+                }
+            }
+            Shape::Braces => {
+                if body {
+                    self.ok = false;
+                }
+            }
+            Shape::Unit => {}
+        }
+        t.members.iter().for_each(|m| self.member(m));
+        for i in &t.impls {
+            let outer = self.lifetimes.len();
+            self.params(&i.generics, &i.preds);
+            self.trait_ref(&i.trait_ref);
+            i.members.iter().for_each(|m| self.member(m));
+            self.lifetimes.truncate(outer);
+        }
+    }
+
+    fn member(&mut self, m: &Member) {
+        match m {
+            Member::Fn(f) => self.func(f),
+            Member::Const { ty, value, .. } => {
+                self.ty(ty);
+                if let Some(e) = value {
+                    self.scopes.push(Vec::new());
+                    self.tail(e);
+                    self.scopes.pop();
+                }
+            }
+            Member::Type { bounds, value, .. } => {
+                self.bounds(bounds);
+                if let Some(t) = value {
+                    self.ty(t);
+                }
+            }
         }
     }
 
@@ -1150,16 +1462,22 @@ impl Validator {
     }
 
     fn func(&mut self, f: &Func) {
+        let outer = self.lifetimes.len();
         self.signature(f);
         self.scopes.push(Vec::new());
+        if f.receiver.is_some() {
+            self.scopes.last_mut().unwrap().push("self".into());
+        }
         for p in &f.params {
             self.single(&p.pat);
         }
         match &f.body {
             Body::Block(b) => self.block(b),
             Body::Expr(e) => self.tail(e),
+            Body::Decl => {}
         }
         self.scopes.pop();
+        self.lifetimes.truncate(outer);
     }
 
     fn block(&mut self, b: &Block) {
@@ -1215,7 +1533,7 @@ impl Validator {
         if segs.len() > 1 && self.bound(&segs[0].name) && segs[1].sep != Sep::Colons {
             self.ok = false;
         }
-        let lowercase = |s: &Seg| s.name.starts_with(|c: char| c.is_lowercase());
+        let lowercase = |s: &Seg| s.name.starts_with(|c: char| c.is_lowercase()) && !self.types.contains(&s.name);
         if !called && segs.iter().any(|s| !s.args.is_empty() && lowercase(s)) {
             self.ok = false;
         }

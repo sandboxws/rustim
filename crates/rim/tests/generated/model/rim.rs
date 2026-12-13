@@ -186,7 +186,15 @@ pub struct Printed {
 }
 
 pub fn file(f: &File) -> Printed {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false };
+    let types = f
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Type(t) => Some(t.name.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, types };
     for (i, item) in f.items.iter().enumerate() {
         if i > 0 {
             p.w("\n");
@@ -198,7 +206,7 @@ pub fn file(f: &File) -> Printed {
 
 /// A type alone, as Rustim.
 pub fn ty_text(t: &Type) -> String {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, types: Vec::new() };
     p.ty(t, TyCtx::Top);
     p.out
 }
@@ -206,7 +214,7 @@ pub fn ty_text(t: &Type) -> String {
 /// The generic parameters of a function (`[a, T: Clone]`) and its `where`
 /// clause, as Rustim.
 pub fn generics_text(ps: &[GenericParam], preds: &[Pred]) -> (String, String) {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, types: Vec::new() };
     p.generics(ps);
     let generics = std::mem::take(&mut p.out);
     p.preds(preds);
@@ -217,6 +225,8 @@ struct Printer {
     out: String,
     names: Vec<(usize, String)>,
     in_string: bool,
+    /// The types the file defines: types whatever their names look like.
+    types: Vec<String>,
 }
 
 /// Whether spec 3 reads a name as a type by its spelling: capitalized,
@@ -228,6 +238,22 @@ fn type_by_spelling(n: &str) -> bool {
     ];
     let capital = n.starts_with(|c: char| c.is_ascii_uppercase());
     (capital && (n.len() == 1 || n.chars().any(|c| c.is_ascii_lowercase()))) || PRIMITIVES.contains(&n)
+}
+
+/// The expression in any parentheses written around it.
+fn unparen(e: &Expr) -> &Expr {
+    match e {
+        Expr::Paren(inner) => unparen(inner),
+        _ => e,
+    }
+}
+
+/// Whether spec 3 reads a name as a constant by its spelling: `UPPER_SNAKE`
+/// of two characters or more.
+fn constant_by_spelling(n: &str) -> bool {
+    n.len() > 1
+        && n.starts_with(|c: char| c.is_ascii_uppercase())
+        && n.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
 /// A name the generator made: `v12`, `g3`.
@@ -258,22 +284,34 @@ impl Printer {
     fn item(&mut self, item: &Item) {
         match item {
             Item::Fixed { rim, .. } => self.w(rim),
-            Item::Fn(f) => self.func(f),
+            Item::Fn(f) => self.func(f, 0),
+            Item::Type(t) => self.type_def(t),
+            Item::Trait(t) => self.trait_def(t),
+            Item::Impl(i) => self.impl_def(i),
         }
     }
 
-    fn func(&mut self, f: &Func) {
-        if let Some(v) = f.public {
+    fn public(&mut self, v: Option<&str>) {
+        if let Some(v) = v {
             self.w(v);
             self.w(" ");
         }
+    }
+
+    /// A function whose first line is at `indent`, where the caller has
+    /// put the cursor.
+    fn func(&mut self, f: &Func, indent: usize) {
+        self.public(f.public);
         self.quals(&f.quals);
         self.w("fn ");
         self.name(&f.name);
         self.generics(&f.generics);
         self.w("(");
+        if let Some(r) = &f.receiver {
+            self.self_param(r);
+        }
         for (i, p) in f.params.iter().enumerate() {
-            if i > 0 {
+            if i > 0 || f.receiver.is_some() {
                 self.w(", ");
             }
             self.pat(&p.pat);
@@ -289,12 +327,205 @@ impl Printer {
         match &f.body {
             Body::Expr(e) => {
                 self.w(" = ");
-                self.tail(e, 0);
+                self.tail(e, indent);
             }
             Body::Block(b) => {
                 self.w("\n");
-                self.block(b, 2);
+                self.block(b, indent + 2);
             }
+            Body::Decl => self.w("\n"),
+        }
+    }
+
+    fn self_param(&mut self, r: &Receiver) {
+        match r {
+            Receiver::Ref => self.w("self"),
+            Receiver::RefMut => self.w("mut self"),
+            Receiver::Own => self.w("own self"),
+            Receiver::OwnMut => self.w("own mut self"),
+            Receiver::RefLife(l, mutable) => self.w(&format!("&{l} {}self", if *mutable { "mut " } else { "" })),
+            Receiver::Typed(t) => {
+                self.w("self: ");
+                self.ty(t, TyCtx::Top);
+            }
+        }
+    }
+
+    fn member(&mut self, m: &Member, indent: usize) {
+        self.indent(indent);
+        match m {
+            Member::Fn(f) => self.func(f, indent),
+            Member::Const { public, name, ty, value } => {
+                self.public(*public);
+                self.w(&format!("const {name}: "));
+                self.ty(ty, TyCtx::Top);
+                match value {
+                    Some(e) => {
+                        self.w(" = ");
+                        self.tail(e, indent);
+                    }
+                    None => self.w("\n"),
+                }
+            }
+            Member::Type { name, bounds, value } => {
+                self.w(&format!("type {name}"));
+                if !bounds.is_empty() {
+                    self.w(": ");
+                    self.bounds(bounds);
+                }
+                if let Some(t) = value {
+                    self.w(" = ");
+                    self.ty(t, TyCtx::Top);
+                }
+                self.w("\n");
+            }
+        }
+    }
+
+    fn field(&mut self, f: &Field) {
+        self.public(f.public);
+        self.w(&ident(&f.name));
+        self.w(": ");
+        self.ty(&f.ty, TyCtx::Top);
+    }
+
+    /// A struct, an enum or a union, its body in the order of spec 6:
+    /// fields or variants, functions and constants, nested impls.
+    fn type_def(&mut self, t: &TypeDef) {
+        for a in t.attrs.iter().chain(&t.cfg) {
+            self.w(a);
+            self.w("\n");
+        }
+        self.public(t.public);
+        self.w(match &t.shape {
+            Shape::Enum(_) => "enum ",
+            Shape::Union(_) => "union ",
+            _ => "struct ",
+        });
+        self.w(&t.name);
+        self.generics(&t.generics);
+        if let Shape::Tuple(fields) = &t.shape {
+            self.w("(");
+            for (i, (v, ty)) in fields.iter().enumerate() {
+                if i > 0 {
+                    self.w(", ");
+                }
+                self.public(*v);
+                self.ty(ty, TyCtx::Top);
+            }
+            self.w(")");
+        }
+        self.preds(&t.preds);
+        if let Shape::Braces = t.shape {
+            self.w(" {}");
+        }
+        self.w("\n");
+        let mut lines = 0;
+        match &t.shape {
+            Shape::Fields(fs) | Shape::Union(fs) => {
+                for f in fs {
+                    self.indent(2);
+                    self.field(f);
+                    self.w("\n");
+                    lines += 1;
+                }
+            }
+            Shape::Enum(vs) => {
+                for v in vs {
+                    self.indent(2);
+                    self.w(&v.name);
+                    match &v.shape {
+                        VariantShape::Unit => {}
+                        VariantShape::Tuple(ts) => {
+                            self.w("(");
+                            self.types(ts);
+                            self.w(")");
+                        }
+                        VariantShape::Fields(fs) => {
+                            self.w(" { ");
+                            for (i, f) in fs.iter().enumerate() {
+                                if i > 0 {
+                                    self.w(", ");
+                                }
+                                self.field(f);
+                            }
+                            self.w(if fs.is_empty() { "}" } else { " }" });
+                        }
+                    }
+                    if let Some(v) = &v.value {
+                        self.w(&format!(" = {v}"));
+                    }
+                    self.w("\n");
+                    lines += 1;
+                }
+            }
+            _ => {}
+        }
+        for m in &t.members {
+            if lines > 0 && std::ptr::eq(m, &t.members[0]) {
+                self.w("\n");
+            }
+            self.member(m, 2);
+            lines += 1;
+        }
+        for i in &t.impls {
+            if lines > 0 {
+                self.w("\n");
+            }
+            if let Some(d) = i.doc {
+                self.w(&format!("  /// {d}\n"));
+            }
+            self.indent(2);
+            if i.is_unsafe {
+                self.w("unsafe ");
+            }
+            self.w("impl");
+            self.generics(&i.generics);
+            self.w(" ");
+            self.trait_ref(&i.trait_ref);
+            self.preds(&i.preds);
+            self.w("\n");
+            for m in &i.members {
+                self.member(m, 4);
+            }
+            lines += 1;
+        }
+    }
+
+    fn trait_def(&mut self, t: &TraitDef) {
+        self.public(t.public);
+        if t.is_unsafe {
+            self.w("unsafe ");
+        }
+        self.w(&format!("trait {}", t.name));
+        self.generics(&t.generics);
+        if !t.supers.is_empty() {
+            self.w(": ");
+            self.bounds(&t.supers);
+        }
+        self.preds(&t.preds);
+        self.w("\n");
+        for m in &t.members {
+            self.member(m, 2);
+        }
+    }
+
+    fn impl_def(&mut self, i: &ImplDef) {
+        if i.is_unsafe {
+            self.w("unsafe ");
+        }
+        self.w("impl");
+        self.generics(&i.generics);
+        self.w(" ");
+        if let Some(tr) = &i.trait_ref {
+            self.trait_ref(tr);
+            self.w(" for ");
+        }
+        self.ty(&i.self_ty, TyCtx::Top);
+        self.preds(&i.preds);
+        self.w("\n");
+        for m in &i.members {
+            self.member(m, 2);
         }
     }
 
@@ -550,11 +781,42 @@ impl Printer {
         }
     }
 
-    /// What goes before `.`: see `bare_number`.
+    fn is_type(&self, n: &str) -> bool {
+        self.types.iter().any(|t| t == n) || type_by_spelling(n)
+    }
+
+    /// Whether spec 3 reads a path as a value: a member follows a type
+    /// name, or it names a constant, or it is `None`. Otherwise a dot after
+    /// it would go on with the path.
+    fn path_value(&self, segs: &[Seg]) -> bool {
+        segs.iter().enumerate().any(|(i, s)| {
+            (i > 0 && self.is_type(&segs[i - 1].name))
+                || (constant_by_spelling(&s.name) && !self.types.contains(&s.name))
+                || s.name == "None"
+        })
+    }
+
+    /// Whether the path goes on after a dot: see `path_value`.
+    fn unfinished(&self, e: &Expr) -> bool {
+        matches!(e, Expr::Path(segs) if !self.path_value(segs))
+    }
+
+    /// What goes before `.`: see `bare_number`, and a path that is not yet
+    /// a value, such as a unit struct: `(Marker).0`. A cast of one is
+    /// written `((Marker) as u8).f()`, since spec 7 reads `(Marker as
+    /// u8).f()` as a path, `<Marker as u8>::f()`.
     fn receiver(&mut self, e: &Expr) {
-        if bare_number(e) {
+        if bare_number(e) || self.unfinished(e) {
             self.w("(");
             self.expr(e, FREE);
+            self.w(")");
+        } else if let Expr::Cast(x, t) = unparen(e)
+            && self.unfinished(x)
+        {
+            self.w("((");
+            self.expr(x, FREE);
+            self.w(") as ");
+            self.ty(t, TyCtx::NoResult);
             self.w(")");
         } else {
             self.expr(e, Ctx { min: POSTFIX, follows: true });
@@ -812,7 +1074,7 @@ impl Printer {
             Expr::Path(segs) => segs.last().filter(|s| s.args.is_empty()).map(|s| s.name.as_str()),
             _ => None,
         };
-        if name.is_some_and(|n| type_by_spelling(n) || called) {
+        if name.is_some_and(|n| self.is_type(n) || called) {
             self.w("(");
             self.expr(x, FREE);
             self.w(")");
@@ -927,16 +1189,23 @@ impl Printer {
                     self.w(n);
                     self.lifetime_bounds(bounds);
                 }
-                GenericParam::Type(n, bounds) => {
+                GenericParam::Type(n, bounds, default) => {
                     self.w(n);
                     if !bounds.is_empty() {
                         self.w(": ");
                         self.bounds(bounds);
                     }
+                    if let Some(t) = default {
+                        self.w(" = ");
+                        self.ty(t, TyCtx::Top);
+                    }
                 }
-                GenericParam::Const(n, t) => {
+                GenericParam::Const(n, t, default) => {
                     self.w(&format!("const {n}: "));
                     self.ty(t, TyCtx::Top);
+                    if let Some(v) = default {
+                        self.w(&format!(" = {v}"));
+                    }
                 }
             }
         }

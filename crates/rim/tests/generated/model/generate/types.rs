@@ -18,9 +18,16 @@ pub(super) struct Place {
     pub impls: bool,
     /// In the return type, where an `impl` may end in `use[...]`.
     pub ret: bool,
+    /// Where the anonymous lifetime may stand: not in the type of a field,
+    /// a constant or an associated type.
+    pub anon: bool,
 }
 
-pub(super) const BODY: Place = Place { sig: false, impls: false, ret: false };
+pub(super) const BODY: Place = Place { sig: false, impls: false, ret: false, anon: true };
+/// The type of a field, a constant or an associated type.
+pub(super) const ITEM: Place = Place { sig: true, impls: false, ret: false, anon: false };
+/// A signature, outside the places where `impl` may stand.
+pub(super) const SIG: Place = Place { sig: true, impls: false, ret: false, anon: true };
 
 /// Inside a function type or a bound, where `impl` cannot stand.
 fn inner(place: Place) -> Place {
@@ -31,8 +38,8 @@ fn inner(place: Place) -> Place {
 /// module, a word of Rustim or a closure's `it`.
 const LIFETIMES: &[&str] = &["a", "b", "c", "de", "src"];
 const TRICKY_LIFETIMES: &[&str] = &["m0", "it", "raw", "own", "out"];
-const TYPE_PARAMS: &[&str] = &["T", "U", "V", "K"];
-const CONST_PARAMS: &[&str] = &["N", "M", "SIZE"];
+const TYPE_PARAMS: &[&str] = &["T", "U", "V", "K", "W", "E"];
+const CONST_PARAMS: &[&str] = &["N", "M", "SIZE", "LEN"];
 const LEAVES: &[&str] = &["i32", "u8", "u64", "usize", "f64", "bool", "char", "String", "Point", "Shape"];
 /// Names that a function type gives its parameters, to document them.
 const FN_PARAM_NAMES: &[&str] = &["width", "height", "n", "_"];
@@ -86,10 +93,10 @@ impl Gen {
         if ret && self.r.one_in(30) {
             return Type::Never;
         }
-        self.ty_in(depth, Place { sig: true, impls: true, ret })
+        self.ty_in(depth, Place { sig: true, impls: true, ret, anon: true })
     }
 
-    fn leaf(&mut self, place: Place) -> Type {
+    pub(super) fn leaf(&mut self, place: Place) -> Type {
         if !self.ty_params.is_empty() && self.r.one_in(3) {
             let names = self.ty_params.clone();
             return Type::Name(self.r.pick(&names).clone());
@@ -97,7 +104,55 @@ impl Gen {
         if !place.sig && self.r.one_in(20) {
             return Type::Infer;
         }
+        if self.self_ty.is_some() && self.r.one_in(8) {
+            return Type::Name("Self".into());
+        }
+        if let Some(t) = self.assoc_ty() {
+            return t;
+        }
+        if !self.types.is_empty() && self.r.one_in(8) {
+            return self.declared_ty(place);
+        }
         Type::Name(self.r.pick(LEAVES).to_string())
+    }
+
+    /// `Self.Item`, in a trait that has an associated type.
+    fn assoc_ty(&mut self) -> Option<Type> {
+        let Some(SelfTy::Trait(names)) = &self.self_ty else { return None };
+        if names.is_empty() || !self.r.one_in(4) {
+            return None;
+        }
+        let names = names.clone();
+        let name = self.r.pick(&names).clone();
+        Some(Type::Path(vec!["Self".into(), name]))
+    }
+
+    /// A type the file defines, with arguments for its parameters, perhaps
+    /// leaving out those with defaults.
+    pub(super) fn declared_ty(&mut self, place: Place) -> Type {
+        let k = self.r.below(self.types.len());
+        let (name, generics) = (self.types[k].name.clone(), self.types[k].generics.clone());
+        let mut args = Vec::new();
+        for g in &generics {
+            match g {
+                GenericParam::Lifetime(..) => args.push(GenericArg::Lifetime(self.lifetime(place, true))),
+                GenericParam::Type(_, _, default) => {
+                    if default.is_some() && self.r.one_in(2) {
+                        break;
+                    }
+                    let t = self.leaf(place);
+                    args.push(GenericArg::Type(t));
+                }
+                GenericParam::Const(_, t, default) => {
+                    if default.is_some() && self.r.one_in(2) {
+                        break;
+                    }
+                    let value = if matches!(t, Type::Name(n) if n == "bool") { "true" } else { "3" };
+                    args.push(GenericArg::Const(value.into()));
+                }
+            }
+        }
+        if args.is_empty() { Type::Name(name) } else { Type::Generic(vec![name], args) }
     }
 
     pub(super) fn ty_in(&mut self, depth: usize, place: Place) -> Type {
@@ -209,16 +264,16 @@ impl Gen {
 
     /// A lifetime: `static`, `'_`, or one a parameter list declared. In a
     /// signature, as a generic argument (`arg`), `'_` may be written `_`.
-    fn lifetime(&mut self, place: Place, arg: bool) -> Lifetime {
+    pub(super) fn lifetime(&mut self, place: Place, arg: bool) -> Lifetime {
         match self.r.below(4) {
             0 => Lifetime::Static,
-            1 => Lifetime::Anon { underscore: arg && place.sig && self.r.one_in(2) },
+            1 if place.anon => Lifetime::Anon { underscore: arg && place.sig && self.r.one_in(2) },
             _ if !self.lifetimes.is_empty() => self.named_lifetime(),
             _ => Lifetime::Static,
         }
     }
 
-    fn named_lifetime(&mut self) -> Lifetime {
+    pub(super) fn named_lifetime(&mut self) -> Lifetime {
         let names = self.lifetimes.clone();
         Lifetime::Named(self.r.pick(&names).clone())
     }
@@ -333,7 +388,7 @@ impl Gen {
         Bound::Trait(self.trait_ref(depth, place))
     }
 
-    fn trait_ref(&mut self, depth: usize, place: Place) -> TraitRef {
+    pub(super) fn trait_ref(&mut self, depth: usize, place: Place) -> TraitRef {
         let d = depth.saturating_sub(1);
         match self.r.below(8) {
             0 => {
@@ -369,8 +424,8 @@ impl Gen {
     }
 
     /// The bounds of a type parameter, or of a type in a `where` clause.
-    fn param_bounds(&mut self) -> Vec<Bound> {
-        let place = Place { sig: true, impls: false, ret: false };
+    pub(super) fn param_bounds(&mut self) -> Vec<Bound> {
+        let place = SIG;
         let mut bounds = Vec::new();
         for _ in 0..self.r.below(3) + 1 {
             let b = match self.r.below(8) {
@@ -423,19 +478,19 @@ impl Gen {
         for (name, is_const) in kinds {
             if is_const {
                 let t = Type::Name(self.r.pick(&["usize", "u8", "bool", "i32"]).to_string());
-                params.push(GenericParam::Const(name, t));
+                params.push(GenericParam::Const(name, t, None));
                 continue;
             }
             let bounds = if self.r.one_in(3) { Vec::new() } else { self.param_bounds() };
             if !bounds.is_empty() && self.r.one_in(3) {
                 preds.push(Pred::Type(Type::Name(name.clone()), bounds));
-                params.push(GenericParam::Type(name, Vec::new()));
+                params.push(GenericParam::Type(name, Vec::new(), None));
             } else {
-                params.push(GenericParam::Type(name, bounds));
+                params.push(GenericParam::Type(name, bounds, None));
             }
         }
         if self.r.one_in(4) {
-            let sig = Place { sig: true, impls: false, ret: false };
+            let sig = SIG;
             let pred = match self.r.below(3) {
                 0 if !self.ty_params.is_empty() => {
                     let names = self.ty_params.clone();
@@ -458,10 +513,42 @@ impl Gen {
         (params, preds)
     }
 
-    /// One of `names` that is not taken yet. There are more names than a
-    /// function has parameters.
+    /// Defaults for the last type and const parameters of a type or a
+    /// trait: Rust takes them only after the parameters without.
+    pub(super) fn defaults(&mut self, params: &mut [GenericParam], in_trait: bool) {
+        for p in params.iter_mut().rev() {
+            if !self.r.one_in(3) {
+                return;
+            }
+            match p {
+                GenericParam::Type(_, _, default) => {
+                    *default = Some(if in_trait && self.r.one_in(2) {
+                        Type::Name("Self".into())
+                    } else {
+                        Type::Name(self.r.pick(&["i32", "u8", "String", "Point"]).to_string())
+                    });
+                }
+                GenericParam::Const(_, t, default) => {
+                    *default = Some(match t {
+                        Type::Name(n) if n == "bool" => "true".to_string(),
+                        Type::Name(n) if n == "i32" => self.r.pick(&["-1", "7"]).to_string(),
+                        Type::Name(n) if n == "usize" && self.r.one_in(3) => "LIMIT".to_string(),
+                        _ => "3".to_string(),
+                    });
+                }
+                GenericParam::Lifetime(..) => return,
+            }
+        }
+    }
+
+    /// One of `names` that is not taken yet, or a name made for the case,
+    /// when a method has more parameters than its type leaves free.
     fn pick_new(&mut self, names: &[&str], taken: fn(&Gen) -> &Vec<String>) -> String {
         let free: Vec<&str> = names.iter().copied().filter(|n| !taken(self).iter().any(|t| t == n)).collect();
+        if free.is_empty() {
+            let n = taken(self).len();
+            return if names == CONST_PARAMS { format!("N_{n}") } else { format!("Ty{n}") };
+        }
         self.r.pick(&free).to_string()
     }
 

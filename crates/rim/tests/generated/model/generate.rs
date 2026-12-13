@@ -7,10 +7,20 @@
 //! the intended way. The programs need not type-check: nothing here is
 //! compiled by rustc.
 
+mod items;
 mod types;
 
 use super::ast::*;
 use super::random::Random;
+
+/// What `Self` is where the code is made.
+#[derive(Clone)]
+enum SelfTy {
+    /// In the body of a type the file defines, or in an impl of one.
+    Def(Box<TypeDef>),
+    /// In a trait, with the names of its associated types.
+    Trait(Vec<String>),
+}
 
 /// The declarations that the generated functions refer to.
 pub const PRELUDE: &[(&str, &str)] = &[
@@ -87,9 +97,16 @@ pub struct Gen {
     strings: usize,
     /// The lifetimes that parameter lists around declared, innermost last.
     lifetimes: Vec<String>,
-    /// The type parameters and const parameters of the function being made.
+    /// The type parameters and const parameters of the item being made.
     ty_params: Vec<String>,
     const_params: Vec<String>,
+    /// The types the file defines, before the code being made.
+    types: Vec<TypeDef>,
+    /// The trait the file defines, if any.
+    traits: Vec<TraitDef>,
+    self_ty: Option<SelfTy>,
+    next_fn: usize,
+    next_type: usize,
 }
 
 pub fn file(seed: u64) -> File {
@@ -104,10 +121,16 @@ pub fn file(seed: u64) -> File {
         lifetimes: Vec::new(),
         ty_params: Vec::new(),
         const_params: Vec::new(),
+        types: Vec::new(),
+        traits: Vec::new(),
+        self_ty: None,
+        next_fn: 0,
+        next_type: 0,
     };
     let mut items: Vec<Item> = PRELUDE.iter().map(|&(rim, rust)| Item::Fixed { rim, rust }).collect();
-    for i in 0..g.r.below(3) + 1 {
-        items.push(Item::Fn(Box::new(g.func(i))));
+    g.items(&mut items);
+    for _ in 0..g.r.below(3) + 1 {
+        items.push(Item::Fn(Box::new(g.func())));
     }
     File { items }
 }
@@ -151,13 +174,32 @@ impl Gen {
         all
     }
 
-    fn func(&mut self, i: usize) -> Func {
-        self.scopes.push(Vec::new());
+    fn fn_name(&mut self) -> String {
+        self.next_fn += 1;
+        format!("g{}", self.next_fn - 1)
+    }
+
+    /// A function at the top of the file.
+    fn func(&mut self) -> Func {
         self.lifetimes.clear();
         self.ty_params.clear();
         self.const_params.clear();
         let (public, quals) = self.quals();
+        let name = self.fn_name();
+        self.function(name, public, quals, false, true)
+    }
+
+    /// A function with the generic parameters around in scope, which its
+    /// own join until it ends: a method if it has a receiver, a required
+    /// method if it has no body.
+    fn function(&mut self, name: String, public: Option<&'static str>, quals: Quals, method: bool, body: bool) -> Func {
+        let outer = (self.lifetimes.len(), self.ty_params.len(), self.const_params.len());
+        self.scopes.push(Vec::new());
         let (generics, preds) = self.generics();
+        let receiver = if method { Some(self.receiver()) } else { None };
+        if receiver.is_some() {
+            self.bind("self");
+        }
         let mut params = Vec::new();
         for _ in 0..self.r.below(3) {
             let name = self.fresh();
@@ -167,13 +209,18 @@ impl Gen {
         }
         let ret = if self.r.one_in(3) { None } else { Some(self.sig_ty(2, true)) };
         self.returns = ret.is_some();
-        let body = if ret.is_some() && self.r.one_in(5) {
+        let body = if !body {
+            Body::Decl
+        } else if ret.is_some() && self.r.one_in(5) {
             Body::Expr(self.tail_expr(3))
         } else {
             Body::Block(self.block(4, ret.is_some()))
         };
         self.scopes.pop();
-        Func { name: format!("g{i}"), public, quals, generics, params, ret, preds, body }
+        self.lifetimes.truncate(outer.0);
+        self.ty_params.truncate(outer.1);
+        self.const_params.truncate(outer.2);
+        Func { name, public, quals, generics, receiver, params, ret, preds, body }
     }
 
     // Statements and blocks.
@@ -513,6 +560,11 @@ impl Gen {
 
     /// A path that names a value: a constant, a static, a variant.
     fn value_path(&mut self) -> Expr {
+        if self.r.one_in(3)
+            && let Some(e) = self.type_value()
+        {
+            return e;
+        }
         let paths: &[&[&str]] = &[
             &["LIMIT"],
             &["TABLE"],
@@ -552,6 +604,11 @@ impl Gen {
 
     /// A function to call, and how many arguments it takes.
     fn callee(&mut self) -> (Expr, usize) {
+        if self.r.one_in(4)
+            && let Some(c) = self.type_callee()
+        {
+            return c;
+        }
         match self.r.below(12) {
             0 => (self.path(&["helper"], &[]), 2),
             1 => (self.path(&["m0", "f0"], &[]), 1),
@@ -639,6 +696,11 @@ impl Gen {
             }
             7 => self.method(d),
             8 => {
+                if self.r.one_in(2)
+                    && let Some(e) = self.self_field()
+                {
+                    return e;
+                }
                 let x = self.expr(d);
                 if self.r.one_in(2) {
                     Expr::Field(Box::new(x), self.r.pick(&["x", "y"]).to_string())
@@ -706,6 +768,11 @@ impl Gen {
     }
 
     fn method(&mut self, d: usize) -> Expr {
+        if self.r.one_in(4)
+            && let Some(e) = self.self_method(d)
+        {
+            return e;
+        }
         let recv = Box::new(self.expr(d));
         let (name, args_ty, n, closure): (&str, Vec<Type>, usize, bool) = match self.r.below(22) {
             0 => ("len", vec![], 0, false),
@@ -770,6 +837,11 @@ impl Gen {
     }
 
     fn struct_lit(&mut self, d: usize) -> Expr {
+        if self.r.one_in(2)
+            && let Some(e) = self.type_struct_lit(d)
+        {
+            return e;
+        }
         if self.r.one_in(4) {
             let fields = vec![("w".to_string(), Some(self.expr(d))), ("h".to_string(), Some(self.expr(d)))];
             return Expr::Struct { path: vec!["Shape".into(), "Rect".into()], fields, base: None };
@@ -871,6 +943,11 @@ impl Gen {
         if depth == 0 {
             return if self.r.one_in(6) { (Pat::Wild, vec![]) } else { self.bind_pat() };
         }
+        if self.r.one_in(6)
+            && let Some(p) = self.type_pat(depth, false)
+        {
+            return p;
+        }
         match self.r.below(8) {
             0 => {
                 let n = self.r.below(3) + 1;
@@ -906,6 +983,11 @@ impl Gen {
                 2 => (Pat::Wild, vec![]),
                 _ => self.bind_pat(),
             };
+        }
+        if self.r.one_in(5)
+            && let Some(p) = self.type_pat(depth, true)
+        {
+            return p;
         }
         match self.r.below(13) {
             0 => {

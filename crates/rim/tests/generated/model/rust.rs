@@ -54,6 +54,15 @@ fn bare_bounds(t: &Type) -> bool {
     matches!(t, Type::Dyn(_) | Type::Impl(_))
 }
 
+/// A parameter of a type, as its impls declare it again.
+fn without_default(g: &GenericParam) -> GenericParam {
+    match g {
+        GenericParam::Type(n, bounds, _) => GenericParam::Type(n.clone(), bounds.clone(), None),
+        GenericParam::Const(n, t, _) => GenericParam::Const(n.clone(), t.clone(), None),
+        other => other.clone(),
+    }
+}
+
 /// An expression that ends in a block of its own, as a statement.
 fn block_like(e: &Expr) -> bool {
     matches!(
@@ -83,6 +92,224 @@ impl Printer {
         match item {
             Item::Fixed { rust, .. } => self.w(rust),
             Item::Fn(f) => self.func(f),
+            Item::Type(t) => self.type_def(t),
+            Item::Trait(t) => self.trait_def(t),
+            Item::Impl(i) => self.impl_def(i),
+        }
+    }
+
+    fn public(&mut self, v: Option<&str>) {
+        if let Some(v) = v {
+            self.w(v);
+            self.w(" ");
+        }
+    }
+
+    /// `@derive(Debug)` as Rust.
+    fn attr(&mut self, a: &str) {
+        self.w(&format!("#[{}] ", &a[1..]));
+    }
+
+    fn field(&mut self, f: &Field) {
+        self.public(f.public);
+        self.w(&ident(&f.name));
+        self.w(": ");
+        self.ty(&f.ty);
+    }
+
+    fn fields(&mut self, fs: &[Field]) {
+        self.w(" { ");
+        for f in fs {
+            self.field(f);
+            self.w(", ");
+        }
+        self.w("}");
+    }
+
+    fn members(&mut self, ms: &[Member]) {
+        self.w(" { ");
+        for m in ms {
+            match m {
+                Member::Fn(f) => self.func(f),
+                Member::Const { public, name, ty, value } => {
+                    self.public(*public);
+                    self.w(&format!("const {name}: "));
+                    self.ty(ty);
+                    if let Some(e) = value {
+                        self.w(" = ");
+                        self.sub(e);
+                    }
+                    self.w(";");
+                }
+                Member::Type { name, bounds, value } => {
+                    self.w(&format!("type {name}"));
+                    if !bounds.is_empty() {
+                        self.w(": ");
+                        self.bounds(bounds);
+                    }
+                    if let Some(t) = value {
+                        self.w(" = ");
+                        self.ty(t);
+                    }
+                    self.w(";");
+                }
+            }
+            self.w(" ");
+        }
+        self.w("}\n");
+    }
+
+    /// The type, then one inherent impl for the functions and constants of
+    /// its body and one impl per nested `impl`, each with the parameters of
+    /// the type without their defaults and its `where` clause, and its
+    /// `cfg` (spec 6).
+    fn type_def(&mut self, t: &TypeDef) {
+        for a in t.attrs.iter().chain(&t.cfg) {
+            self.attr(a);
+        }
+        self.public(t.public);
+        let keyword = match &t.shape {
+            Shape::Enum(_) => "enum",
+            Shape::Union(_) => "union",
+            _ => "struct",
+        };
+        self.w(&format!("{keyword} {}", t.name));
+        self.generics(&t.generics);
+        match &t.shape {
+            Shape::Fields(fs) | Shape::Union(fs) => {
+                self.preds(&t.preds);
+                self.fields(fs);
+            }
+            Shape::Tuple(fs) => {
+                self.w("(");
+                for (v, ty) in fs {
+                    self.public(*v);
+                    self.ty(ty);
+                    self.w(", ");
+                }
+                self.w(")");
+                self.preds(&t.preds);
+                self.w(";");
+            }
+            Shape::Unit => {
+                self.preds(&t.preds);
+                self.w(";");
+            }
+            Shape::Braces => {
+                self.preds(&t.preds);
+                self.w(" {}");
+            }
+            Shape::Enum(vs) => {
+                self.preds(&t.preds);
+                self.w(" { ");
+                for v in vs {
+                    self.w(&v.name);
+                    match &v.shape {
+                        VariantShape::Unit => {}
+                        VariantShape::Tuple(ts) => {
+                            self.w("(");
+                            self.types(ts);
+                            self.w(")");
+                        }
+                        VariantShape::Fields(fs) => self.fields(fs),
+                    }
+                    if let Some(value) = &v.value {
+                        self.w(&format!(" = {value}"));
+                    }
+                    self.w(", ");
+                }
+                self.w("}");
+            }
+        }
+        self.w("\n");
+        let (lifetimes, others): (Vec<GenericParam>, Vec<GenericParam>) =
+            t.generics.iter().map(without_default).partition(|g| matches!(g, GenericParam::Lifetime(..)));
+        let mut me = t.name.clone();
+        if !t.generics.is_empty() {
+            let args: Vec<String> = t
+                .generics
+                .iter()
+                .map(|g| match g {
+                    GenericParam::Lifetime(n, _) => format!("'{n}"),
+                    GenericParam::Type(n, ..) | GenericParam::Const(n, ..) => n.clone(),
+                })
+                .collect();
+            me = format!("{me}<{}>", args.join(", "));
+        }
+        if !t.members.is_empty() {
+            if let Some(c) = t.cfg {
+                self.attr(c);
+            }
+            self.w("impl");
+            self.generics(&[lifetimes.clone(), others.clone()].concat());
+            self.w(&format!(" {me}"));
+            self.preds(&t.preds);
+            self.members(&t.members);
+        }
+        for i in &t.impls {
+            if let Some(d) = i.doc {
+                self.w(&format!("/// {d}\n"));
+            }
+            if let Some(c) = t.cfg {
+                self.attr(c);
+            }
+            if i.is_unsafe {
+                self.w("unsafe ");
+            }
+            self.w("impl");
+            let (own_lifetimes, own_others): (Vec<GenericParam>, Vec<GenericParam>) =
+                i.generics.iter().cloned().partition(|g| matches!(g, GenericParam::Lifetime(..)));
+            self.generics(&[lifetimes.clone(), own_lifetimes, others.clone(), own_others].concat());
+            self.w(" ");
+            self.trait_ref(&i.trait_ref);
+            self.w(&format!(" for {me}"));
+            self.preds(&[t.preds.clone(), i.preds.clone()].concat());
+            self.members(&i.members);
+        }
+    }
+
+    fn trait_def(&mut self, t: &TraitDef) {
+        self.public(t.public);
+        if t.is_unsafe {
+            self.w("unsafe ");
+        }
+        self.w(&format!("trait {}", t.name));
+        self.generics(&t.generics);
+        if !t.supers.is_empty() {
+            self.w(": ");
+            self.bounds(&t.supers);
+        }
+        self.preds(&t.preds);
+        self.members(&t.members);
+    }
+
+    fn impl_def(&mut self, i: &ImplDef) {
+        if i.is_unsafe {
+            self.w("unsafe ");
+        }
+        self.w("impl");
+        self.generics(&i.generics);
+        self.w(" ");
+        if let Some(tr) = &i.trait_ref {
+            self.trait_ref(tr);
+            self.w(" for ");
+        }
+        self.ty(&i.self_ty);
+        self.preds(&i.preds);
+        self.members(&i.members);
+    }
+
+    fn self_param(&mut self, r: &Receiver) {
+        match r {
+            Receiver::Ref => self.w("&self"),
+            Receiver::RefMut => self.w("&mut self"),
+            Receiver::Own => self.w("self"),
+            Receiver::OwnMut => self.w("mut self"),
+            Receiver::RefLife(l, mutable) => self.w(&format!("&'{l} {}self", if *mutable { "mut " } else { "" })),
+            Receiver::Typed(t) => {
+                self.w("self: ");
+                self.ty(t);
+            }
         }
     }
 
@@ -104,8 +331,11 @@ impl Printer {
         self.w(&format!("fn {}", ident(&f.name)));
         self.generics(&f.generics);
         self.w("(");
+        if let Some(r) = &f.receiver {
+            self.self_param(r);
+        }
         for (i, p) in f.params.iter().enumerate() {
-            if i > 0 {
+            if i > 0 || f.receiver.is_some() {
                 self.w(", ");
             }
             self.pat(&p.pat);
@@ -127,6 +357,7 @@ impl Printer {
                 self.value(e, value);
                 self.w(" }");
             }
+            Body::Decl => self.w(";"),
         }
     }
 
@@ -144,16 +375,23 @@ impl Printer {
                     self.w(&format!("'{n}"));
                     self.lifetime_bounds(bounds);
                 }
-                GenericParam::Type(n, bounds) => {
+                GenericParam::Type(n, bounds, default) => {
                     self.w(n);
                     if !bounds.is_empty() {
                         self.w(": ");
                         self.bounds(bounds);
                     }
+                    if let Some(t) = default {
+                        self.w(" = ");
+                        self.ty(t);
+                    }
                 }
-                GenericParam::Const(n, t) => {
+                GenericParam::Const(n, t, default) => {
                     self.w(&format!("const {n}: "));
                     self.ty(t);
+                    if let Some(v) = default {
+                        self.w(&format!(" = {v}"));
+                    }
                 }
             }
         }

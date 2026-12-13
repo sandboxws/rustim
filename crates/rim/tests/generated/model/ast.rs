@@ -14,6 +14,10 @@ pub enum Item {
     /// code refers to.
     Fixed { rim: &'static str, rust: &'static str },
     Fn(Box<Func>),
+    /// A struct, an enum or a union, with what its body defines.
+    Type(Box<TypeDef>),
+    Trait(Box<TraitDef>),
+    Impl(Box<ImplDef>),
 }
 
 #[derive(Clone, Debug)]
@@ -23,6 +27,8 @@ pub struct Func {
     pub public: Option<&'static str>,
     pub quals: Quals,
     pub generics: Vec<GenericParam>,
+    /// A method's: before the parameters.
+    pub receiver: Option<Receiver>,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
     pub preds: Vec<Pred>,
@@ -39,15 +45,132 @@ pub struct Quals {
     pub abi: Option<&'static str>,
 }
 
-/// A parameter in `[...]` after a name. Lifetimes come first.
+/// The receiver of a method (spec 6, "Receivers").
+#[derive(Clone, Debug)]
+pub enum Receiver {
+    /// `self`; `&self`.
+    Ref,
+    /// `mut self`; `&mut self`.
+    RefMut,
+    /// `own self`; `self`.
+    Own,
+    /// `own mut self`; `mut self`.
+    OwnMut,
+    /// `&a self`, `&a mut self`; `&'a self`, `&'a mut self`.
+    RefLife(String, bool),
+    /// `self: Box[Self]`; the same.
+    Typed(Type),
+}
+
+/// A parameter in `[...]` after a name. Lifetimes come first, and the
+/// parameters with defaults last; only types and traits have defaults.
 #[derive(Clone, Debug)]
 pub enum GenericParam {
     /// `a`, `b: a + static`.
     Lifetime(String, Vec<Lifetime>),
-    /// `T`, `T: Clone + a`.
-    Type(String, Vec<Bound>),
-    /// `const N: usize`.
-    Const(String, Type),
+    /// `T`, `T: Clone + a`, `T = i32`.
+    Type(String, Vec<Bound>, Option<Type>),
+    /// `const N: usize`, `const N: usize = 3`.
+    Const(String, Type, Option<String>),
+}
+
+/// A `struct`, `enum` or `union` (spec 6, "Structs and enums"). It becomes
+/// the type, an inherent impl for its members, and an impl for each nested
+/// `impl`.
+#[derive(Clone, Debug)]
+pub struct TypeDef {
+    /// `@derive(Debug)`, `@repr(C)`: the type's alone.
+    pub attrs: Vec<&'static str>,
+    /// `@cfg(unix)`: the type's, and each impl's.
+    pub cfg: Option<&'static str>,
+    pub public: Option<&'static str>,
+    pub name: String,
+    pub generics: Vec<GenericParam>,
+    pub preds: Vec<Pred>,
+    pub shape: Shape,
+    pub members: Vec<Member>,
+    pub impls: Vec<NestedImpl>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Shape {
+    /// `struct S` with its fields, a line each.
+    Fields(Vec<Field>),
+    /// `struct S(T, pub U)`.
+    Tuple(Vec<(Option<&'static str>, Type)>),
+    /// `struct S`.
+    Unit,
+    /// `struct S {}`, which takes no body.
+    Braces,
+    Enum(Vec<Variant>),
+    Union(Vec<Field>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Field {
+    pub public: Option<&'static str>,
+    pub name: String,
+    pub ty: Type,
+}
+
+#[derive(Clone, Debug)]
+pub struct Variant {
+    pub name: String,
+    pub shape: VariantShape,
+    /// `A = 1`.
+    pub value: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum VariantShape {
+    Unit,
+    Tuple(Vec<Type>),
+    Fields(Vec<Field>),
+}
+
+/// What a type body, a trait or an impl holds besides fields and variants.
+#[derive(Clone, Debug)]
+pub enum Member {
+    Fn(Func),
+    /// `const NAME: T = v`, or without a value in a trait.
+    Const { public: Option<&'static str>, name: String, ty: Type, value: Option<Expr> },
+    /// `type Item: Clone` in a trait, `type Item = T` in an impl.
+    Type { name: String, bounds: Vec<Bound>, value: Option<Type> },
+}
+
+/// An `impl Trait` in a type body.
+#[derive(Clone, Debug)]
+pub struct NestedImpl {
+    /// A doc comment, the one attribute it takes.
+    pub doc: Option<&'static str>,
+    pub is_unsafe: bool,
+    pub generics: Vec<GenericParam>,
+    pub trait_ref: TraitRef,
+    pub preds: Vec<Pred>,
+    pub members: Vec<Member>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TraitDef {
+    pub public: Option<&'static str>,
+    pub is_unsafe: bool,
+    pub name: String,
+    pub generics: Vec<GenericParam>,
+    /// `trait A: Clone + Send`.
+    pub supers: Vec<Bound>,
+    pub preds: Vec<Pred>,
+    pub members: Vec<Member>,
+}
+
+/// A top-level `impl Type` or `impl Trait for Type`.
+#[derive(Clone, Debug)]
+pub struct ImplDef {
+    pub is_unsafe: bool,
+    pub generics: Vec<GenericParam>,
+    pub trait_ref: Option<TraitRef>,
+    pub self_ty: Type,
+    pub preds: Vec<Pred>,
+    pub members: Vec<Member>,
 }
 
 /// One predicate of a `where` clause.
@@ -126,6 +249,8 @@ pub enum Body {
     Block(Block),
     /// `fn f() -> T = expr`.
     Expr(Expr),
+    /// None: a required method of a trait.
+    Decl,
 }
 
 #[derive(Clone, Debug)]

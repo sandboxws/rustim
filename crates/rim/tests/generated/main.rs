@@ -148,14 +148,16 @@ impl Canonical {
                     } else {
                         // Rust looks a name up as a raw identifier: `{type}`
                         // is `r#type`, and `{true}` is `r#true`, no value.
+                        // The words that cannot be raw are read as paths:
+                        // `{self}`, `{Self}`, `{crate}` and `{super}`.
                         let word = arg.chars().all(|c| c.is_alphanumeric() || c == '_')
                             && arg.chars().next().is_some_and(|c| !c.is_ascii_digit());
-                        if !word || matches!(arg, "_" | "true" | "false" | "Self" | "crate" | "super") {
+                        if !word || matches!(arg, "_" | "true" | "false") {
                             self.problems.push(format!("the string {:?} takes `{arg}` from the scope, which Rust cannot", text.value()));
                             return None;
                         }
                         let plain = syn::parse_str::<syn::Ident>(arg).is_ok() && !model::rust::RUST_ONLY.contains(&arg);
-                        let ident = if arg == "self" || plain {
+                        let ident = if matches!(arg, "self" | "Self" | "crate" | "super") || plain {
                             proc_macro2::Ident::new(arg, Span::call_site())
                         } else {
                             proc_macro2::Ident::new_raw(arg, Span::call_site())
@@ -397,12 +399,135 @@ fn check(rim: &str, model_rust: &str, names: &[(usize, String)]) -> Result<(), F
     Ok(())
 }
 
-/// Each type of a signature, and of a `let` at the top of a body, written
-/// in Rust as rustc quotes it and respelled (spec 12, "Errors"), means the
-/// same type where it was. The respelled types are put in a function of
-/// their own, with the generic parameters of theirs, and compiled.
+/// Where types were: the generic parameters and predicates in scope there,
+/// and the types, which a function of the same generic parameters takes as
+/// parameters, returns, or gives its `let`s.
+struct Probe<'a> {
+    generics: Vec<model::ast::GenericParam>,
+    preds: Vec<model::ast::Pred>,
+    params: Vec<&'a model::ast::Type>,
+    ret: Option<&'a model::ast::Type>,
+    lets: Vec<&'a model::ast::Type>,
+}
+
+impl<'a> Probe<'a> {
+    fn new(generics: Vec<model::ast::GenericParam>, preds: Vec<model::ast::Pred>, params: Vec<&'a model::ast::Type>) -> Self {
+        Probe { generics, preds, params, ret: None, lets: Vec::new() }
+    }
+
+    /// A function's types, with the generic parameters of the items it is in.
+    fn of_fn(f: &'a model::ast::Func, generics: &[model::ast::GenericParam], preds: &[model::ast::Pred]) -> Self {
+        use model::ast::{Body, Receiver, Stmt};
+        let mut params = Vec::new();
+        if let Some(Receiver::Typed(t)) = &f.receiver {
+            params.push(t);
+        }
+        params.extend(f.params.iter().map(|p| &p.ty));
+        let lets = match &f.body {
+            Body::Block(b) => b
+                .stmts
+                .iter()
+                .filter_map(|s| match s {
+                    Stmt::Let { ty: Some(t), .. } => Some(t),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        Probe { generics: merged(generics, &f.generics), preds: [preds, &f.preds].concat(), params, ret: f.ret.as_ref(), lets }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.params.is_empty() && self.ret.is_none() && self.lets.is_empty()
+    }
+}
+
+/// The generic parameters of an item and of one inside it as one list, as
+/// a function declares them: lifetimes first, and without defaults.
+fn merged(outer: &[model::ast::GenericParam], inner: &[model::ast::GenericParam]) -> Vec<model::ast::GenericParam> {
+    use model::ast::GenericParam;
+    let lifetime = |g: &&GenericParam| matches!(g, GenericParam::Lifetime(..));
+    let all = || outer.iter().chain(inner);
+    all()
+        .filter(lifetime)
+        .chain(all().filter(|g| !lifetime(g)))
+        .map(|g| match g {
+            GenericParam::Type(n, bounds, _) => GenericParam::Type(n.clone(), bounds.clone(), None),
+            GenericParam::Const(n, t, _) => GenericParam::Const(n.clone(), t.clone(), None),
+            other => other.clone(),
+        })
+        .collect()
+}
+
+/// The types of the members of a type, trait or impl.
+fn member_probes<'a>(
+    out: &mut Vec<Probe<'a>>,
+    generics: &[model::ast::GenericParam],
+    preds: &[model::ast::Pred],
+    members: &'a [model::ast::Member],
+) {
+    use model::ast::Member;
+    let mut types = Vec::new();
+    for m in members {
+        match m {
+            Member::Fn(f) => out.push(Probe::of_fn(f, generics, preds)),
+            Member::Const { ty, .. } => types.push(ty),
+            Member::Type { value: Some(t), .. } => types.push(t),
+            Member::Type { value: None, .. } => {}
+        }
+    }
+    out.push(Probe::new(generics.to_vec(), preds.to_vec(), types));
+}
+
+/// Every place of the file with types in it.
+fn probes(file: &model::ast::File) -> Vec<Probe<'_>> {
+    use model::ast::{Item, Shape, VariantShape};
+    let mut out = Vec::new();
+    for item in &file.items {
+        match item {
+            Item::Fn(f) => out.push(Probe::of_fn(f, &[], &[])),
+            Item::Type(t) => {
+                let generics = merged(&t.generics, &[]);
+                let mut fields = Vec::new();
+                match &t.shape {
+                    Shape::Fields(fs) | Shape::Union(fs) => fields.extend(fs.iter().map(|f| &f.ty)),
+                    Shape::Tuple(ts) => fields.extend(ts.iter().map(|(_, t)| t)),
+                    Shape::Enum(vs) => {
+                        for v in vs {
+                            match &v.shape {
+                                VariantShape::Tuple(ts) => fields.extend(ts),
+                                VariantShape::Fields(fs) => fields.extend(fs.iter().map(|f| &f.ty)),
+                                VariantShape::Unit => {}
+                            }
+                        }
+                    }
+                    Shape::Unit | Shape::Braces => {}
+                }
+                out.push(Probe::new(generics.clone(), t.preds.clone(), fields));
+                member_probes(&mut out, &generics, &t.preds, &t.members);
+                for imp in &t.impls {
+                    let preds = [&t.preds[..], &imp.preds].concat();
+                    member_probes(&mut out, &merged(&t.generics, &imp.generics), &preds, &imp.members);
+                }
+            }
+            Item::Trait(tr) => member_probes(&mut out, &merged(&tr.generics, &[]), &tr.preds, &tr.members),
+            Item::Impl(imp) => {
+                out.push(Probe::new(imp.generics.clone(), imp.preds.clone(), vec![&imp.self_ty]));
+                member_probes(&mut out, &imp.generics, &imp.preds, &imp.members);
+            }
+            _ => {}
+        }
+    }
+    out.retain(|p| !p.is_empty());
+    out
+}
+
+/// Each type of the file, written in Rust as rustc quotes it and respelled
+/// (spec 12, "Errors"), means the same type where it was: in a signature,
+/// in a `let` at the top of a body, as a field, as a member's or as the
+/// type of an impl. The respelled types are put in functions of the generic
+/// parameters in scope where they were, and compiled.
 fn respelled(file: &model::ast::File) -> Result<(), Failure> {
-    use model::ast::{Body, Item, Stmt};
     let (mut rim, mut rust, mut pairs) = (String::new(), String::new(), Vec::new());
     let mut respell = |t: &model::ast::Type| -> Result<(String, String), Failure> {
         let quoted = model::rust::ty_text(t);
@@ -410,37 +535,31 @@ fn respelled(file: &model::ast::File) -> Result<(), Failure> {
         pairs.push(format!("  {}  is  {quoted}  respelled  {back}", model::rim::ty_text(t)));
         Ok((back, quoted))
     };
-    for (k, item) in file.items.iter().enumerate() {
-        let Item::Fn(f) = item else { continue };
-        let (rim_generics, rim_where) = model::rim::generics_text(&f.generics, &f.preds);
-        let (rust_generics, rust_where) = model::rust::generics_text(&f.generics, &f.preds);
+    for (k, probe) in probes(file).iter().enumerate() {
+        let (rim_generics, rim_where) = model::rim::generics_text(&probe.generics, &probe.preds);
+        let (rust_generics, rust_where) = model::rust::generics_text(&probe.generics, &probe.preds);
         let (mut rim_params, mut rust_params) = (Vec::new(), Vec::new());
-        for (i, p) in f.params.iter().enumerate() {
-            let (back, quoted) = respell(&p.ty)?;
+        for (i, t) in probe.params.iter().enumerate() {
+            let (back, quoted) = respell(t)?;
             rim_params.push(format!("p{i}: {back}"));
             rust_params.push(format!("p{i}: {quoted}"));
         }
         rim.push_str(&format!("fn probe{k}{rim_generics}({})", rim_params.join(", ")));
         rust.push_str(&format!("fn probe{k}{rust_generics}({})", rust_params.join(", ")));
-        if let Some(r) = &f.ret {
+        if let Some(r) = probe.ret {
             let (back, quoted) = respell(r)?;
             rim.push_str(&format!(" -> {back}"));
             rust.push_str(&format!(" -> {quoted}"));
         }
         rim.push_str(&format!("{rim_where}\n"));
         rust.push_str(&format!("{rust_where} {{\n"));
-        if let Body::Block(b) = &f.body {
-            for (i, t) in b.stmts.iter().filter_map(|s| match s {
-                Stmt::Let { ty: Some(t), .. } => Some(t),
-                _ => None,
-            }).enumerate() {
-                let (back, quoted) = respell(t)?;
-                rim.push_str(&format!("  let q{i}: {back}\n"));
-                rust.push_str(&format!("let q{i}: {quoted};\n"));
-            }
+        for (i, t) in probe.lets.iter().enumerate() {
+            let (back, quoted) = respell(t)?;
+            rim.push_str(&format!("  let q{i}: {back}\n"));
+            rust.push_str(&format!("let q{i}: {quoted};\n"));
         }
         rim.push_str("  todo()\n");
-        rust.push_str(if f.ret.is_some() { "todo!()\n}\n" } else { "todo!();\n}\n" });
+        rust.push_str(if probe.ret.is_some() { "todo!()\n}\n" } else { "todo!();\n}\n" });
     }
     if rim.is_empty() {
         return Ok(());
