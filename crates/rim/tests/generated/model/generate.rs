@@ -870,8 +870,7 @@ impl Gen {
         let mut pieces = Vec::new();
         let mut implicit = 0;
         let mut used = vec![false; explicit];
-        let locals: Vec<String> =
-            self.locals().into_iter().filter(|n| !super::rim::RIM_ONLY.contains(&n.as_str()) && !super::rust::RUST_ONLY.contains(&n.as_str())).collect();
+        let locals: Vec<String> = self.locals().into_iter().filter(|n| !super::rim::RIM_ONLY.contains(&n.as_str())).collect();
         for _ in 0..self.r.below(4) + 1 {
             let spec = self.r.pick(SPECS).to_string();
             match self.r.below(8) {
@@ -898,12 +897,6 @@ impl Gen {
                     self.strings -= 1;
                     // `{1}` is the explicit argument 1, as in Rust.
                     let e = if index_like(&e) { Expr::Paren(Box::new(e)) } else { e };
-                    // KNOWN(C20): a number, `true` or a name raw in Rust
-                    // stays in the string.
-                    let known = matches!(&e, Expr::Lit(Lit::Bool(_)))
-                        || matches!(&e, Expr::Lit(Lit::Text(t)) if t.starts_with(|c: char| c.is_ascii_digit()))
-                        || matches!(&e, Expr::Local(n) if super::rust::RUST_ONLY.contains(&n.as_str()));
-                    let e = if known { Expr::Paren(Box::new(e)) } else { e };
                     pieces.push(Piece::Code(e, spec));
                 }
             }

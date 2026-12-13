@@ -243,8 +243,18 @@ fn attr_name(text: &str) -> &str {
     &text[..end]
 }
 
+/// Whether the code in braces stays in the string: the place of an argument
+/// (`{0}`), or a name. A number with a suffix or a prefix is not a name, nor
+/// are `true` and `false`, which Rust would look up as `r#true` and
+/// `r#false`. A name Rust reserves can stay: `{final}` is `r#final`.
 fn is_plain_capture(s: &str) -> bool {
-    s.chars().all(|c| c.is_ascii_digit()) || s.chars().all(|c| c == '_' || c.is_alphanumeric())
+    if s.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    let mut chars = s.chars();
+    chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
+        && chars.all(|c| c == '_' || c.is_alphanumeric())
+        && !matches!(s, "_" | "true" | "false")
 }
 
 /// The length of the character literal that starts at `at`, if one does:

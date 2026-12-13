@@ -1,0 +1,4 @@
+// C20: a number or `true` in braces stayed in the string. A name stays,
+// even one Rust reserves: Rust reads `{final}` as `r#final`.
+fn f(final: i32, gen: bool, self_: u8)
+  println("{300i64} {1_000} {0b1010} {true:?} {final} {gen:?} {self_}")

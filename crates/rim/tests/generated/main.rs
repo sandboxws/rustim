@@ -144,13 +144,20 @@ impl Canonical {
                         used_named[k] = true;
                         named[k].1.clone()
                     } else {
+                        // Rust looks a name up as a raw identifier: `{type}`
+                        // is `r#type`, and `{true}` is `r#true`, no value.
                         let word = arg.chars().all(|c| c.is_alphanumeric() || c == '_')
                             && arg.chars().next().is_some_and(|c| !c.is_ascii_digit());
-                        if !word || syn::parse_str::<syn::Ident>(arg).is_err() || model::rust::RUST_ONLY.contains(&arg) {
+                        if !word || matches!(arg, "_" | "true" | "false" | "Self" | "crate" | "super") {
                             self.problems.push(format!("the string {:?} takes `{arg}` from the scope, which Rust cannot", text.value()));
                             return None;
                         }
-                        let ident = proc_macro2::Ident::new(arg, Span::call_site());
+                        let plain = syn::parse_str::<syn::Ident>(arg).is_ok() && !model::rust::RUST_ONLY.contains(&arg);
+                        let ident = if arg == "self" || plain {
+                            proc_macro2::Ident::new(arg, Span::call_site())
+                        } else {
+                            proc_macro2::Ident::new_raw(arg, Span::call_site())
+                        };
                         syn::Expr::Path(syn::ExprPath { attrs: Vec::new(), qself: None, path: ident.into() })
                     };
                     out.push_str(&format!("{{{}{}}}", resolved.len(), spec.map(|s| format!(":{s}")).unwrap_or_default()));

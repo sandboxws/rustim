@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 20 | 5 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 21 | 4 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 11 | 4 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 7 | 6 | 1 |
-| **All** | **122** | **110** | **12** |
+| **All** | **122** | **111** | **11** |
 
 ## S: wrong without a word, or loses files
 
@@ -497,24 +497,23 @@ and `union Bits` with no body (written `union Bits;`). rustc rejects each
 one, but in Rust spelling and at the generated line, where a Rustim error
 would name the mistake. Low priority.
 
-### C20. Code in braces that looks like a name stays in the string
+### C20. A number or `true` in braces stays in the string
 
-- [ ] open
+- [x] fixed: *Move a number or true in braces out of the format string*
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 
 ```
-let final = 1
-println("{300i64} {1_000} {0b1010} {true:?} {final}")
+println("{300i64} {1_000} {0b1010} {true:?}")
 ```
 
-The string is written to Rust as it is, and rustc refuses each of the five
-placeholders. Spec 9: plain names stay inline, anything else is moved out to
-a positional argument. A number with a suffix, a `_` or a prefix is not a
-name, nor are `true` and `false`; and a name that Rust reserves is
-`r#final` in Rust, which a format string cannot capture. Cause:
-`is_plain_capture` in `emit.rs` (around line 246) takes any run of letters,
-digits and `_`.
+The string is written to Rust as it is, and rustc refuses each of the four
+placeholders: the numbers are no format string's, and `{true}` is looked up
+as a name, `r#true`. Spec 9: plain names stay inline, anything else is
+moved out to a positional argument. A number with a suffix, a `_` or a
+prefix is not a name, nor are `true` and `false`. Cause: `is_plain_capture`
+in `emit.rs` (around line 246) takes any run of letters, digits and `_`. A
+name that Rust reserves may stay: rustc reads `{final}` as `r#final`.
 
 ### C21. After a `::`, the member of a type is read as more of the path
 
