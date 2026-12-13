@@ -7,6 +7,7 @@ use syn::spanned::Spanned;
 use syn::visit::Visit;
 use syn::*;
 
+use super::normalize::attrs_of;
 use super::print::{Printer, R, no};
 
 /// An expression that is written with an indented block.
@@ -47,22 +48,6 @@ pub fn collect_locals(sig: &Signature, body: Option<&Block>, out: &mut HashSet<S
     if let Some(body) = body {
         v.visit_block(body);
     }
-}
-
-pub(super) fn attrs_of(e: &Expr) -> &[Attribute] {
-    macro_rules! attrs {
-        ($($variant:ident),*) => {
-            match e {
-                $(Expr::$variant(x) => &x.attrs,)*
-                _ => &[],
-            }
-        };
-    }
-    attrs!(
-        Array, Assign, Async, Await, Binary, Block, Break, Call, Cast, Closure, Const, Continue, Field, ForLoop,
-        Group, If, Index, Infer, Let, Lit, Loop, Macro, Match, MethodCall, Paren, Path, Range, RawAddr, Reference,
-        Repeat, Return, Struct, Try, TryBlock, Tuple, Unary, Unsafe, While, Yield
-    )
 }
 
 /// Whether a statement that ends in `;` has a value to throw away.

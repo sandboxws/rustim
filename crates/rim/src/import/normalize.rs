@@ -147,6 +147,29 @@ fn write(tokens: TokenStream, out: &mut String, exact: bool) {
 /// Names that Rust allows as identifiers and Rustim reserves.
 pub const RESERVED: &[&str] = &["then", "and", "or", "not", "do"];
 
+/// The attributes written on an expression.
+pub fn attrs_of(e: &Expr) -> &[Attribute] {
+    macro_rules! attrs {
+        ($($variant:ident),*) => {
+            match e {
+                $(Expr::$variant(x) => &x.attrs,)*
+                _ => &[],
+            }
+        };
+    }
+    attrs!(
+        Array, Assign, Async, Await, Binary, Block, Break, Call, Cast, Closure, Const, Continue, Field, ForLoop,
+        Group, If, Index, Infer, Let, Lit, Loop, Macro, Match, MethodCall, Paren, Path, Range, RawAddr, Reference,
+        Repeat, Return, Struct, Try, TryBlock, Tuple, Unary, Unsafe, While, Yield
+    )
+}
+
+/// Whether a line of a doc comment ends in a line break, in Markdown: two
+/// spaces or more after its text.
+pub fn is_hard_break(line: &str) -> bool {
+    line.ends_with("  ") && !line.trim().is_empty()
+}
+
 struct Normalizer;
 
 fn paren(e: &mut Expr) {
@@ -173,7 +196,7 @@ fn stmt_attrs(s: &Stmt) -> &[Attribute] {
     match s {
         Stmt::Local(l) => &l.attrs,
         Stmt::Macro(m) => &m.attrs,
-        Stmt::Expr(e, _) => super::expr::attrs_of(e),
+        Stmt::Expr(e, _) => attrs_of(e),
         Stmt::Item(_) => &[],
     }
 }
@@ -677,7 +700,7 @@ impl VisitMut for Normalizer {
             let value: Vec<String> = text
                 .value()
                 .split('\n')
-                .map(|l| if super::print::is_hard_break(l) { format!("{}  ", l.trim_end()) } else { l.trim_end().to_string() })
+                .map(|l| if is_hard_break(l) { format!("{}  ", l.trim_end()) } else { l.trim_end().to_string() })
                 .collect();
             *text = LitStr::new(&value.join("\n"), text.span());
             return;

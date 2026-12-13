@@ -14,7 +14,7 @@ use super::comments::Comment;
 
 pub type R = std::result::Result<(), String>;
 
-use super::normalize::RESERVED;
+use super::normalize::{RESERVED, is_hard_break};
 
 /// The arguments of an attribute that was written over several lines, on
 /// one: `(\n    any(a, b),\n)` is `(any(a, b))`.
@@ -1266,7 +1266,7 @@ impl<'a> Printer<'a> {
             && sig.generics.where_clause.is_none()
             && let [Stmt::Expr(e, None)] = &body.stmts[..]
             && !super::expr::block_like(e)
-            && super::expr::attrs_of(e).is_empty()
+            && super::normalize::attrs_of(e).is_empty()
             && !self.comments_inside(body.span())
         {
             let mark = self.mark();
@@ -1890,11 +1890,6 @@ fn plain(t: &Type) -> bool {
     }
 }
 
-/// Whether a line of a doc comment ends in a line break, in Markdown: two
-/// spaces or more after its text.
-pub(super) fn is_hard_break(line: &str) -> bool {
-    line.ends_with("  ") && !line.trim().is_empty()
-}
 
 /// A line of a `rust` block, without the spaces at its end, which a `rust`
 /// block does not keep. Those of a doc comment are part of its text, which
