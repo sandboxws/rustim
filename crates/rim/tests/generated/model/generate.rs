@@ -544,12 +544,17 @@ impl Gen {
             // KNOWN(R13): a quote in a string two strings deep is misread.
             4 if self.strings >= 2 => Expr::Lit(Lit::Text(self.r.pick(&STRINGS[..2]).to_string())),
             4 => Expr::Lit(Lit::Text(self.r.pick(STRINGS).to_string())),
-            // KNOWN(R13): quotes and escapes in braces are misread.
-            5 if self.strings >= 2 => Expr::Lit(Lit::Text(self.r.pick(&["'a'", "b'a'"]).to_string())),
-            // KNOWN(C25): an escaped or wide character in braces is skipped
-            // by a fixed width.
-            5 if self.strings >= 1 => Expr::Lit(Lit::Text(self.r.pick(&["'a'", "b'a'", "'{'"]).to_string())),
-            5 => Expr::Lit(Lit::Text(self.r.pick(CHARS).to_string())),
+            5 => {
+                // KNOWN(R13): a quote is misread in a string in braces, and
+                // an escaped one two strings deep.
+                let deep = self.strings;
+                let chars: Vec<&str> = CHARS
+                    .iter()
+                    .copied()
+                    .filter(|c| deep == 0 || !c.contains('"') && (deep == 1 || !c.contains("\\'")))
+                    .collect();
+                Expr::Lit(Lit::Text(self.r.pick(&chars).to_string()))
+            }
             _ => self.value_path(),
         }
     }

@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 19 | 6 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 20 | 5 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 11 | 4 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 7 | 6 | 1 |
-| **All** | **122** | **109** | **13** |
+| **All** | **122** | **110** | **12** |
 
 ## S: wrong without a word, or loses files
 
@@ -581,7 +581,7 @@ not name.
 
 ### C25. A character literal of more than three characters can hide a bracket in the braces of a format string
 
-- [ ] open
+- [x] fixed: *Read whole character literals in the code in braces of a format string*
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 

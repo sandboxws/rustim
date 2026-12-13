@@ -247,32 +247,50 @@ fn is_plain_capture(s: &str) -> bool {
     s.chars().all(|c| c.is_ascii_digit()) || s.chars().all(|c| c == '_' || c.is_alphanumeric())
 }
 
+/// The length of the character literal that starts at `at`, if one does:
+/// `'a'`, `'é'`, `'\n'`, `'\''`, `'\u{1F600}'`. A lifetime or a label is not
+/// one.
+fn char_literal(chars: &[char], at: usize) -> Option<usize> {
+    let mut j = at + 1;
+    match *chars.get(j)? {
+        '\\' if chars.get(j + 1) == Some(&'u') && chars.get(j + 2) == Some(&'{') => {
+            j += chars[j..].iter().position(|&c| c == '}')? + 1;
+        }
+        '\\' if chars.get(j + 1) == Some(&'x') => j += 4,
+        '\\' => j += 2,
+        '\'' => return None,
+        _ => j += 1,
+    }
+    (chars.get(j) == Some(&'\'')).then_some(j + 1 - at)
+}
+
 /// Split the inside of `{expr:spec}` at the first top-level `:`.
 fn split_spec(content: &str) -> (&str, Option<&str>) {
-    let b = content.as_bytes();
+    let chars: Vec<char> = content.chars().collect();
     let mut depth = 0i32;
     let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'\\' => i += 1,
-            b'"' => {
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 1,
+            '"' => {
                 i += 1;
-                while i < b.len() && b[i] != b'"' {
-                    if b[i] == b'\\' {
+                while i < chars.len() && chars[i] != '"' {
+                    if chars[i] == '\\' {
                         i += 1;
                     }
                     i += 1;
                 }
             }
-            b'\'' if b.get(i + 2) == Some(&b'\'') => i += 2,
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth -= 1,
-            b':' if depth == 0 => {
-                if b.get(i + 1) == Some(&b':') {
+            '\'' => i += char_literal(&chars, i).map_or(0, |n| n - 1),
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ':' if depth == 0 => {
+                if chars.get(i + 1) == Some(&':') {
                     i += 2;
                     continue;
                 }
-                return (&content[..i], Some(&content[i + 1..]));
+                let at = chars[..i].iter().map(|c| c.len_utf8()).sum::<usize>();
+                return (&content[..at], Some(&content[at + 1..]));
             }
             _ => {}
         }
@@ -2953,7 +2971,7 @@ impl Emitter {
                                     j += 1;
                                 }
                             }
-                            '\'' if chars.get(j + 2) == Some(&'\'') => j += 2,
+                            '\'' => j += char_literal(&chars, j).map_or(0, |n| n - 1),
                             '(' | '[' | '{' => depth += 1,
                             ')' | ']' => depth -= 1,
                             '}' => {
