@@ -534,7 +534,8 @@ struct User
 Attributes go on items, fields, variants, parameters, match arms and
 statements, and are emitted in the order written. Derives are ordinary
 attributes: `@derive(Debug, Clone)`. As in Rust, put `@derive` above the
-helper attributes of the traits it derives.
+helper attributes of the traits it derives. An attribute that Rust calls
+unsafe is written as in Rust: `@unsafe(no_mangle)`.
 
 Inside an expression, an attribute goes before a field of a struct literal,
 an element of a list or an argument of a call, which are the places where
@@ -1462,7 +1463,7 @@ line        = { attribute [ NEWLINE ] } statement NEWLINE ;
 block       = INDENT line { line } DEDENT ;
 statement   = item | let_declaration | expression ;
 
-attribute      = ( "@" | "@!" ) attribute_path [ "(" TOKENS ")" | "=" expression ] ;
+attribute      = ( "@" | "@!" ) ( attribute_path [ "(" TOKENS ")" | "=" expression ] | "unsafe" "(" TOKENS ")" ) ;
 attribute_path = IDENT { dot IDENT } ;
 ```
 

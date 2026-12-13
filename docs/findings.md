@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 14 | 12 | 2 |
-| **All** | **141** | **137** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 15 | 13 | 2 |
+| **All** | **142** | **138** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1848,3 +1848,20 @@ type name ends the path. Read that way, its own example would be
 `std::f64::consts.PI`, with `PI` a field of a module. The compiler reads a
 primitive name after a module as a module, as `std::f64` is, and the
 example means what it does. The spec now says so.
+
+### E15. The spec's grammar has no place for `@unsafe(no_mangle)`
+
+- [x] fixed: *Give @unsafe(...) a place in the spec's grammar*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+@unsafe(no_mangle)                  // #[unsafe(no_mangle)]
+pub extern "C" fn f1() -> i32 = 1
+```
+
+Rust 2024 asks for `#[unsafe(no_mangle)]`, and the compiler and the
+tree-sitter grammar both take `@unsafe(...)`. The spec did not: an
+attribute's path is made of `IDENT`s, and `unsafe` is a keyword. The
+grammar now has the form, and section 6 says that an unsafe attribute is
+written as in Rust.
