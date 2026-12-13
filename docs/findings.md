@@ -23,11 +23,11 @@ order of importance.
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 15 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
-| [I: rim import](#i-rim-import) | 9 | 9 | 0 |
+| [I: rim import](#i-rim-import) | 10 | 10 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 11 | 9 | 2 |
-| **All** | **130** | **126** | **4** |
+| **All** | **131** | **127** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1358,6 +1358,24 @@ expr` whenever the expression fit on one line, however long the line got.
 `rim fmt` then broke the call at its commas, one argument to a line, where
 the expression would have fit on a line of its own under the signature:
 seven of heck's eight `fmt` methods, and four of strsim's functions.
+
+### I10. `matches!` is compared as two expressions when its pattern reads as one
+
+- [x] fixed: *Read the pattern of matches! as a pattern in the test of the same program*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+matches!(n, 3.. if P {})      // read as `n` and the range `3..(if P {})`
+matches!(n, ..=3 | 7)         // read as `n` and `..=(3 | 7)`
+```
+
+The test of the same program that `rim import` checks each item with
+(`normalize.rs`) reads the arguments of `matches!` as expressions first,
+and as a subject, a pattern and a guard only when that fails. A pattern
+with a guard after it, or an `|` after a range, can be read both ways, and
+the two Rusts of one program were then read differently:
+`matches!(n, 3.. if (P {}))` and `matches!(n, 3.. if P {})`.
 
 ## P: rustc's messages respelled
 

@@ -621,14 +621,38 @@ impl VisitMut for Normalizer {
         // A macro sees tokens, so its arguments are compared as tokens. The
         // standard macros that take expressions are the exception: their
         // arguments are compared as expressions.
-        let std_macro = m.path.get_ident().is_some_and(|name| {
-            let name = name.to_string();
-            name == "matches" || rustim::resolve::BUILTINS.contains(&name.as_str())
-        });
-        if !std_macro {
+        let name = m.path.get_ident().map(|name| name.to_string());
+        let matches = name.as_deref() == Some("matches");
+        if !matches && !name.is_some_and(|name| rustim::resolve::BUILTINS.contains(&name.as_str())) {
             return;
         }
-        if let Ok(mut args) = m.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated) {
+        // `matches!(subject, pattern if guard)`. Its pattern is read as one
+        // even where the tokens would make an expression too: `3.. if P {}`
+        // is not `3..(if P {})`.
+        let matches_form = |input: parse::ParseStream| {
+            let subject: Expr = input.parse()?;
+            input.parse::<Token![,]>()?;
+            let pat = Pat::parse_multi_with_leading_vert(input)?;
+            let guard = if input.peek(Token![if]) {
+                input.parse::<Token![if]>()?;
+                Some(input.parse::<Expr>()?)
+            } else {
+                None
+            };
+            input.parse::<Option<Token![,]>>()?;
+            Ok((subject, pat, guard))
+        };
+        if matches && let Ok((mut subject, mut pat, guard)) = m.parse_body_with(matches_form) {
+            self.visit_expr_mut(&mut subject);
+            self.visit_pat_mut(&mut pat);
+            let mut tokens = quote::quote!(#subject, #pat);
+            if let Some(mut guard) = guard {
+                self.visit_expr_mut(&mut guard);
+                tokens.extend(quote::quote!(if #guard));
+            }
+            m.tokens = tokens;
+            m.delimiter = MacroDelimiter::Paren(Default::default());
+        } else if let Ok(mut args) = m.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated) {
             let mut tokens = TokenStream::new();
             for arg in args.iter_mut() {
                 self.visit_expr_mut(arg);
@@ -647,29 +671,6 @@ impl VisitMut for Normalizer {
             self.visit_expr_mut(&mut value);
             self.visit_expr_mut(&mut count);
             m.tokens = quote::quote!(#value ; #count);
-            m.delimiter = MacroDelimiter::Paren(Default::default());
-        } else if let Ok((mut subject, mut pat, guard)) = m.parse_body_with(|input: parse::ParseStream| {
-            // `matches!(subject, pattern if guard)`.
-            let subject: Expr = input.parse()?;
-            input.parse::<Token![,]>()?;
-            let pat = Pat::parse_multi_with_leading_vert(input)?;
-            let guard = if input.peek(Token![if]) {
-                input.parse::<Token![if]>()?;
-                Some(input.parse::<Expr>()?)
-            } else {
-                None
-            };
-            input.parse::<Option<Token![,]>>()?;
-            Ok((subject, pat, guard))
-        }) {
-            self.visit_expr_mut(&mut subject);
-            self.visit_pat_mut(&mut pat);
-            let mut tokens = quote::quote!(#subject, #pat);
-            if let Some(mut guard) = guard {
-                self.visit_expr_mut(&mut guard);
-                tokens.extend(quote::quote!(if #guard));
-            }
-            m.tokens = tokens;
             m.delimiter = MacroDelimiter::Paren(Default::default());
         }
     }
@@ -770,6 +771,15 @@ mod tests {
         different(&two("v"), &two("v;"));
         // Not when a statement without `#[cfg]` follows.
         same("fn f() -> u32 { #[cfg(a)] { v() } 1 }", "fn f() -> u32 { #[cfg(a)] { v(); } 1 }");
+    }
+
+    #[test]
+    fn the_second_argument_of_matches_is_a_pattern() {
+        // `3.. if P {}` reads as the expression `3..(if P {})` too, and
+        // `..=3 | 7` as `..=(3 | 7)`.
+        same("fn f() -> bool { matches!(n, 3.. if P {}) }", "fn f() -> bool { matches!(n, 3.. if (P {})) }");
+        same("fn f() -> bool { matches!(n, ..=3 | 7) }", "fn f() -> bool { matches!(n, (..=3) | 7) }");
+        different("fn f() -> bool { matches!(n, 3.. if a) }", "fn f() -> bool { matches!(n, 3..) }");
     }
 
     #[test]
