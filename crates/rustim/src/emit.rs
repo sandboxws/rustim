@@ -1789,7 +1789,13 @@ impl Emitter {
                     self.ty(ty);
                     if let Some(d) = default {
                         self.w(" = ");
-                        self.const_arg(d);
+                        // A name stays bare, as Rust writes it there:
+                        // `const N: usize = LIMIT`.
+                        if matches!(d.kind, ExprKind::Ident(_)) {
+                            self.expr(d, Ctx::Value);
+                        } else {
+                            self.const_arg(d);
+                        }
                     }
                 }
             }

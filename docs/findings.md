@@ -23,11 +23,11 @@ order of importance.
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 15 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
-| [I: rim import](#i-rim-import) | 10 | 10 | 0 |
+| [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 12 | 10 | 2 |
-| **All** | **132** | **128** | **4** |
+| **All** | **133** | **129** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1376,6 +1376,25 @@ and as a subject, a pattern and a guard only when that fails. A pattern
 with a guard after it, or an `|` after a range, can be read both ways, and
 the two Rusts of one program were then read differently:
 `matches!(n, 3.. if (P {}))` and `matches!(n, 3.. if P {})`.
+
+### I11. A constant as the default of a const parameter keeps its item in Rust
+
+- [x] fixed: *Write a constant bare as the default of a const parameter*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```rust
+pub struct Ring<const N: usize = LIMIT>;     // kept in a rust block
+pub trait Table<const M: usize = LIMIT> {}   // the same
+```
+
+`rim import` checks each item it writes by compiling it back, and the
+compiler wrote the default in braces: `const N: usize = { LIMIT }`. Rust
+takes that too, and it means the same, but it is not the Rust the item came
+from, so the item was kept as Rust. A.4: the default of a const parameter
+is a literal, a negative literal or a name. Cause: the emitter wrote the
+default as it writes a const generic argument, in braces unless it is a
+literal.
 
 ## P: rustc's messages respelled
 
