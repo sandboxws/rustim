@@ -828,8 +828,9 @@ fn word_bits() -> u32
     32
 ```
 
-A struct literal in the condition of `if`, `while` or `match` is wrapped in
-parentheses for you.
+A struct literal at the head of `if`, `while`, `match` or `for` is wrapped in
+parentheses for you, wherever it stands there: in the body of a closure,
+after `not`, or in the value of a `return` or `break` too.
 
 ## 8. Patterns
 
@@ -885,7 +886,10 @@ let label = f"{name}-{n * 2}"          // format!("{name}-{}", n * 2)
 
 Plain names stay inline (`{name}`, `{name:?}`), anything else is moved out to
 a positional argument. Explicit arguments (`"{} {}", a, b`) still work and
-can be mixed with interpolation. `{{` and `}}` are literal braces.
+can be mixed with interpolation, and digits alone in braces are the place of
+one, as in Rust: `"{1} {0}", a, b`. An `f"..."` string has no explicit
+arguments, and there digits are code: `f"{0}"` is `format!("{}", 0)`. `{{`
+and `}}` are literal braces.
 
 The code inside the braces is ordinary code on one line, and may contain
 string and character literals of its own: `"{lookup("key")} items"`. This
@@ -1733,8 +1737,12 @@ from the left; `not` takes everything that binds tighter than `and`, so
 | `-` `*` `&` `&mut` | prefix |
 | `?` `.name` `.await` `(...)` `[...]` `name!` | postfix |
 
-Three rules that the grammar above does not say:
+Four rules that the grammar above does not say:
 
+- The value of a `let_condition` ends before `and` and `or`, which join the
+  parts of a `let_chain`: `if let Some(x) = a and b` tests `b` too. A value
+  that holds either needs parentheses. It may be a range of such values:
+  `if let r = 0..n and n > 2`.
 - The right side of `|>` is a path or a call of one, and may end in `?` or
   `.await` (section 7, Pipes).
 - An `implicit_field_expression` stands at the start of a call argument,

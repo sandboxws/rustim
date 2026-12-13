@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 9 | 9 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 7 | 6 | 1 |
-| **All** | **122** | **119** | **3** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 7 | 7 | 0 |
+| **All** | **122** | **120** | **2** |
 
 ## S: wrong without a word, or loses files
 
@@ -1470,7 +1470,8 @@ and never ran the test on Windows.
 
 ### E7. The spec leaves three things about format strings and conditions unsaid
 
-- [ ] open
+- [x] fixed: *Say what a number in braces is, where an if-let value ends,
+  and where struct literals are wrapped*
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 
