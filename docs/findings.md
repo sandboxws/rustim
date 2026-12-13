@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 13 | 11 | 2 |
-| **All** | **139** | **135** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 14 | 12 | 2 |
+| **All** | **140** | **136** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1809,3 +1809,19 @@ struct, as it reads one of a constant's name as the constant, but binds the
 name when the type has braces: `let timeval = now()` beside `struct timeval
 { ... }` is a local. The spec now says what the compiler does, and that a
 unit struct with a lowercase name is matched with braces.
+
+### E14. The spec's rule for paths reads its own example `std.f64.consts.PI` wrongly
+
+- [x] fixed: *Say that a primitive name after a module is a module*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+let pi = std.f64.consts.PI.sqrt()   // std::f64::consts::PI.sqrt()
+```
+
+Section 3 says that a primitive name is a type, and that the member after a
+type name ends the path. Read that way, its own example would be
+`std::f64::consts.PI`, with `PI` a field of a module. The compiler reads a
+primitive name after a module as a module, as `std::f64` is, and the
+example means what it does. The spec now says so.

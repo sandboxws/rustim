@@ -148,7 +148,8 @@ left:
 Names are classified by spelling: `Capitalized` and primitive names (`u8`,
 `str`, ...) are types, a single capital letter is a type, `UPPER_SNAKE` names
 of two or more characters are constants, other lowercase names are modules or
-functions.
+functions. After a module, a primitive name is a module, as `f64` is in
+`std.f64.consts.PI`.
 
 What the file itself declares overrides the spelling: a `struct`, `enum`,
 `union`, `trait` or `type` is a type, and a `const` or `static` is a value,
