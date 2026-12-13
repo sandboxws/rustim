@@ -1578,8 +1578,8 @@ qualified_type      = "(" type "as" type ")" dot IDENT ;
 macro_type          = type_no_bounds "!" "{" TOKENS "}" ;
 ```
 
-`T?` binds tighter than `&`, so `&T?` is a reference to an optional, and
-`T ! E` binds loosest. The `(` of a function trait (`Fn(A) -> B`) and the
+`?` applies to everything on its left, `&` included, so `&T?` is an
+optional reference, and `T ! E` binds loosest (section 4). The `(` of a function trait (`Fn(A) -> B`) and the
 `[` of generic arguments touch the name before them.
 
 ### A.6 Patterns

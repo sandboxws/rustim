@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 9 | 9 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 8 | 8 | 0 |
-| **All** | **123** | **121** | **2** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 9 | 9 | 0 |
+| **All** | **124** | **122** | **2** |
 
 ## S: wrong without a word, or loses files
 
@@ -1501,3 +1501,14 @@ match n
 Rust has the pattern (rustc 1.88 compiles it), and the compiler reads it
 and writes it as it is. Appendix A gives a range pattern with no start only
 as `..=X`, and the tree-sitter grammar follows Appendix A.
+
+### E9. Appendix A says `&T?` is a reference to an optional
+
+- [x] fixed: *Say in Appendix A that ? applies to the & on its left*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+Section 4 says that `?` applies to everything on its left: `&Shape?` is
+`Option<&Shape>`. A.5 said the opposite: "`T?` binds tighter than `&`, so
+`&T?` is a reference to an optional". The compiler and the tree-sitter
+grammar read it as section 4 does, and so does the respeller.
