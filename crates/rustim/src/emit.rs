@@ -736,6 +736,18 @@ impl Emitter {
         self.cond_depth -= 1;
     }
 
+    /// Open the parentheses that a `return` or `break` with a value needs in
+    /// a condition, and say whether it did. Rust reads such a value as it
+    /// would anywhere, and would take the condition's block for a struct
+    /// literal: `if return p { 1 }`.
+    fn jump_opens(&mut self, value: &Option<Box<Expr>>) -> bool {
+        let wrap = value.is_some() && self.cond_depth > 0;
+        if wrap {
+            self.w("(");
+        }
+        wrap
+    }
+
     /// The condition of `if` or `while`, which may be a `let` or a chain of
     /// them joined with `&&`.
     fn let_cond(&mut self, e: &Expr) {
@@ -2577,11 +2589,11 @@ impl Emitter {
                         | ExprKind::Await(_)
                 );
                 self.w("!");
-                if !simple {
+                if simple {
+                    self.expr(inner, Ctx::Value);
+                } else {
                     self.w("(");
-                }
-                self.no_cond(|s| s.expr(inner, Ctx::Value));
-                if !simple {
+                    self.no_cond(|s| s.expr(inner, Ctx::Value));
                     self.w(")");
                 }
             }
@@ -2620,7 +2632,7 @@ impl Emitter {
                 self.w(" ");
                 self.w(op);
                 self.w(" ");
-                self.no_cond(|s| s.expr(rhs, Ctx::Value));
+                self.expr(rhs, Ctx::Value);
             }
             ExprKind::Range { lo, hi, inclusive } => {
                 if let Some(lo) = lo {
@@ -2856,7 +2868,13 @@ impl Emitter {
                 let lazy = std::mem::take(&mut self.in_lazy);
                 let hidden = std::mem::take(&mut self.in_hidden_loop);
                 let main = std::mem::take(&mut self.script_main);
-                self.no_cond(|s| s.expr(body, Ctx::Value));
+                // A body that is no block is part of a condition the closure
+                // stands in: `if || (Point { x: 1 }) == p`.
+                if needs_block {
+                    self.no_cond(|s| s.expr(body, Ctx::Value));
+                } else {
+                    self.expr(body, Ctx::Value);
+                }
                 self.in_lazy = lazy;
                 self.in_hidden_loop = hidden;
                 self.script_main = main;
@@ -2867,14 +2885,19 @@ impl Emitter {
             }
             ExprKind::Return(value) => {
                 self.check_lazy("`return`", e.span);
+                let wrap = self.jump_opens(value);
                 self.w(if self.script_main && value.is_none() { "return Ok(())" } else { "return" });
                 if let Some(v) = value {
                     self.w(" ");
                     self.no_cond(|s| s.expr(v, Ctx::Value));
                 }
+                if wrap {
+                    self.w(")");
+                }
             }
             ExprKind::Break { label, value } => {
                 self.check_hidden_loop("break", label, e.span);
+                let wrap = self.jump_opens(value);
                 self.w("break");
                 if let Some(l) = label {
                     self.w(" '");
@@ -2883,6 +2906,9 @@ impl Emitter {
                 if let Some(v) = value {
                     self.w(" ");
                     self.no_cond(|s| s.expr(v, Ctx::Value));
+                }
+                if wrap {
+                    self.w(")");
                 }
             }
             ExprKind::Continue { label } => {

@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 23 | 2 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 24 | 1 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 12 | 3 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 7 | 6 | 1 |
-| **All** | **122** | **114** | **8** |
+| **All** | **122** | **115** | **7** |
 
 ## S: wrong without a word, or loses files
 
@@ -564,7 +564,7 @@ string, so there `{0}` is the code `0`.
 
 ### C24. A struct literal in a closure at the head of `if`, `while`, `match` or `for` is not wrapped
 
-- [ ] open
+- [x] fixed: *Wrap struct literals in closures at the head of a block, and returns and breaks there*
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 
@@ -577,6 +577,12 @@ becomes `if || Point { x: 1, y: 2 } == p {`, where rustc takes the literal's
 condition of `if`, `while` or `match` is wrapped in parentheses for you.
 Outside a closure it is, and at the head of `for` too, which the spec does
 not name.
+
+The fix found more of the kind: the value of a `return` or `break` at such
+a head was not wrapped either, nor the operand of a `not` written without
+parentheses. And rustc reads the value of `return` and `break` without the
+rule that keeps struct literals out of a head, so even `if return p { 1 }`
+takes `p { 1 }` for one: there the whole `return` needs parentheses.
 
 ### C25. A character literal of more than three characters can hide a bracket in the braces of a format string
 

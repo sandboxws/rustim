@@ -442,8 +442,6 @@ impl Gen {
             _ => {
                 let label = if self.r.one_in(3) { Some(self.label()) } else { None };
                 let iter = self.expr(depth - 1);
-                // KNOWN(C24): a struct literal in a closure there is not wrapped.
-                let iter = if matches!(iter, Expr::Closure { .. }) { Expr::Paren(Box::new(iter)) } else { iter };
                 let (pat, names) = self.irrefutable_pat(1);
                 self.scopes.push(names);
                 self.breakables.push(Some(Breakable { label: label.clone(), takes_value: false, is_loop: true }));
@@ -496,9 +494,8 @@ impl Gen {
     }
 
     /// KNOWN(R12): a range is refused at the head of `if`, `while`, `match`.
-    /// KNOWN(C24): a struct literal in a closure there is not wrapped.
     fn head(&mut self, e: Expr) -> Expr {
-        if matches!(e, Expr::Range { .. } | Expr::Closure { .. }) { Expr::Paren(Box::new(e)) } else { e }
+        if matches!(e, Expr::Range { .. }) { Expr::Paren(Box::new(e)) } else { e }
     }
 
     fn cond(&mut self, depth: usize) -> Cond {
