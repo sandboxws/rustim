@@ -279,6 +279,7 @@ fn what_is_not_rustim_is_reported_by_rim() {
         ("fn f(width: u8) -> u8 = 1ewidth\n", "`ewidth` is not a suffix of a number", 1),
         ("@a:b\nfn f() = ()\n", "the names of an attribute's path are joined with `.`", 1),
         ("union Bits\n", "a union needs named fields", 1),
+        ("fn f()\n  mod m\n    test \"inner\"\n      assert(true)\n", "a test cannot be inside a function", 3),
     ] {
         let (msg, at, _) = error(src);
         assert!(msg.contains(message), "{src}: {msg}");

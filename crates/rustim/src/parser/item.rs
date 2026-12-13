@@ -183,6 +183,12 @@ impl Parser {
                 self.static_item("safe ".into())
             }
             "test" if matches!(self.peek_at(1), Tok::Str { .. }) => {
+                // Rust runs the tests of a module, and none of a function's
+                // body, or of a module written in one.
+                if self.body_depth > 0 {
+                    return Err(Diag::new("a test cannot be inside a function", self.span())
+                        .with_help("Rust runs only the tests of a module: write it outside the function"));
+                }
                 self.bump();
                 let Tok::Str { raw, .. } = self.bump().tok else { unreachable!() };
                 // What the string says: `r#"a"#` is named `a`, and

@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 17 | 17 | 0 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 34 | 34 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 17 | 17 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 17 | 15 | 2 |
-| **All** | **148** | **144** | **4** |
+| **All** | **149** | **145** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -308,6 +308,27 @@ in a test means what it means in the test's module, and the compiler puts
 one more `super` in a path that goes past it: in expressions, types,
 patterns and `use`, and in a module written in the test, counted from
 there.
+
+### S18. A test in a module inside a function never runs
+
+- [x] fixed: *Refuse a test inside a function, which Rust would not run*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+fn g()
+  mod inner
+    test "nested"      // a #[test] function in g: rustc says it is never used
+      assert(false)    // and `rim test` passes, having run no test
+```
+
+Appendix A lets a block hold any item, a `test` among them. In a
+function's body the compiler refused one, saying only that it expected the
+end of the line; in a module written in a function it took it, and wrote a
+`#[test]` function that the test harness cannot reach. The test never ran,
+and the run passed. The spec now says that a test belongs to a module
+outside any function, and the compiler refuses one inside a function,
+saying why.
 
 ## C: valid Rustim, Rust that does not compile
 

@@ -571,7 +571,9 @@ test "taking too much fails"
 All `test` blocks of a module are collected, in order, into a child module
 `rim_tests` at its end, under `#[cfg(test)]`, which imports everything from
 its parent: `use super::*`, under `#[allow(unused_imports)]`. `rim test`
-runs them. The attributes and doc comments above a `test` go on its
+runs them. A test belongs to a module outside any function: one in a
+function's body, or in a module written in one, is an error, because Rust
+would not run it. The attributes and doc comments above a `test` go on its
 function, before `#[test]`: `@should_panic`, `@ignore`. A path in a test
 means what it means in the module the test is written in: in a test of
 `m1`, `super.LIMIT` is the `LIMIT` of the parent of `m1`, which Rust
@@ -1482,7 +1484,8 @@ attribute_path = IDENT { dot IDENT } ;
 ```
 
 At the top of a file a statement is an item, except in a single-file
-program (section 12). `@!` is an attribute of what it is in.
+program (section 12). In a block, a statement is not a `test_item`
+(section 6). `@!` is an attribute of what it is in.
 
 ### A.4 Items
 
