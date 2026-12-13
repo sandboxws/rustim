@@ -489,7 +489,7 @@ fn probes(file: &model::ast::File) -> Vec<Probe<'_>> {
 
 /// The places with types in them of some items, those of modules too.
 fn item_probes<'a>(items: &'a [model::ast::Item], out: &mut Vec<Probe<'a>>) {
-    use model::ast::{Item, Shape, VariantShape};
+    use model::ast::{ForeignKind, Item, Shape, VariantShape};
     for item in items {
         match item {
             Item::Fn(f) => out.push(Probe::of_fn(f, &[], &[])),
@@ -525,7 +525,18 @@ fn item_probes<'a>(items: &'a [model::ast::Item], out: &mut Vec<Probe<'a>>) {
             Item::Value(v) => out.push(Probe::new(Vec::new(), Vec::new(), vec![&v.ty])),
             Item::Alias(a) => out.push(Probe::new(merged(&a.generics, &[]), a.preds.clone(), vec![&a.ty])),
             Item::Mod(m) => item_probes(&m.items, out),
-            Item::Use(_) | Item::Fixed { .. } => {}
+            Item::Extern(b) => {
+                for f in &b.items {
+                    match &f.kind {
+                        ForeignKind::Fn { params, ret, .. } => {
+                            let tys = params.iter().map(|(_, t)| t).chain(ret);
+                            out.push(Probe::new(Vec::new(), Vec::new(), tys.collect()));
+                        }
+                        ForeignKind::Static { ty, .. } => out.push(Probe::new(Vec::new(), Vec::new(), vec![ty])),
+                    }
+                }
+            }
+            Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } | Item::Fixed { .. } => {}
         }
     }
 }
@@ -589,9 +600,12 @@ fn check_case(case: &Case) -> Result<(), Failure> {
     respelled(&case.file)
 }
 
-/// Rust laid out for a person to read, if it parses.
+/// Rust laid out for a person to read, if it parses and prettyplease
+/// knows it all: it panics on what syn keeps as tokens, such as `safe fn`
+/// in an `extern` block.
 fn pretty(rust: &str) -> String {
-    syn::parse_file(rust).map(|f| prettyplease::unparse(&f)).unwrap_or_else(|_| rust.to_string())
+    let Ok(file) = syn::parse_file(rust) else { return rust.to_string() };
+    panic::catch_unwind(AssertUnwindSafe(|| prettyplease::unparse(&file))).unwrap_or_else(|_| rust.to_string())
 }
 
 /// Shrink a failing case, write it out, and say what it is.

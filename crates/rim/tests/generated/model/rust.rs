@@ -88,14 +88,79 @@ impl Printer {
         self.out.push_str(s);
     }
 
+    /// Attributes, each on a line of its own, which a doc comment needs.
+    fn attrs(&mut self, attrs: &[Attr]) {
+        for a in attrs {
+            self.w(a.rust);
+            self.w("\n");
+        }
+    }
+
     fn item(&mut self, item: &Item) {
         match item {
             Item::Fixed { rust, .. } => self.w(rust),
+            Item::Inner(a) => {
+                self.w(a.rust);
+                self.w("\n");
+            }
+            Item::Extern(b) => {
+                self.attrs(&b.attrs);
+                if b.is_unsafe {
+                    self.w("unsafe ");
+                }
+                self.w(b.abi);
+                self.w(" { ");
+                for f in &b.items {
+                    self.attrs(&f.attrs);
+                    self.public(f.public);
+                    if let Some(s) = f.safety {
+                        self.w(s);
+                        self.w(" ");
+                    }
+                    match &f.kind {
+                        ForeignKind::Fn { params, variadic, ret } => {
+                            self.w(&format!("fn {}(", ident(&f.name)));
+                            for (i, (n, t)) in params.iter().enumerate() {
+                                if i > 0 {
+                                    self.w(", ");
+                                }
+                                self.w(&format!("{n}: "));
+                                self.ty(t);
+                            }
+                            if *variadic {
+                                self.w(", ...");
+                            }
+                            self.w(")");
+                            if let Some(r) = ret {
+                                self.w(" -> ");
+                                self.ty(r);
+                            }
+                        }
+                        ForeignKind::Static { mutable, ty } => {
+                            self.w(if *mutable { "static mut " } else { "static " });
+                            self.w(&ident(&f.name));
+                            self.w(": ");
+                            self.ty(ty);
+                        }
+                    }
+                    self.w("; ");
+                }
+                self.w("}\n");
+            }
+            Item::ExternCrate { public, name, rename } => {
+                self.public(*public);
+                self.w(&format!("extern crate {name}"));
+                if let Some(r) = rename {
+                    self.w(&format!(" as {r}"));
+                }
+                self.w(";\n");
+            }
             Item::Fn(f) => self.func(f),
             Item::Type(t) => self.type_def(t),
             Item::Trait(t) => self.trait_def(t),
             Item::Impl(i) => self.impl_def(i),
             Item::Value(v) => {
+                self.attrs(&v.attrs);
                 self.public(v.public);
                 self.w(&format!("{} {}: ", v.keyword, v.name));
                 self.ty(&v.ty);
@@ -105,10 +170,12 @@ impl Printer {
             }
             // A module with nothing in it is in a file of its own.
             Item::Mod(m) if m.items.is_empty() => {
+                self.attrs(&m.attrs);
                 self.public(m.public);
                 self.w(&format!("mod {};", m.name));
             }
             Item::Mod(m) => {
+                self.attrs(&m.attrs);
                 self.public(m.public);
                 self.w(&format!("mod {} {{ ", m.name));
                 for i in &m.items {
@@ -118,6 +185,7 @@ impl Printer {
                 self.w("}");
             }
             Item::Use(u) => {
+                self.attrs(&u.attrs);
                 self.public(u.public);
                 self.w("use ");
                 self.use_tree(&u.tree);
@@ -126,6 +194,7 @@ impl Printer {
             // A type alias has its `where` clause before the `=` in Rust,
             // wherever the Rustim has it (spec 6).
             Item::Alias(a) => {
+                self.attrs(&a.attrs);
                 self.public(a.public);
                 self.w(&format!("type {}", a.name));
                 self.generics(&a.generics);
@@ -177,6 +246,7 @@ impl Printer {
     }
 
     fn field(&mut self, f: &Field) {
+        self.attrs(&f.attrs);
         self.public(f.public);
         self.w(&ident(&f.name));
         self.w(": ");
@@ -230,6 +300,7 @@ impl Printer {
     /// the type without their defaults and its `where` clause, and its
     /// `cfg` (spec 6).
     fn type_def(&mut self, t: &TypeDef) {
+        self.attrs(&t.docs);
         for a in t.attrs.iter().chain(&t.cfg) {
             self.attr(a);
         }
@@ -269,6 +340,7 @@ impl Printer {
                 self.preds(&t.preds);
                 self.w(" { ");
                 for v in vs {
+                    self.attrs(&v.attrs);
                     self.w(&v.name);
                     match &v.shape {
                         VariantShape::Unit => {}
@@ -335,6 +407,7 @@ impl Printer {
     }
 
     fn trait_def(&mut self, t: &TraitDef) {
+        self.attrs(&t.attrs);
         self.public(t.public);
         if t.is_unsafe {
             self.w("unsafe ");
@@ -350,6 +423,7 @@ impl Printer {
     }
 
     fn impl_def(&mut self, i: &ImplDef) {
+        self.attrs(&i.attrs);
         if i.is_unsafe {
             self.w("unsafe ");
         }
@@ -380,6 +454,7 @@ impl Printer {
     }
 
     fn func(&mut self, f: &Func) {
+        self.attrs(&f.attrs);
         self.public(f.public);
         let q = &f.quals;
         for (on, word) in [(q.is_const, "const "), (q.is_async, "async "), (q.is_unsafe, "unsafe ")] {
@@ -401,6 +476,7 @@ impl Printer {
             if i > 0 || f.receiver.is_some() {
                 self.w(", ");
             }
+            self.attrs(&p.attrs);
             self.pat(&p.pat);
             self.w(": ");
             self.ty(&p.ty);
@@ -816,7 +892,8 @@ impl Printer {
         for (i, s) in b.stmts.iter().enumerate() {
             let last = i + 1 == n;
             match s {
-                Stmt::Let { pat, ty, init, els } => {
+                Stmt::Let { attrs, pat, ty, init, els } => {
+                    self.attrs(attrs);
                     self.w("let ");
                     self.pat(pat);
                     if let Some(t) = ty {
@@ -987,6 +1064,7 @@ impl Printer {
         self.sub(x);
         self.w(" { ");
         for arm in arms {
+            self.attrs(&arm.attrs);
             self.pat(&arm.pat);
             if let Some(g) = &arm.guard {
                 self.w(" if ");
@@ -1027,7 +1105,36 @@ impl Printer {
             if i > 0 {
                 self.w(", ");
             }
-            self.sub(a);
+            self.element(a);
+        }
+    }
+
+    /// An element of a list or a tuple, or an argument, with what comes
+    /// before it: an attribute belongs to all of it, in parentheses where
+    /// Rust would give it to the first operand alone.
+    fn element(&mut self, e: &Expr) {
+        match e {
+            Expr::Attributed(a, x) => {
+                self.w(a.rust);
+                self.w(" ");
+                match &**x {
+                    Expr::Attributed(..) => self.element(x),
+                    // Parentheses that hold an attribute stay, to `normalize`
+                    // too; those written there are as good as any.
+                    Expr::Paren(x) => {
+                        self.w("(");
+                        self.value(x, true);
+                        self.w(")");
+                    }
+                    x if one_term(x) => self.value(x, true),
+                    x => {
+                        self.w("(");
+                        self.value(x, true);
+                        self.w(")");
+                    }
+                }
+            }
+            _ => self.sub(e),
         }
     }
 
@@ -1079,6 +1186,7 @@ impl Printer {
 
     fn expr(&mut self, e: &Expr) {
         match e {
+            Expr::Attributed(..) => self.element(e),
             Expr::Lit(l) => self.lit(l),
             Expr::Local(n) => self.w(&ident(n)),
             Expr::Path(segs) => {
@@ -1236,9 +1344,13 @@ impl Printer {
             Expr::Struct { path, fields, base } => {
                 self.path(path);
                 self.w(" { ");
-                for (i, (name, value)) in fields.iter().enumerate() {
+                for (i, FieldInit { attr, name, value }) in fields.iter().enumerate() {
                     if i > 0 {
                         self.w(", ");
+                    }
+                    if let Some(a) = attr {
+                        self.w(a.rust);
+                        self.w(" ");
                     }
                     self.w(&ident(name));
                     if let Some(v) = value {

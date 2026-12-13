@@ -63,6 +63,7 @@ pub fn binop(op: BinOp) -> &'static str {
 
 fn prec(e: &Expr) -> u8 {
     match e {
+        Expr::Attributed(_, x) => prec(x),
         Expr::Assign(..) | Expr::Compound(..) => ASSIGN,
         Expr::Closure { .. } | Expr::ClosureBlock { .. } | Expr::Return(_) | Expr::Break { .. } | Expr::Continue(_) => {
             CLOSURE
@@ -78,6 +79,9 @@ fn prec(e: &Expr) -> u8 {
 
 /// Whether an expression takes in what follows it on its line.
 fn right_open(e: &Expr) -> bool {
+    if let Expr::Attributed(_, x) = e {
+        return right_open(x);
+    }
     matches!(
         e,
         Expr::Closure { .. }
@@ -93,6 +97,7 @@ fn right_open(e: &Expr) -> bool {
 /// An expression written with an indented block, which ends its line.
 pub fn block_form(e: &Expr) -> bool {
     match e {
+        Expr::Attributed(_, x) => block_form(x),
         Expr::If(..)
         | Expr::Match(..)
         | Expr::While { .. }
@@ -256,6 +261,13 @@ fn declared_values(items: &[Item], out: &mut Vec<String>) {
         match item {
             Item::Value(v) if v.name != "_" => out.push(v.name.clone()),
             Item::Mod(m) => declared_values(&m.items, out),
+            Item::Extern(b) => {
+                for f in &b.items {
+                    if let ForeignKind::Static { .. } = f.kind {
+                        out.push(f.name.clone());
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -320,15 +332,88 @@ impl Printer {
         self.item_in(item, 0);
     }
 
+    /// Attributes, after the indentation of the line of what they belong
+    /// to: each on a line of its own, then those on its line.
+    fn attrs(&mut self, attrs: &[Attr], indent: usize) {
+        for a in attrs {
+            self.w(a.rim);
+            if a.on_line {
+                self.w(" ");
+            } else {
+                self.w("\n");
+                self.indent(indent);
+            }
+        }
+    }
+
     /// An item whose first line is indented by `indent`, already written.
     fn item_in(&mut self, item: &Item, indent: usize) {
         match item {
             Item::Fixed { rim, .. } => self.w(rim),
+            Item::Inner(a) => {
+                self.w(a.rim);
+                self.w("\n");
+            }
+            Item::Extern(b) => {
+                self.attrs(&b.attrs, indent);
+                if b.is_unsafe {
+                    self.w("unsafe ");
+                }
+                self.w(b.abi);
+                self.w("\n");
+                for f in &b.items {
+                    self.indent(indent + 2);
+                    self.attrs(&f.attrs, indent + 2);
+                    self.public(f.public);
+                    if let Some(s) = f.safety {
+                        self.w(s);
+                        self.w(" ");
+                    }
+                    match &f.kind {
+                        ForeignKind::Fn { params, variadic, ret } => {
+                            self.w("fn ");
+                            self.name(&f.name);
+                            self.w("(");
+                            for (i, (n, t)) in params.iter().enumerate() {
+                                if i > 0 {
+                                    self.w(", ");
+                                }
+                                self.w(&format!("{n}: "));
+                                self.ty(t, TyCtx::Top);
+                            }
+                            if *variadic {
+                                self.w(", ...");
+                            }
+                            self.w(")");
+                            if let Some(r) = ret {
+                                self.w(" -> ");
+                                self.ty(r, TyCtx::Top);
+                            }
+                        }
+                        ForeignKind::Static { mutable, ty } => {
+                            self.w(if *mutable { "static mut " } else { "static " });
+                            self.name(&f.name);
+                            self.w(": ");
+                            self.ty(ty, TyCtx::Top);
+                        }
+                    }
+                    self.w("\n");
+                }
+            }
+            Item::ExternCrate { public, name, rename } => {
+                self.public(*public);
+                self.w(&format!("extern crate {name}"));
+                if let Some(r) = rename {
+                    self.w(&format!(" as {r}"));
+                }
+                self.w("\n");
+            }
             Item::Fn(f) => self.func(f, indent),
             Item::Type(t) => self.type_def(t),
             Item::Trait(t) => self.trait_def(t),
             Item::Impl(i) => self.impl_def(i),
             Item::Value(v) => {
+                self.attrs(&v.attrs, indent);
                 self.public(v.public);
                 self.w(&format!("{} {}: ", v.keyword, v.name));
                 self.ty(&v.ty, TyCtx::Top);
@@ -336,6 +421,7 @@ impl Printer {
                 self.tail(&v.value, indent);
             }
             Item::Mod(m) => {
+                self.attrs(&m.attrs, indent);
                 self.public(m.public);
                 self.w(&format!("mod {}\n", m.name));
                 for i in &m.items {
@@ -344,12 +430,14 @@ impl Printer {
                 }
             }
             Item::Use(u) => {
+                self.attrs(&u.attrs, indent);
                 self.public(u.public);
                 self.w("use ");
                 self.use_tree(&u.tree);
                 self.w("\n");
             }
             Item::Alias(a) => {
+                self.attrs(&a.attrs, indent);
                 self.public(a.public);
                 self.w(&format!("type {}", a.name));
                 self.generics(&a.generics);
@@ -402,6 +490,7 @@ impl Printer {
     /// A function whose first line is at `indent`, where the caller has
     /// put the cursor.
     fn func(&mut self, f: &Func, indent: usize) {
+        self.attrs(&f.attrs, indent);
         self.public(f.public);
         self.quals(&f.quals);
         self.w("fn ");
@@ -415,6 +504,7 @@ impl Printer {
             if i > 0 || f.receiver.is_some() {
                 self.w(", ");
             }
+            self.attrs(&p.attrs, 0);
             self.pat(&p.pat);
             self.w(": ");
             self.ty(&p.ty, TyCtx::Top);
@@ -493,6 +583,7 @@ impl Printer {
     /// A struct, an enum or a union, its body in the order of spec 6:
     /// fields or variants, functions and constants, nested impls.
     fn type_def(&mut self, t: &TypeDef) {
+        self.attrs(&t.docs, 0);
         for a in t.attrs.iter().chain(&t.cfg) {
             self.w(a);
             self.w("\n");
@@ -526,6 +617,7 @@ impl Printer {
             Shape::Fields(fs) | Shape::Union(fs) => {
                 for f in fs {
                     self.indent(2);
+                    self.attrs(&f.attrs, 2);
                     self.field(f);
                     self.w("\n");
                     lines += 1;
@@ -534,6 +626,7 @@ impl Printer {
             Shape::Enum(vs) => {
                 for v in vs {
                     self.indent(2);
+                    self.attrs(&v.attrs, 2);
                     self.w(&v.name);
                     match &v.shape {
                         VariantShape::Unit => {}
@@ -542,12 +635,26 @@ impl Printer {
                             self.types(ts);
                             self.w(")");
                         }
+                        // A field with a line of its own above it, a doc
+                        // comment, puts each field on a line (spec 6).
+                        VariantShape::Fields(fs) if fs.iter().any(|f| f.attrs.iter().any(|a| !a.on_line)) => {
+                            self.w(" {\n");
+                            for (i, f) in fs.iter().enumerate() {
+                                self.indent(4);
+                                self.attrs(&f.attrs, 4);
+                                self.field(f);
+                                self.w(if i + 1 < fs.len() { ",\n" } else { "\n" });
+                            }
+                            self.indent(2);
+                            self.w("}");
+                        }
                         VariantShape::Fields(fs) => {
                             self.w(" { ");
                             for (i, f) in fs.iter().enumerate() {
                                 if i > 0 {
                                     self.w(", ");
                                 }
+                                self.attrs(&f.attrs, 0);
                                 self.field(f);
                             }
                             self.w(if fs.is_empty() { "}" } else { " }" });
@@ -594,6 +701,7 @@ impl Printer {
     }
 
     fn trait_def(&mut self, t: &TraitDef) {
+        self.attrs(&t.attrs, 0);
         self.public(t.public);
         if t.is_unsafe {
             self.w("unsafe ");
@@ -612,6 +720,7 @@ impl Printer {
     }
 
     fn impl_def(&mut self, i: &ImplDef) {
+        self.attrs(&i.attrs, 0);
         if i.is_unsafe {
             self.w("unsafe ");
         }
@@ -639,7 +748,8 @@ impl Printer {
     fn stmt(&mut self, s: &Stmt, indent: usize) {
         self.indent(indent);
         match s {
-            Stmt::Let { pat, ty, init, els } => {
+            Stmt::Let { attrs, pat, ty, init, els } => {
+                self.attrs(attrs, indent);
                 self.w("let ");
                 self.pat(pat);
                 if let Some(t) = ty {
@@ -713,6 +823,7 @@ impl Printer {
                 self.w("\n");
                 for arm in arms {
                     self.indent(indent + 2);
+                    self.attrs(&arm.attrs, indent + 2);
                     self.pat(&arm.pat);
                     if let Some(g) = &arm.guard {
                         self.w(" if ");
@@ -966,6 +1077,11 @@ impl Printer {
                 self.expr(inner, FREE);
                 self.w(")");
             }
+            Expr::Attributed(a, x) => {
+                self.w(a.rim);
+                self.w(" ");
+                self.expr(x, ctx);
+            }
             Expr::Unary(op, x) => {
                 let (text, min) = match op {
                     UnOp::Neg => ("-", PREFIX),
@@ -1086,9 +1202,13 @@ impl Printer {
             Expr::Struct { path, fields, base } => {
                 self.dotted(path);
                 self.w(" { ");
-                for (i, (name, value)) in fields.iter().enumerate() {
+                for (i, FieldInit { attr, name, value }) in fields.iter().enumerate() {
                     if i > 0 {
                         self.w(", ");
+                    }
+                    if let Some(a) = attr {
+                        self.w(a.rim);
+                        self.w(" ");
                     }
                     match value {
                         Some(v) => {

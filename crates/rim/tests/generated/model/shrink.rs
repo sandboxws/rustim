@@ -80,12 +80,30 @@ impl Edit {
                 Item::Value(v) => v.name == "_" || unused(&v.name),
                 Item::Alias(a) => unused(&a.name),
                 Item::Mod(m) => unused(&m.name),
-                Item::Use(_) => true,
+                Item::Extern(b) => b.items.iter().all(|d| unused(&d.name)),
+                Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } => true,
             };
             if removable {
                 let mut smaller = f.clone();
                 smaller.items.remove(i);
                 options.push(smaller);
+            }
+            if let Some(bare) = without_attrs(&f.items[i]) {
+                let mut smaller = f.clone();
+                smaller.items[i] = bare;
+                options.push(smaller);
+            }
+        }
+        // A declaration of an `extern` block that the rest does not use.
+        for (i, item) in f.items.iter().enumerate() {
+            let Item::Extern(b) = item else { continue };
+            for j in (0..b.items.len()).filter(|_| b.items.len() > 1) {
+                let mut smaller = f.clone();
+                let Item::Extern(left) = &mut smaller.items[i] else { unreachable!() };
+                let taken = left.items.remove(j);
+                if !mentions(&super::rim::file(&smaller).text, &taken.name) {
+                    options.push(smaller);
+                }
             }
         }
         // An item of a module, at any depth, on the same terms.
@@ -95,6 +113,7 @@ impl Edit {
             let removable = match &taken {
                 Item::Value(v) => v.name == "_" || unused(&v.name),
                 Item::Mod(m) => unused(&m.name),
+                Item::Extern(b) => b.items.iter().all(|d| unused(&d.name)),
                 _ => true,
             };
             if removable {
@@ -123,7 +142,8 @@ impl Edit {
                     self.ty(&mut a.ty);
                 }
                 Item::Mod(m) => self.mod_items(&mut m.items),
-                Item::Use(_) | Item::Fixed { .. } => {}
+                Item::Extern(b) => self.extern_block(b),
+                Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } | Item::Fixed { .. } => {}
             }
             if self.made {
                 return;
@@ -134,6 +154,12 @@ impl Edit {
     /// The items of a module, each made smaller; `file` takes them out.
     fn mod_items(&mut self, items: &mut [Item]) {
         for item in items {
+            if let Some(bare) = without_attrs(item)
+                && let Some(bare) = self.pick(vec![bare])
+            {
+                *item = bare;
+                return;
+            }
             match item {
                 Item::Fn(f) => self.func(f),
                 Item::Value(v) => {
@@ -141,10 +167,26 @@ impl Edit {
                     self.expr(&mut v.value);
                 }
                 Item::Mod(m) => self.mod_items(&mut m.items),
+                Item::Extern(b) => self.extern_block(b),
                 _ => {}
             }
             if self.made {
                 return;
+            }
+        }
+    }
+
+    /// The types of what an `extern` block declares, each made smaller.
+    fn extern_block(&mut self, b: &mut ExternBlock) {
+        for d in &mut b.items {
+            match &mut d.kind {
+                ForeignKind::Fn { params, ret, .. } => {
+                    params.iter_mut().for_each(|(_, t)| self.ty(t));
+                    if let Some(r) = ret {
+                        self.ty(r);
+                    }
+                }
+                ForeignKind::Static { ty, .. } => self.ty(ty),
             }
         }
     }
@@ -177,11 +219,33 @@ impl Edit {
         for ps in Self::smaller(&t.preds, 0) {
             options.push(with(&|c| c.preds = ps.clone()));
         }
-        if !t.attrs.is_empty() || t.cfg.is_some() || t.public.is_some() {
+        if !t.attrs.is_empty() || t.cfg.is_some() || t.public.is_some() || !t.docs.is_empty() {
             options.push(with(&|c| {
+                c.docs.clear();
                 c.attrs.clear();
                 c.cfg = None;
                 c.public = None;
+            }));
+        }
+        let part_attrs = match &t.shape {
+            Shape::Fields(fs) | Shape::Union(fs) => fs.iter().any(|f| !f.attrs.is_empty()),
+            Shape::Enum(vs) => vs.iter().any(|v| {
+                !v.attrs.is_empty() || matches!(&v.shape, VariantShape::Fields(fs) if fs.iter().any(|f| !f.attrs.is_empty()))
+            }),
+            _ => false,
+        };
+        if part_attrs {
+            options.push(with(&|c| match &mut c.shape {
+                Shape::Fields(fs) | Shape::Union(fs) => fs.iter_mut().for_each(|f| f.attrs.clear()),
+                Shape::Enum(vs) => {
+                    for v in vs {
+                        v.attrs.clear();
+                        if let VariantShape::Fields(fs) = &mut v.shape {
+                            fs.iter_mut().for_each(|f| f.attrs.clear());
+                        }
+                    }
+                }
+                _ => {}
             }));
         }
         match &t.shape {
@@ -207,7 +271,7 @@ impl Edit {
                 for (i, v) in vs.iter().enumerate() {
                     if !matches!(v.shape, VariantShape::Unit) || v.value.is_some() {
                         let mut vs = vs.clone();
-                        vs[i] = Variant { name: v.name.clone(), shape: VariantShape::Unit, value: None };
+                        vs[i] = Variant { attrs: v.attrs.clone(), name: v.name.clone(), shape: VariantShape::Unit, value: None };
                         options.push(with(&|c| c.shape = Shape::Enum(vs.clone())));
                     }
                 }
@@ -366,6 +430,14 @@ impl Edit {
         if f.public.is_some() {
             options.push(Func { public: None, ..f.clone() });
         }
+        if !f.attrs.is_empty() {
+            options.push(Func { attrs: Vec::new(), ..f.clone() });
+        }
+        if f.params.iter().any(|p| !p.attrs.is_empty()) {
+            let mut g = f.clone();
+            g.params.iter_mut().for_each(|p| p.attrs.clear());
+            options.push(g);
+        }
         for i in 0..f.params.len() {
             let mut g = f.clone();
             g.params.remove(i);
@@ -422,12 +494,18 @@ impl Edit {
     fn stmt(&mut self, s: &mut Stmt) {
         let mut options = Vec::new();
         match &*s {
-            Stmt::Let { pat, ty, init, els } => {
+            Stmt::Let { attrs, pat, ty, init, els } => {
+                let attrs = attrs.clone();
+                if !attrs.is_empty() {
+                    let (pat, ty, init, els) = (pat.clone(), ty.clone(), init.clone(), els.clone());
+                    options.push(Stmt::Let { attrs: Vec::new(), pat, ty, init, els });
+                }
                 if ty.is_some() {
-                    options.push(Stmt::Let { pat: pat.clone(), ty: None, init: init.clone(), els: els.clone() });
+                    let (pat, init, els) = (pat.clone(), init.clone(), els.clone());
+                    options.push(Stmt::Let { attrs: attrs.clone(), pat, ty: None, init, els });
                 }
                 if els.is_some() {
-                    options.push(Stmt::Let { pat: pat.clone(), ty: ty.clone(), init: init.clone(), els: None });
+                    options.push(Stmt::Let { attrs, pat: pat.clone(), ty: ty.clone(), init: init.clone(), els: None });
                 }
                 if let Some(e) = init {
                     options.push(Stmt::Expr(e.clone()));
@@ -441,7 +519,7 @@ impl Edit {
             return;
         }
         match s {
-            Stmt::Let { pat, ty, init, els } => {
+            Stmt::Let { pat, ty, init, els, .. } => {
                 self.pat(pat);
                 if let Some(t) = ty {
                     self.ty(t);
@@ -548,6 +626,12 @@ impl Edit {
                 }
             }
             Expr::Match(x, arms) => {
+                if arms.iter().any(|a| !a.attrs.is_empty())
+                    && self.pick(vec![()]).is_some()
+                {
+                    arms.iter_mut().for_each(|a| a.attrs.clear());
+                    return;
+                }
                 self.expr(x);
                 for arm in arms {
                     self.pat(&mut arm.pat);
@@ -576,8 +660,12 @@ impl Edit {
                 }
             }
             Expr::Struct { fields, base, .. } => {
-                for (_, v) in fields {
-                    if let Some(v) = v {
+                if fields.iter().any(|f| f.attr.is_some()) && self.pick(vec![()]).is_some() {
+                    fields.iter_mut().for_each(|f| f.attr = None);
+                    return;
+                }
+                for f in fields {
+                    if let Some(v) = &mut f.value {
                         self.expr(v);
                     }
                 }
@@ -590,6 +678,7 @@ impl Edit {
                     self.expr(x);
                 }
             }
+            Expr::Attributed(_, x) => self.expr(x),
             Expr::FString(f) | Expr::FormatCall(_, f) => {
                 for a in &mut f.args {
                     self.expr(a);
@@ -976,8 +1065,9 @@ fn replacements(e: &Expr) -> Vec<Expr> {
                 out.push(Expr::Return(None));
             }
         }
+        Expr::Attributed(_, x) => out.push((**x).clone()),
         Expr::Struct { path, fields, base } => {
-            out.extend(fields.iter().filter_map(|(_, v)| v.clone()));
+            out.extend(fields.iter().filter_map(|f| f.value.clone()));
             if let Some(b) = base {
                 out.push((**b).clone());
                 out.push(Expr::Struct { path: path.clone(), fields: fields.clone(), base: None });
@@ -1217,6 +1307,33 @@ fn mentions(text: &str, word: &str) -> bool {
     })
 }
 
+/// The item without its attributes and doc comments, if it has any.
+fn without_attrs(item: &Item) -> Option<Item> {
+    let mut bare = item.clone();
+    if let Item::Extern(b) = &mut bare {
+        let had = !b.attrs.is_empty() || b.items.iter().any(|d| !d.attrs.is_empty());
+        b.attrs.clear();
+        b.items.iter_mut().for_each(|d| d.attrs.clear());
+        return had.then_some(bare);
+    }
+    let attrs = match &mut bare {
+        Item::Fn(f) => &mut f.attrs,
+        Item::Value(v) => &mut v.attrs,
+        Item::Alias(a) => &mut a.attrs,
+        Item::Mod(m) => &mut m.attrs,
+        Item::Use(u) => &mut u.attrs,
+        Item::Trait(t) => &mut t.attrs,
+        Item::Impl(i) => &mut i.attrs,
+        Item::Type(t) => &mut t.docs,
+        Item::Extern(_) | Item::ExternCrate { .. } | Item::Inner(_) | Item::Fixed { .. } => return None,
+    };
+    if attrs.is_empty() {
+        return None;
+    }
+    attrs.clear();
+    Some(bare)
+}
+
 /// Each way to take one item out of a module, at any depth: the items of
 /// the file left, and the item taken.
 fn mod_removals(items: &[Item]) -> Vec<(Vec<Item>, Item)> {
@@ -1256,7 +1373,16 @@ pub fn valid(file: &File) -> bool {
         .collect();
     let mut imports = Vec::new();
     taken_over(&file.items, &mut imports);
-    let mut v = Validator { scopes: Vec::new(), breakables: Vec::new(), lifetimes: Vec::new(), types, imports, ok: true };
+    let mut v = Validator {
+        scopes: Vec::new(),
+        breakables: Vec::new(),
+        lifetimes: Vec::new(),
+        types,
+        imports,
+        fn_body: false,
+        ok: true,
+    };
+    v.leading_inner(file.items.iter().map(|i| matches!(i, Item::Inner(_))));
     for item in &file.items {
         v.lifetimes.clear();
         v.item(item);
@@ -1272,6 +1398,13 @@ fn taken_over(items: &[Item], out: &mut Vec<String>) {
             Item::Fn(f) if TAKEN_OVER.contains(&f.name.as_str()) => out.push(f.name.clone()),
             Item::Mod(m) => taken_over(&m.items, out),
             Item::Use(u) => imported(&u.tree, out),
+            Item::Extern(b) => {
+                for d in &b.items {
+                    if matches!(d.kind, ForeignKind::Fn { .. }) && TAKEN_OVER.contains(&d.name.as_str()) {
+                        out.push(d.name.clone());
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -1323,12 +1456,49 @@ impl Validator {
                 v.ty(&a.ty);
             }
             Item::Mod(m) => {
+                v.leading_inner(m.items.iter().map(|i| matches!(i, Item::Inner(_))));
                 for i in &m.items {
                     v.lifetimes.clear();
                     v.item(i);
                 }
             }
-            Item::Use(_) | Item::Fixed { .. } => {}
+            Item::Extern(b) => {
+                // Something to declare; `safe` and `unsafe` only in an
+                // `unsafe extern` block, and `...` only after a parameter
+                // of an `extern "C"` function.
+                if b.items.is_empty() {
+                    v.ok = false;
+                }
+                for d in &b.items {
+                    if d.safety.is_some() && !b.is_unsafe {
+                        v.ok = false;
+                    }
+                    match &d.kind {
+                        ForeignKind::Fn { params, variadic, ret } => {
+                            if *variadic && (params.is_empty() || b.abi != "extern \"C\"") {
+                                v.ok = false;
+                            }
+                            params.iter().for_each(|(_, t)| v.ty(t));
+                            if let Some(r) = ret {
+                                v.ty(r);
+                            }
+                        }
+                        ForeignKind::Static { ty, .. } => v.ty(ty),
+                    }
+                }
+            }
+            Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } | Item::Fixed { .. } => {}
+        }
+    }
+
+    /// Inner attributes go first, before the rest of what they are in.
+    fn leading_inner(&mut self, inner: impl Iterator<Item = bool>) {
+        let mut rest = false;
+        for is_inner in inner {
+            if is_inner && rest {
+                self.ok = false;
+            }
+            rest |= !is_inner;
         }
     }
 }
@@ -1350,6 +1520,9 @@ struct Validator {
     /// The builtin macros' names that a function takes over: in the whole
     /// file, then in the blocks around.
     imports: Vec<String>,
+    /// The next block is a function's body, which may begin with inner
+    /// attributes.
+    fn_body: bool,
     ok: bool,
 }
 
@@ -1624,7 +1797,10 @@ impl Validator {
             self.single(&p.pat);
         }
         match &f.body {
-            Body::Block(b) => self.block(b),
+            Body::Block(b) => {
+                self.fn_body = true;
+                self.block(b);
+            }
             Body::Expr(e) => self.tail(e),
             Body::Decl => {}
         }
@@ -1633,9 +1809,12 @@ impl Validator {
     }
 
     fn block(&mut self, b: &Block) {
-        if b.stmts.is_empty() {
+        let inner = |s: &Stmt| matches!(s, Stmt::Item(i) if matches!(**i, Item::Inner(_)));
+        let fn_body = std::mem::take(&mut self.fn_body);
+        if b.stmts.iter().all(inner) || (!fn_body && b.stmts.iter().any(inner)) {
             self.ok = false;
         }
+        self.leading_inner(b.stmts.iter().map(inner));
         self.scopes.push(Vec::new());
         // A function a block imports takes a builtin's name in all of it.
         let outer_imports = self.imports.len();
@@ -1646,7 +1825,7 @@ impl Validator {
         }
         for s in &b.stmts {
             match s {
-                Stmt::Let { pat, ty, init, els } => {
+                Stmt::Let { pat, ty, init, els, .. } => {
                     if let Some(t) = ty {
                         self.ty(t);
                     }
@@ -1678,6 +1857,15 @@ impl Validator {
         }
         self.imports.truncate(outer_imports);
         self.scopes.pop();
+    }
+
+    /// An element of a list or a tuple, or an argument, which an attribute
+    /// may go before (spec 6).
+    fn element(&mut self, e: &Expr) {
+        match e {
+            Expr::Attributed(_, x) => self.element(x),
+            _ => self.mid(e),
+        }
     }
 
     /// A condition, whose names go into the scope on top.
@@ -1878,9 +2066,7 @@ impl Validator {
                     Expr::Local(n) if n == "matches" => self.ok = false,
                     f => self.mid(f),
                 }
-                for a in args {
-                    self.mid(a);
-                }
+                args.iter().for_each(|a| self.element(a));
             }
             Expr::Builtin(name, args) => {
                 self.builtin_free(name);
@@ -1891,9 +2077,7 @@ impl Validator {
             Expr::Method { recv, args_ty, args, .. } => {
                 args_ty.iter().for_each(|t| self.ty(t));
                 self.mid(recv);
-                for a in args {
-                    self.mid(a);
-                }
+                args.iter().for_each(|a| self.element(a));
             }
             Expr::Closure { params, ret, body, .. } => {
                 self.closure_types(params, ret);
@@ -1930,11 +2114,11 @@ impl Validator {
                 }
             }
             Expr::Struct { fields, base, .. } => {
-                for (name, v) in fields {
-                    match v {
+                for f in fields {
+                    match &f.value {
                         Some(v) => self.mid(v),
                         None => {
-                            if !self.bound(name) {
+                            if !self.bound(&f.name) {
                                 self.ok = false;
                             }
                         }
@@ -1944,14 +2128,13 @@ impl Validator {
                     self.mid(b);
                 }
             }
-            Expr::Tuple(xs) | Expr::Array(xs) | Expr::Vec(xs) => {
-                if matches!(e, Expr::Vec(_)) {
-                    self.builtin_free("vec");
-                }
-                for x in xs {
-                    self.mid(x);
-                }
+            Expr::Tuple(xs) | Expr::Array(xs) => xs.iter().for_each(|x| self.element(x)),
+            Expr::Vec(xs) => {
+                self.builtin_free("vec");
+                xs.iter().for_each(|x| self.mid(x));
             }
+            // Only before an element or an argument.
+            Expr::Attributed(..) => self.ok = false,
             Expr::FString(f) | Expr::FormatCall(_, f) => {
                 if let Expr::FormatCall(m, _) = e {
                     self.builtin_free(super::rust::format_macro(*m));

@@ -7,12 +7,15 @@
 //! the intended way. The programs need not type-check: nothing here is
 //! compiled by rustc.
 
+mod attrs;
+mod externs;
 mod items;
 mod modules;
 mod types;
 
 use super::ast::*;
 use super::random::Random;
+use attrs::Place;
 
 /// What `Self` is where the code is made.
 #[derive(Clone)]
@@ -128,6 +131,8 @@ pub struct Gen {
     /// name, and a function a module defines under one, still to be made.
     pending_use: Option<(Vec<String>, String)>,
     pending_fn: Option<String>,
+    /// A builtin's name that a function an `extern` block declares takes.
+    pending_extern: Option<String>,
     /// Whether the code is that of a function declared in a block.
     in_block_fn: bool,
 }
@@ -158,11 +163,14 @@ pub fn file(seed: u64) -> File {
         imports: Vec::new(),
         pending_use: None,
         pending_fn: None,
+        pending_extern: None,
         in_block_fn: false,
     };
-    let mut items: Vec<Item> = PRELUDE.iter().map(|&(rim, rust)| Item::Fixed { rim, rust }).collect();
+    let mut items: Vec<Item> = g.inner(true).into_iter().map(Item::Inner).collect();
+    items.extend(PRELUDE.iter().map(|&(rim, rust)| Item::Fixed { rim, rust }));
     g.shadow();
     g.items(&mut items);
+    g.externs(&mut items);
     g.modules(&mut items);
     for _ in 0..g.r.below(3) + 1 {
         items.push(Item::Fn(Box::new(g.func())));
@@ -239,7 +247,8 @@ impl Gen {
         for _ in 0..self.r.below(3) {
             let name = self.fresh();
             let ty = self.sig_ty(2, false);
-            params.push(Param { pat: Pat::Bind { name: name.clone(), by_ref: false, mutable: false, sub: None }, ty });
+            let attrs = self.attrs(Place::Param);
+            params.push(Param { attrs, pat: Pat::Bind { name: name.clone(), by_ref: false, mutable: false, sub: None }, ty });
             self.bind(&name);
         }
         let ret = if self.r.one_in(3) { None } else { Some(self.sig_ty(2, true)) };
@@ -249,13 +258,18 @@ impl Gen {
         } else if ret.is_some() && self.r.one_in(5) {
             Body::Expr(self.tail_expr(3))
         } else {
-            Body::Block(self.block(4, ret.is_some()))
+            let mut b = self.block(4, ret.is_some());
+            // `@!allow(unused)`: of the function, at the top of its body.
+            let inner = self.inner(false).into_iter().map(|a| Stmt::Item(Box::new(Item::Inner(a))));
+            b.stmts.splice(0..0, inner);
+            Body::Block(b)
         };
+        let attrs = self.attrs(Place::Fn);
         self.scopes.pop();
         self.lifetimes.truncate(outer.0);
         self.ty_params.truncate(outer.1);
         self.const_params.truncate(outer.2);
-        Func { name, public, quals, generics, receiver, params, ret, preds, body }
+        Func { attrs, name, public, quals, generics, receiver, params, ret, preds, body }
     }
 
     // Statements and blocks.
@@ -326,19 +340,23 @@ impl Gen {
             for n in &names {
                 self.bind(n);
             }
-            return Stmt::Let { pat, ty: None, init: Some(init), els: Some(els) };
+            let attrs = self.attrs(Place::Let);
+            return Stmt::Let { attrs, pat, ty: None, init: Some(init), els: Some(els) };
         }
         if self.r.one_in(12) {
             let name = self.local_name();
             self.bind(&name);
-            return Stmt::Let { pat: Pat::Bind { name, by_ref: false, mutable: true, sub: None }, ty, init: None, els: None };
+            let attrs = self.attrs(Place::Let);
+            let pat = Pat::Bind { name, by_ref: false, mutable: true, sub: None };
+            return Stmt::Let { attrs, pat, ty, init: None, els: None };
         }
         let init = if self.r.one_in(5) { self.tail_expr(depth) } else { self.expr(depth) };
         let (pat, names) = self.irrefutable_pat(1);
         for n in &names {
             self.bind(n);
         }
-        Stmt::Let { pat, ty, init: Some(init), els: None }
+        let attrs = self.attrs(Place::Let);
+        Stmt::Let { attrs, pat, ty, init: Some(init), els: None }
     }
 
     /// A block that never ends normally, for `let ... else`.
@@ -468,7 +486,8 @@ impl Gen {
                 }
                 // The last arm takes whatever is left.
                 if self.r.one_in(2) {
-                    arms.push(Arm { pat: Pat::Wild, guard: None, body: ArmBody::Expr(self.expr(depth - 1)) });
+                    let attrs = self.attrs(Place::Arm);
+                    arms.push(Arm { attrs, pat: Pat::Wild, guard: None, body: ArmBody::Expr(self.expr(depth - 1)) });
                 }
                 Expr::Match(Box::new(x), arms)
             }
@@ -562,7 +581,8 @@ impl Gen {
             ArmBody::Expr(self.expr(depth))
         };
         self.scopes.pop();
-        Arm { pat, guard, body }
+        let attrs = self.attrs(Place::Arm);
+        Arm { attrs, pat, guard, body }
     }
 
     fn cond(&mut self, depth: usize) -> Cond {
@@ -717,7 +737,19 @@ impl Gen {
         }
     }
 
+    /// The arguments of a call, or the elements of a list or a tuple, some
+    /// with an attribute before them (spec 6).
     fn args(&mut self, n: usize, depth: usize) -> Vec<Expr> {
+        (0..n)
+            .map(|_| {
+                let e = self.expr(depth);
+                self.element(e)
+            })
+            .collect()
+    }
+
+    /// The arguments of a builtin macro, which take no attributes.
+    fn values(&mut self, n: usize, depth: usize) -> Vec<Expr> {
         (0..n).map(|_| self.expr(depth)).collect()
     }
 
@@ -825,7 +857,7 @@ impl Gen {
                 if self.taken("vec") {
                     return self.call_taken("vec", d).expect("taken");
                 }
-                Expr::Vec(self.args(n, d))
+                Expr::Vec(self.values(n, d))
             }
             17 if self.r.one_in(3) && !self.taken("format") => {
                 Expr::FormatCall(FormatMacro::Format, self.format(d, true))
@@ -928,7 +960,11 @@ impl Gen {
             return e;
         }
         if self.r.one_in(4) {
-            let fields = vec![("w".to_string(), Some(self.expr(d))), ("h".to_string(), Some(self.expr(d)))];
+            let mut fields = Vec::new();
+            for name in ["w", "h"] {
+                let (attr, value) = (self.field_attr(), Some(self.expr(d)));
+                fields.push(FieldInit { attr, name: name.into(), value });
+            }
             return Expr::Struct { path: vec!["Shape".into(), "Rect".into()], fields, base: None };
         }
         let mut fields = Vec::new();
@@ -937,11 +973,9 @@ impl Gen {
                 continue;
             }
             // The shorthand needs a local of the field's name.
-            if self.in_scope(f) && self.r.one_in(2) {
-                fields.push((f.to_string(), None));
-            } else {
-                fields.push((f.to_string(), Some(self.expr(d))));
-            }
+            let value = if self.in_scope(f) && self.r.one_in(2) { None } else { Some(self.expr(d)) };
+            let attr = self.field_attr();
+            fields.push(FieldInit { attr, name: f.into(), value });
         }
         let base = if fields.len() < 2 || self.r.one_in(5) { Some(Box::new(self.expr(d))) } else { None };
         Expr::Struct { path: vec!["Point".into()], fields, base }

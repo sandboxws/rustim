@@ -1,6 +1,7 @@
 //! Modules, `use` declarations, and the builtin macros that a function of
 //! the same name takes priority over (spec 9).
 
+use super::attrs::Place;
 use super::*;
 
 /// Functions of the prelude, which a `use` can give a builtin's name, and
@@ -28,7 +29,11 @@ impl Gen {
             self.pending_use = Some((path_of(target), name.to_string()));
             self.imports.push((name.to_string(), arity));
         } else {
-            self.pending_fn = Some(name.to_string());
+            if self.r.one_in(2) {
+                self.pending_fn = Some(name.to_string());
+            } else {
+                self.pending_extern = Some(name.to_string());
+            }
             self.imports.push((name.to_string(), 1));
         }
     }
@@ -42,7 +47,8 @@ impl Gen {
         }
         if let Some((target, name)) = self.pending_use.take() {
             let tree = UseTree::Name(target, Some(name));
-            items.push(Item::Use(Box::new(UseDef { public: None, tree })));
+            let attrs = self.attrs(Place::Use);
+            items.push(Item::Use(Box::new(UseDef { attrs, public: None, tree })));
         }
         if self.r.one_in(6) {
             let m = self.empty_mod();
@@ -78,7 +84,7 @@ impl Gen {
             self.mod_visibility()
         };
         self.mod_path.push(name.clone());
-        let mut items = Vec::new();
+        let mut items: Vec<Item> = self.inner(true).into_iter().map(Item::Inner).collect();
         if let Some(f) = self.pending_fn.take() {
             let func = self.mod_fn(Some(f));
             items.push(Item::Fn(Box::new(func)));
@@ -89,7 +95,8 @@ impl Gen {
             && let Some((target, rename)) = self.pending_use.take()
         {
             let tree = UseTree::Name(self.crate_path(target), Some(rename));
-            items.push(Item::Use(Box::new(UseDef { public: None, tree })));
+            let attrs = self.attrs(Place::Use);
+            items.push(Item::Use(Box::new(UseDef { attrs, public: None, tree })));
         }
         for _ in 0..self.r.below(3) + 1 {
             let func = self.mod_fn(None);
@@ -105,6 +112,10 @@ impl Gen {
             }
             items.push(Item::Value(Box::new(v)));
         }
+        if self.r.one_in(6) {
+            let b = self.extern_block();
+            items.push(Item::Extern(Box::new(b)));
+        }
         if self.mod_path.len() == 1 && self.r.one_in(3) {
             let m = if self.r.one_in(4) { self.empty_mod() } else { self.mod_def() };
             items.push(Item::Mod(Box::new(m)));
@@ -114,7 +125,8 @@ impl Gen {
             items.push(Item::Use(Box::new(u)));
         }
         self.mod_path.pop();
-        ModDef { public, name, items }
+        let attrs = self.attrs(Place::Mod);
+        ModDef { attrs, public, name, items }
     }
 
     /// `mod m4`, a module in a file of its own.
@@ -122,7 +134,8 @@ impl Gen {
         let name = format!("m{}", self.next_mod);
         self.next_mod += 1;
         let public = if self.r.one_in(2) { Some("pub") } else { None };
-        ModDef { public, name, items: Vec::new() }
+        let attrs = self.attrs(Place::Mod);
+        ModDef { attrs, public, name, items: Vec::new() }
     }
 
     /// A function of the module being made, which the code made after it
@@ -185,7 +198,8 @@ impl Gen {
             ),
             _ => name(&["", "core", "ops", "Add"], Some("Plus")),
         };
-        UseDef { public, tree }
+        let attrs = self.attrs(Place::Use);
+        UseDef { attrs, public, tree }
     }
 
     /// A function of a module, by a path from where the code is: from the
@@ -256,7 +270,7 @@ impl Gen {
         let args = match name {
             "dbg" => {
                 let n = self.r.below(3);
-                self.args(n, depth)
+                self.values(n, depth)
             }
             "assert" | "debug_assert" => vec![self.expr(depth)],
             _ => Vec::new(),
@@ -278,10 +292,15 @@ impl Gen {
             self.imports[at].1 = f.params.len();
             return Some(Stmt::Item(Box::new(Item::Fn(Box::new(f)))));
         }
+        if self.r.one_in(3) {
+            let b = self.block_extern(name);
+            return Some(Stmt::Item(Box::new(Item::Extern(Box::new(b)))));
+        }
         let (target, arity) = *self.r.pick(TARGETS);
         self.imports.push((name.to_string(), arity));
         let tree = UseTree::Name(self.crate_path(path_of(target)), Some(name.to_string()));
-        Some(Stmt::Item(Box::new(Item::Use(Box::new(UseDef { public: None, tree })))))
+        let attrs = self.attrs(Place::Use);
+        Some(Stmt::Item(Box::new(Item::Use(Box::new(UseDef { attrs, public: None, tree })))))
     }
 
     /// A function declared in a block, which sees nothing of the code

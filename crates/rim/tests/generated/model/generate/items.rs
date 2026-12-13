@@ -8,6 +8,7 @@
 //! what these define: `Data0.new()`, `Kind1.Leaf(x)`, `Self { a: 1 }`.
 
 use super::types::{BODY, ITEM, SIG};
+use super::attrs::Place;
 use super::*;
 
 /// Names for fields: most plain, a few that are words of Rustim or of Rust.
@@ -83,7 +84,8 @@ impl Gen {
         self.scopes.push(Vec::new());
         let value = self.expr(2);
         self.scopes.pop();
-        ValueDef { public, keyword, name, ty, value }
+        let attrs = self.attrs(Place::Value);
+        ValueDef { attrs, public, keyword, name, ty, value }
     }
 
     /// A type alias, its `where` clause before the `=` or after the type.
@@ -96,7 +98,8 @@ impl Gen {
         let ty = self.ty_in(2, ITEM);
         let where_after = self.r.one_in(2);
         self.clear_generics();
-        AliasDef { public, name, generics, preds, where_after, ty }
+        let attrs = self.attrs(Place::Item);
+        AliasDef { attrs, public, name, generics, preds, where_after, ty }
     }
 
     /// A function of a type alias: `Alias3.default`, `alias3[u8].default`.
@@ -161,7 +164,8 @@ impl Gen {
             let name = self.field_name(&taken);
             let public = if public { self.visibility() } else { None };
             let ty = self.ty_in(1, ITEM);
-            fields.push(Field { public, name, ty });
+            let attrs = self.attrs(Place::Field);
+            fields.push(Field { attrs, public, name, ty });
         }
         fields
     }
@@ -179,7 +183,8 @@ impl Gen {
                 // past where the ones left out could reach.
                 let value = if self.r.one_in(2) { Some(self.r.pick(&["0", "1", "-2", "7", "0x10"]).to_string()) } else { None };
                 let value = value.map(|v| if i == 0 { v } else { format!("{}", 100 + i) });
-                out.push(Variant { name, shape: VariantShape::Unit, value });
+                let attrs = self.attrs(Place::Variant);
+                out.push(Variant { attrs, name, shape: VariantShape::Unit, value });
                 continue;
             }
             let shape = match self.r.below(3) {
@@ -187,7 +192,8 @@ impl Gen {
                 1 => VariantShape::Tuple((0..self.r.below(3) + 1).map(|_| self.ty_in(1, ITEM)).collect()),
                 _ => VariantShape::Fields(self.fields(false, 0)),
             };
-            out.push(Variant { name, shape, value: None });
+            let attrs = self.attrs(Place::Variant);
+            out.push(Variant { attrs, name, shape, value: None });
         }
         out
     }
@@ -207,7 +213,9 @@ impl Gen {
             attrs.push(*self.r.pick(OTHER_ATTRS));
         }
         let cfg = if self.r.one_in(6) { Some(*self.r.pick(CFGS)) } else { None };
+        let docs = self.attrs(Place::Type);
         let mut def = TypeDef {
+            docs,
             attrs,
             cfg,
             public,
@@ -321,7 +329,7 @@ impl Gen {
             .map(|ty| {
                 let name = self.fresh();
                 self.bind(&name);
-                Param { pat: Pat::Bind { name, by_ref: false, mutable: false, sub: None }, ty }
+                Param { attrs: Vec::new(), pat: Pat::Bind { name, by_ref: false, mutable: false, sub: None }, ty }
             })
             .collect();
         self.returns = ret.is_some();
@@ -332,7 +340,9 @@ impl Gen {
         };
         self.scopes.pop();
         let name = name.to_string();
+        let attrs = self.attrs(Place::Fn);
         Member::Fn(Func {
+            attrs,
             name,
             public: None,
             quals: Quals::default(),
@@ -485,7 +495,8 @@ impl Gen {
         }
         self.self_ty = None;
         self.clear_generics();
-        TraitDef { public, is_unsafe, name, generics, supers, preds, members }
+        let attrs = self.attrs(Place::Item);
+        TraitDef { attrs, public, is_unsafe, name, generics, supers, preds, members }
     }
 
     /// An impl at the top of the file, of a type the file defines: its own
@@ -542,7 +553,8 @@ impl Gen {
         };
         self.self_ty = None;
         self.clear_generics();
-        ImplDef { is_unsafe, generics, trait_ref, self_ty, preds, members }
+        let attrs = self.attrs(Place::Item);
+        ImplDef { attrs, is_unsafe, generics, trait_ref, self_ty, preds, members }
     }
 
     // What the code in the bodies may name of the types.
@@ -656,13 +668,10 @@ impl Gen {
             _ => return None,
         };
         let mut out = Vec::new();
-        for f in fields {
-            if self.in_scope(&f) && self.r.one_in(3) {
-                out.push((f, None));
-            } else {
-                let e = self.expr(d);
-                out.push((f, Some(e)));
-            }
+        for name in fields {
+            let value = if self.in_scope(&name) && self.r.one_in(3) { None } else { Some(self.expr(d)) };
+            let attr = self.field_attr();
+            out.push(FieldInit { attr, name, value });
         }
         Some(Expr::Struct { path, fields: out, base: None })
     }

@@ -26,6 +26,52 @@ pub enum Item {
     Mod(Box<ModDef>),
     /// `use m0.inner.{self, f1}`.
     Use(Box<UseDef>),
+    /// `@!allow(dead_code)` or `//! text`: an attribute of what it is in,
+    /// at the top of a file, of a module or of a function's body.
+    Inner(Attr),
+    /// `unsafe extern "C"` and the functions and statics it declares.
+    Extern(Box<ExternBlock>),
+    /// `extern crate core as kern`: the same in both languages.
+    ExternCrate { public: Option<&'static str>, name: &'static str, rename: Option<&'static str> },
+}
+
+/// An `extern` block: `unsafe extern "C"`, then what it declares.
+#[derive(Clone, Debug)]
+pub struct ExternBlock {
+    pub attrs: Vec<Attr>,
+    pub is_unsafe: bool,
+    /// `extern` or `extern "C"`: the same in both languages.
+    pub abi: &'static str,
+    pub items: Vec<Foreign>,
+}
+
+/// A function or a static that an `extern` block declares.
+#[derive(Clone, Debug)]
+pub struct Foreign {
+    pub attrs: Vec<Attr>,
+    pub public: Option<&'static str>,
+    /// `safe` or `unsafe`, in an `unsafe extern` block.
+    pub safety: Option<&'static str>,
+    pub name: String,
+    pub kind: ForeignKind,
+}
+
+#[derive(Clone, Debug)]
+pub enum ForeignKind {
+    /// `fn printf(format: *const u8, ...) -> i32`.
+    Fn { params: Vec<(String, Type)>, variadic: bool, ret: Option<Type> },
+    /// `static mut COUNT: u32`.
+    Static { mutable: bool, ty: Type },
+}
+
+/// An attribute or a doc comment, as Rustim and as Rust. One `on_line`
+/// goes before what it belongs to, on its line: `@inline fn f()`; the
+/// others take a line of their own above it, as a doc comment does.
+#[derive(Clone, Copy, Debug)]
+pub struct Attr {
+    pub rim: &'static str,
+    pub rust: &'static str,
+    pub on_line: bool,
 }
 
 /// Builtin macros that the generator calls like functions, with a name that
@@ -62,6 +108,7 @@ pub fn starts_global(e: &Expr) -> bool {
 
 #[derive(Clone, Debug)]
 pub struct ModDef {
+    pub attrs: Vec<Attr>,
     pub public: Option<&'static str>,
     pub name: String,
     pub items: Vec<Item>,
@@ -69,6 +116,7 @@ pub struct ModDef {
 
 #[derive(Clone, Debug)]
 pub struct UseDef {
+    pub attrs: Vec<Attr>,
     pub public: Option<&'static str>,
     pub tree: UseTree,
 }
@@ -87,6 +135,7 @@ pub enum UseTree {
 
 #[derive(Clone, Debug)]
 pub struct ValueDef {
+    pub attrs: Vec<Attr>,
     pub public: Option<&'static str>,
     /// `const`, `static` or `static mut`.
     pub keyword: &'static str,
@@ -99,6 +148,7 @@ pub struct ValueDef {
 
 #[derive(Clone, Debug)]
 pub struct AliasDef {
+    pub attrs: Vec<Attr>,
     pub public: Option<&'static str>,
     pub name: String,
     pub generics: Vec<GenericParam>,
@@ -110,6 +160,7 @@ pub struct AliasDef {
 
 #[derive(Clone, Debug)]
 pub struct Func {
+    pub attrs: Vec<Attr>,
     pub name: String,
     /// `pub`, `pub(crate)`: the same in both languages.
     pub public: Option<&'static str>,
@@ -167,6 +218,8 @@ pub enum GenericParam {
 /// `impl`.
 #[derive(Clone, Debug)]
 pub struct TypeDef {
+    /// Doc comments, the type's alone.
+    pub docs: Vec<Attr>,
     /// `@derive(Debug)`, `@repr(C)`: the type's alone.
     pub attrs: Vec<&'static str>,
     /// `@cfg(unix)`: the type's, and each impl's.
@@ -196,6 +249,7 @@ pub enum Shape {
 
 #[derive(Clone, Debug)]
 pub struct Field {
+    pub attrs: Vec<Attr>,
     pub public: Option<&'static str>,
     pub name: String,
     pub ty: Type,
@@ -203,6 +257,7 @@ pub struct Field {
 
 #[derive(Clone, Debug)]
 pub struct Variant {
+    pub attrs: Vec<Attr>,
     pub name: String,
     pub shape: VariantShape,
     /// `A = 1`.
@@ -240,6 +295,7 @@ pub struct NestedImpl {
 
 #[derive(Clone, Debug)]
 pub struct TraitDef {
+    pub attrs: Vec<Attr>,
     pub public: Option<&'static str>,
     pub is_unsafe: bool,
     pub name: String,
@@ -253,6 +309,7 @@ pub struct TraitDef {
 /// A top-level `impl Type` or `impl Trait for Type`.
 #[derive(Clone, Debug)]
 pub struct ImplDef {
+    pub attrs: Vec<Attr>,
     pub is_unsafe: bool,
     pub generics: Vec<GenericParam>,
     pub trait_ref: Option<TraitRef>,
@@ -328,6 +385,8 @@ pub struct FnPtr {
 
 #[derive(Clone, Debug)]
 pub struct Param {
+    /// On the parameter's line: `@allow(unused) v1: i32`.
+    pub attrs: Vec<Attr>,
     pub pat: Pat,
     pub ty: Type,
 }
@@ -348,7 +407,7 @@ pub struct Block {
 
 #[derive(Clone, Debug)]
 pub enum Stmt {
-    Let { pat: Pat, ty: Option<Type>, init: Option<Expr>, els: Option<Block> },
+    Let { attrs: Vec<Attr>, pat: Pat, ty: Option<Type>, init: Option<Expr>, els: Option<Block> },
     Expr(Expr),
     /// `_ = expr`.
     Discard(Expr),
@@ -545,7 +604,7 @@ pub enum Expr {
     Break { label: Option<String>, value: Option<Box<Expr>> },
     Continue(Option<String>),
     Return(Option<Box<Expr>>),
-    Struct { path: Vec<String>, fields: Vec<(String, Option<Expr>)>, base: Option<Box<Expr>> },
+    Struct { path: Vec<String>, fields: Vec<FieldInit>, base: Option<Box<Expr>> },
     Tuple(Vec<Expr>),
     Array(Vec<Expr>),
     Repeat(Box<Expr>, Box<Expr>),
@@ -562,6 +621,24 @@ pub enum Expr {
     /// `dbg(x)`, `assert(c)`, `todo()`: a builtin macro called like a
     /// function, where no function takes its name.
     Builtin(&'static str, Vec<Expr>),
+    /// An attribute before an element of a list or a tuple, or before an
+    /// argument of a call: `@cfg(unix) a + b`. It belongs to all of it.
+    Attributed(Attr, Box<Expr>),
+}
+
+/// A field of a struct literal: `x: 1`, or `x` for the local `x`.
+#[derive(Clone, Debug)]
+pub struct FieldInit {
+    pub attr: Option<Attr>,
+    pub name: String,
+    pub value: Option<Expr>,
+}
+
+/// Whether an attribute before the expression's Rust belongs to all of it.
+/// Rust takes none before a binary operation, a cast, a range or an
+/// assignment, and gives `#[a] x + y` to `x` alone.
+pub fn one_term(e: &Expr) -> bool {
+    !matches!(e, Expr::Binary(..) | Expr::Cast(..) | Expr::Range { .. } | Expr::Assign(..) | Expr::Compound(..))
 }
 
 /// The parameters of a closure, each with its type if written.
@@ -589,6 +666,7 @@ pub enum CondPart {
 
 #[derive(Clone, Debug)]
 pub struct Arm {
+    pub attrs: Vec<Attr>,
     pub pat: Pat,
     pub guard: Option<Expr>,
     pub body: ArmBody,
