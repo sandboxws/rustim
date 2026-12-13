@@ -281,6 +281,9 @@ fn what_is_not_rustim_is_reported_by_rim() {
         ("union Bits\n", "a union needs named fields", 1),
         ("fn f()\n  mod m\n    test \"inner\"\n      assert(true)\n", "a test cannot be inside a function", 3),
         ("fn f()\n  test \"inner\"\n    assert(true)\n", "a test cannot be inside a function", 2),
+        ("test b\"bytes\"\n  assert(true)\n", "a test is named by a plain string", 1),
+        ("\n@ignore\ntest f\"{1 + 1} is 2\"\n  assert(true)\n", "a test is named by a plain string", 3),
+        ("test cr#\"c\"#\n  assert(true)\n", "a test is named by a plain string", 1),
     ] {
         let (msg, at, _) = error(src);
         assert!(msg.contains(message), "{src}: {msg}");

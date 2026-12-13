@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 17 | 15 | 2 |
-| **All** | **150** | **146** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 18 | 16 | 2 |
+| **All** | **151** | **147** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2032,3 +2032,25 @@ other characters is one `_`, none at either end, and `test_` comes first
 where the name would be empty, start with a digit or be a word Rust
 reserves; a test's attributes go on its function. The spec now says all of
 it, and that the name comes from what the string says.
+
+### E18. Any string can name a test, a format string too
+
+- [x] fixed: *Name a test with a plain string only*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+test b"x y"            // fn b_x_y
+  assert(true)
+test f"{n} items"      // fn n_items
+  assert(true)
+```
+
+Appendix A names a test with a `STRING`, which is also `f"..."`, `b"..."`
+and `c"..."`, and section 6 names the test after what its string says. A
+format string says what its values make of it when the program runs, so
+nothing names the test; a byte or a C string is not text. The compiler
+named the test after the letters as written, prefix and all. The spec now
+says that a test is named by a string with no `f`, `b` or `c` before it,
+raw or not, and the compiler refuses the others. The tree-sitter grammar
+still takes any string there, which costs nothing in an editor.

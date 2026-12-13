@@ -190,7 +190,13 @@ impl Parser {
                         .with_help("Rust runs only the tests of a module: write it outside the function"));
                 }
                 self.bump();
-                let Tok::Str { raw, .. } = self.bump().tok else { unreachable!() };
+                let string = self.bump();
+                let Tok::Str { kind, raw } = string.tok else { unreachable!() };
+                // A name is known before the program runs, and is text.
+                if kind == crate::lexer::StrKind::Format || raw.starts_with(['b', 'c']) {
+                    return Err(Diag::new("a test is named by a plain string", string.span)
+                        .with_help("write `test \"what it checks\"`: an `f`, `b` or `c` string names no test"));
+                }
                 // What the string says: `r#"a"#` is named `a`, and
                 // `"caf\u{e9}"` is named `café`.
                 let hashes = raw.strip_prefix('r').map_or(0, |r| r.len() - r.trim_start_matches('#').len());

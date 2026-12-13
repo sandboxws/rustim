@@ -579,7 +579,8 @@ means what it means in the module the test is written in: in a test of
 `m1`, `super.LIMIT` is the `LIMIT` of the parent of `m1`, which Rust
 writes `super::super::LIMIT`.
 
-Each test is a function named after what its string says: `test "taking
+A test is named by a string with no `f`, `b` or `c` before it, raw or
+not. Each test is a function named after what its string says: `test "taking
 too much fails"` is `fn taking_too_much_fails`, which is the name `rim
 test` prints and filters on. Its letters are lowercased and its digits 0
 to 9 kept; each run of other characters is one `_`, and none is left at
@@ -1563,6 +1564,8 @@ extern_crate_declaration = [ visibility_modifier ] "extern" "crate" ( IDENT | "s
                            [ "as" ( IDENT | "_" ) ] ;
 test_item                = "test" STRING block ;
 ```
+
+The `STRING` of a `test_item` has no `f`, `b` or `c` before it.
 
 In a type body the fields or variants come first, then the functions (with
 any macro calls and `rust` blocks, which go into the type's `impl` as
