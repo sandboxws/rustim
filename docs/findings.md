@@ -19,15 +19,15 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 19 | 19 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 11 | 11 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 19 | 6 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 11 | 4 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 9 | 9 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
-| [F: rim fmt](#f-rim-fmt) | 3 | 3 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 6 | 6 | 0 |
-| **All** | **110** | **108** | **2** |
+| [F: rim fmt](#f-rim-fmt) | 4 | 3 | 1 |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 7 | 6 | 1 |
+| **All** | **122** | **108** | **14** |
 
 ## S: wrong without a word, or loses files
 
@@ -497,6 +497,108 @@ and `union Bits` with no body (written `union Bits;`). rustc rejects each
 one, but in Rust spelling and at the generated line, where a Rustim error
 would name the mistake. Low priority.
 
+### C20. Code in braces that looks like a name stays in the string
+
+- [ ] open
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+let final = 1
+println("{300i64} {1_000} {0b1010} {true:?} {final}")
+```
+
+The string is written to Rust as it is, and rustc refuses each of the five
+placeholders. Spec 9: plain names stay inline, anything else is moved out to
+a positional argument. A number with a suffix, a `_` or a prefix is not a
+name, nor are `true` and `false`; and a name that Rust reserves is
+`r#final` in Rust, which a format string cannot capture. Cause:
+`is_plain_capture` in `emit.rs` (around line 246) takes any run of letters,
+digits and `_`.
+
+### C21. After a `::`, the member of a type is read as more of the path
+
+- [ ] open
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+use std.cmp.Ordering
+
+let a = Ordering::Less.reverse()    // Ordering::Less::reverse()
+let b = Ordering.Less.reverse()     // Ordering::Less.reverse(), as it should be
+```
+
+Spec 3: a path runs until a value, and the member after a type name is one;
+`::` means a path where it is written. Written with `::`, the variant does
+not end the path.
+
+### C22. A `let ... else` whose value Rust needs in parentheses does not get them
+
+- [ ] open
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+let Shape.Rect { w, h } = Shape.Rect { w: 1.0, h: 2.0 } else
+  return 0.0
+let true = a and b else
+  return 0.0
+```
+
+rustc refuses a `}` just before the `else` of a `let ... else`, and a `&&`
+or `||` in its value. Both lines are written to Rust as they are.
+
+### C23. A number in the braces of an `f"..."` string is kept as an argument's place
+
+- [ ] open
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+let s = f"{0} and {1}"    // format!("{0} and {1}")
+```
+
+An `f"..."` string has no explicit arguments for `{0}` to name, and rustc
+refuses it. Spec 9: any expression may go inside the braces of an `f"..."`
+string, so there `{0}` is the code `0`.
+
+### C24. A struct literal in a closure at the head of `if`, `while`, `match` or `for` is not wrapped
+
+- [ ] open
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+if () => Point { x: 1, y: 2 } == p then 1 else 0
+```
+
+becomes `if || Point { x: 1, y: 2 } == p {`, where rustc takes the literal's
+`{` for the start of the `if`'s block. Spec 7: a struct literal in the
+condition of `if`, `while` or `match` is wrapped in parentheses for you.
+Outside a closure it is, and at the head of `for` too, which the spec does
+not name.
+
+### C25. A character literal of more than three characters can hide a bracket in the braces of a format string
+
+- [ ] open
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+println("{'\n'['\n']}")                     // written to Rust as it is
+panic("{(if v then 'é'['a'] else 'b'):+}")    // RIM0006: unexpected text after expression
+```
+
+The code that finds where the code in braces ends (`format_args` in
+`emit.rs`, around line 2955) steps over a character literal only when it is
+three characters long, and the code that finds its spec (`split_spec`,
+around line 251) only when it is three bytes long. The closing quote of
+`'\n'`, or of `'é'` in bytes, then reads as the start of another literal,
+and the `[` after it is skipped. It takes a quote two places after the
+literal, so code met in practice (`{map['\n']}`, `{s.split('é').count()}`) is
+read right.
+
 ## R: valid Rustim, rejected
 
 ### R1. `union` inside a function body or a single-file program
@@ -603,6 +705,70 @@ to `=` (`fmt.rs` around line 228), which reads as `!=`.
 - `type Item[a]: Sized where Self: a = &a u8` (a `where` before `=`).
 
 Either the parser takes them or the grammar loses them.
+
+### R12. A range is refused at the head of `if`, `while` and `match`, and in a guard
+
+- [ ] open
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+let a = match 1..=5      // RIM0002: expected indented match arms, found `..=`
+  r -> r.count()
+let b = if let r = 0..n then r.len() else 0
+```
+
+Appendix A: a condition is an expression, and a range is one
+(`range_expression`). `let r = ..5` and `for x in ..5` are read. At the head
+of `if` (`if ..1 then`), `while` and `match`, after the `=` of `if let`, and
+in a match guard, a range is refused, with RIM0001 or RIM0002.
+
+### R13. Quotes and literal braces are misread in a string inside the braces of a string
+
+- [ ] open
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+println("{'"'..="a \" b"}")    // RIM0006: unterminated string literal
+println("{f"{'"'}"}")           // RIM0005: unterminated string literal
+println("{f"{"a \" b"}"}")      // RIM0006: unmatched `}`
+let s = f"{f"{f"}}"}"}"          // RIM0004: unmatched `}`
+```
+
+Spec 9: the code inside the braces may contain string and character
+literals of its own. One string deep, `'"'` and `"a \" b"` are read right,
+unless both are in the same braces. In a string one level further in, a
+quote in a character literal, an escaped quote or `}}` is misread.
+
+### R14. A closure with a return type is refused in a guard, even in parentheses
+
+- [ ] open
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+match n
+  _ if (() -> bool => n > 1)() -> 1    // RIM0001: expected `)`, found `->`
+  _ -> 0
+```
+
+The closure's `->` is taken for the arm's, though a parenthesis is still
+open. Appendix A: a guard is a `condition`, and may hold any expression.
+
+### R15. A local named `union` is refused at the start of a line before `as`
+
+- [ ] open
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+fn widen(union: i32) -> i64
+  union as i64    // RIM0001: expected a name, found `as`
+```
+
+`union` starts a union only when a name follows it. `union = 2`,
+`union[0]`, `union(1)` and `union.len()` are read.
 
 ## B: robustness
 
@@ -1202,6 +1368,22 @@ A line with an inline `name! { ... }` is left alone (`wrap.rs` around line
 leaves alone only lines with a comment at the end and lines whose long part
 is a string. `tests/golden/macros.rim:92` is 105 columns.
 
+### F4. `rim fmt` joins `..` to an `=` after it
+
+- [ ] open
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+fn g(n: i32) -> i32 = if let 3.. = n then 1 else 0
+// RIM0020: formatter bug: formatting would change the code here
+```
+
+A range binds tightly to its operands, so the space after `..` goes
+(`fmt.rs`, around line 208), and `3.. =` would become `3..=`, an inclusive
+range. The check that formatting keeps the program catches it, and
+`rim fmt` refuses the file.
+
 ## E: editors, playground, docs
 
 ### E1. The playground does not indent after some lines that open a block
@@ -1268,3 +1450,19 @@ from `tree-sitter.json`, which says 1.0.0; the committed `parser.c` said
 `test/run.js` looked for the program two directories above the one
 `bin/code` is in, which is right on macOS only. CI set `VSCODE` on Linux
 and never ran the test on Windows.
+
+### E7. The spec leaves three things about format strings and conditions unsaid
+
+- [ ] open
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+- What a number in braces is: the place of an explicit argument
+  (`"{0} {}", a`, as S3 settled), and in an `f"..."` string, which has
+  none, code (C23).
+- Where the value of `if let p = e and c` ends: before the `and`, as in
+  Rust's `let` chains. The grammar's `let_condition = "let" pattern "="
+  expression` takes `e and c`.
+- That a struct literal is wrapped at the head of `for` too, and in a
+  closure at any of these heads (C24). Spec 7 names `if`, `while` and
+  `match`.

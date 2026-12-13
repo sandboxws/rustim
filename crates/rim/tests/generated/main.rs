@@ -1,0 +1,517 @@
+//! Programs made at random, checked against a model of the spec.
+//!
+//! Each case is a program made from a seed and written twice (see `model`):
+//! as Rustim, and as the Rust that docs/spec.md says the Rustim means. The
+//! compiler's Rust must be the same program as the model's, by the test of
+//! sameness that `rim import` uses (`normalize`). The formatter must keep
+//! the program, and the source map must find each name both ways.
+//!
+//! The run is the same every time. `RIM_GENERATED=100000` runs that many
+//! cases (the default is small enough for every test run), and
+//! `RIM_GENERATED_SEED` starts somewhere else. A failing case is made as
+//! small as it will go and written to `target/generated/case-<n>/`. The
+//! cases in `tests/generated/` are bugs found this way, and run first.
+
+#[allow(dead_code)]
+#[path = "../../src/import/normalize.rs"]
+mod normalize;
+
+mod model;
+
+use model::Case;
+use proc_macro2::Span;
+use std::cell::RefCell;
+use std::fs;
+use std::panic::{self, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+use syn::punctuated::Punctuated;
+use syn::visit_mut::{self, VisitMut};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A property that a case breaks.
+struct Failure {
+    what: &'static str,
+    /// The same for two cases that fail the same way.
+    key: String,
+    detail: String,
+}
+
+fn failure(what: &'static str, detail: String) -> Failure {
+    Failure { what, key: String::new(), detail }
+}
+
+thread_local! {
+    /// Where the last panic on this thread happened.
+    static PANICKED_AT: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+fn quietly<T>(what: &'static str, f: impl FnOnce() -> T) -> Result<T, Failure> {
+    panic::catch_unwind(AssertUnwindSafe(f)).map_err(|payload| {
+        let message = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default();
+        let at = PANICKED_AT.with(|p| p.borrow().clone());
+        Failure { what, key: at.clone(), detail: format!("{message}\nat {at}") }
+    })
+}
+
+fn rejected(what: &'static str, src: &str, diag: &rustim::Diag) -> Failure {
+    let (line, col) = rustim::line_col(src, diag.span.start);
+    let text = src.lines().nth(line - 1).unwrap_or_default();
+    Failure { what, key: diag.message.clone(), detail: format!("{}\nat line {line}, column {col}: {text}", diag.message) }
+}
+
+/// The macros whose first argument is a format string.
+const FORMATS: &[&str] = &["print", "println", "eprint", "eprintln", "format", "panic", "unreachable", "todo", "unimplemented"];
+
+/// Two spellings of Rust in one form, where the normalizer would tell them
+/// apart and the spec does not.
+///
+/// Format strings: each placeholder numbered in order, with an argument of
+/// its own. Spec 9 says which code is an argument and which name stays in
+/// the string; where the Rust puts an argument and how it numbers it are
+/// its own business.
+#[derive(Default)]
+struct Canonical {
+    /// Names a string captures that Rust does not allow there.
+    problems: Vec<String>,
+}
+
+impl Canonical {
+    fn canonical(&mut self, args: &[syn::Expr]) -> Option<Vec<syn::Expr>> {
+        let Some(syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(text), .. })) = args.first() else { return None };
+        let mut positional = Vec::new();
+        let mut named: Vec<(String, syn::Expr)> = Vec::new();
+        for a in &args[1..] {
+            let name = match a {
+                syn::Expr::Assign(assign) => match &*assign.left {
+                    syn::Expr::Path(p) => p.path.get_ident().map(|n| (n.to_string(), (*assign.right).clone())),
+                    _ => None,
+                },
+                _ => None,
+            };
+            match name {
+                Some(name) => named.push(name),
+                None if named.is_empty() => positional.push(a.clone()),
+                None => return None,
+            }
+        }
+        let mut used = vec![false; positional.len()];
+        let mut used_named = vec![false; named.len()];
+        let mut out = String::new();
+        let mut resolved: Vec<syn::Expr> = Vec::new();
+        let mut next = 0;
+        let chars: Vec<char> = text.value().chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            match chars[i] {
+                '{' if chars.get(i + 1) == Some(&'{') => {
+                    out.push_str("{{");
+                    i += 2;
+                }
+                '}' if chars.get(i + 1) == Some(&'}') => {
+                    out.push_str("}}");
+                    i += 2;
+                }
+                '{' => {
+                    let close = chars[i..].iter().position(|&c| c == '}')? + i;
+                    let inside: String = chars[i + 1..close].iter().collect();
+                    let (arg, spec) = match inside.split_once(':') {
+                        Some((arg, spec)) => (arg.trim(), Some(spec)),
+                        None => (inside.trim(), None),
+                    };
+                    if spec.is_some_and(|s| s.contains('$') || s.contains('*')) {
+                        return None;
+                    }
+                    let value = if arg.is_empty() {
+                        let v = positional.get(next)?.clone();
+                        used[next] = true;
+                        next += 1;
+                        v
+                    } else if let Ok(k) = arg.parse::<usize>() {
+                        let v = positional.get(k)?.clone();
+                        used[k] = true;
+                        v
+                    } else if let Some(k) = named.iter().position(|(n, _)| n == arg) {
+                        used_named[k] = true;
+                        named[k].1.clone()
+                    } else {
+                        let word = arg.chars().all(|c| c.is_alphanumeric() || c == '_')
+                            && arg.chars().next().is_some_and(|c| !c.is_ascii_digit());
+                        if !word || syn::parse_str::<syn::Ident>(arg).is_err() || model::rust::RUST_ONLY.contains(&arg) {
+                            self.problems.push(format!("the string {:?} takes `{arg}` from the scope, which Rust cannot", text.value()));
+                            return None;
+                        }
+                        let ident = proc_macro2::Ident::new(arg, Span::call_site());
+                        syn::Expr::Path(syn::ExprPath { attrs: Vec::new(), qself: None, path: ident.into() })
+                    };
+                    out.push_str(&format!("{{{}{}}}", resolved.len(), spec.map(|s| format!(":{s}")).unwrap_or_default()));
+                    resolved.push(value);
+                    i = close + 1;
+                }
+                c => {
+                    out.push(c);
+                    i += 1;
+                }
+            }
+        }
+        let mut all = vec![syn::Expr::Lit(syn::ExprLit {
+            attrs: Vec::new(),
+            lit: syn::Lit::Str(syn::LitStr::new(&out, Span::call_site())),
+        })];
+        all.extend(resolved);
+        // What nothing refers to stays, in its place.
+        all.extend(positional.into_iter().zip(used).filter(|(_, u)| !u).map(|(e, _)| e));
+        for ((name, e), u) in named.into_iter().zip(used_named) {
+            if !u {
+                let name = proc_macro2::Ident::new(&name, Span::call_site());
+                all.push(syn::parse_quote!(#name = #e));
+            }
+        }
+        Some(all)
+    }
+}
+
+impl VisitMut for Canonical {
+    fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
+        let Some(name) = m.path.get_ident().map(|i| i.to_string()) else { return };
+        if name == "matches" {
+            let parsed = m.parse_body_with(|input: syn::parse::ParseStream| {
+                let subject: syn::Expr = input.parse()?;
+                input.parse::<syn::Token![,]>()?;
+                let pat = syn::Pat::parse_multi_with_leading_vert(input)?;
+                let guard = if input.peek(syn::Token![if]) {
+                    input.parse::<syn::Token![if]>()?;
+                    Some(input.parse::<syn::Expr>()?)
+                } else {
+                    None
+                };
+                input.parse::<Option<syn::Token![,]>>()?;
+                Ok((subject, pat, guard))
+            });
+            if let Ok((mut subject, pat, guard)) = parsed {
+                self.visit_expr_mut(&mut subject);
+                let mut tokens = quote::quote!(#subject, #pat);
+                if let Some(mut guard) = guard {
+                    self.visit_expr_mut(&mut guard);
+                    tokens.extend(quote::quote!(if #guard));
+                }
+                m.tokens = tokens;
+            }
+            return;
+        }
+        if !rustim::resolve::BUILTINS.contains(&name.as_str()) {
+            return;
+        }
+        if let Ok(args) = m.parse_body_with(Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
+            let mut args: Vec<syn::Expr> = args.into_iter().collect();
+            for a in &mut args {
+                self.visit_expr_mut(a);
+            }
+            if FORMATS.contains(&name.as_str())
+                && let Some(canonical) = self.canonical(&args)
+            {
+                args = canonical;
+            }
+            m.tokens = quote::quote!(#(#args),*);
+        } else if let Ok((mut value, mut count)) = m.parse_body_with(|input: syn::parse::ParseStream| {
+            let value: syn::Expr = input.parse()?;
+            input.parse::<syn::Token![;]>()?;
+            let count: syn::Expr = input.parse()?;
+            Ok((value, count))
+        }) {
+            self.visit_expr_mut(&mut value);
+            self.visit_expr_mut(&mut count);
+            m.tokens = quote::quote!(#value ; #count);
+        }
+    }
+
+    // `(if a { 1 } else { 2 });` is the statement `if a { 1; } else { 2; }`:
+    // the parentheses only keep Rust from reading the `if` as a statement
+    // before it sees the rest. Without them the comparison reads each the
+    // same way, as a statement or as a block's value by where it stands.
+    // `_ = (if ...)` is the same: the normalizer reads `_ = e` as `e;`.
+    fn visit_block_mut(&mut self, b: &mut syn::Block) {
+        for s in &mut b.stmts {
+            if let syn::Stmt::Expr(e, _) = s {
+                unwrap_statement(e);
+                if let syn::Expr::Assign(a) = e
+                    && matches!(*a.left, syn::Expr::Infer(_))
+                {
+                    unwrap_statement(&mut a.right);
+                }
+            }
+        }
+        visit_mut::visit_block_mut(self, b);
+    }
+
+    // The body of an arm is a statement or a value, as a block's last line.
+    fn visit_arm_mut(&mut self, arm: &mut syn::Arm) {
+        unwrap_statement(&mut arm.body);
+        visit_mut::visit_arm_mut(self, arm);
+    }
+
+    // `else { if ... }` with nothing else in the block is `else if ...`.
+    fn visit_expr_if_mut(&mut self, i: &mut syn::ExprIf) {
+        if let Some((_, other)) = &mut i.else_branch
+            && let syn::Expr::Block(b) = &mut **other
+            && b.attrs.is_empty()
+            && b.label.is_none()
+            && let [syn::Stmt::Expr(syn::Expr::If(inner), None)] = &b.block.stmts[..]
+        {
+            **other = syn::Expr::If(inner.clone());
+        }
+        visit_mut::visit_expr_if_mut(self, i);
+    }
+}
+
+/// An `if`, `match` or block in parentheses, without them.
+fn unwrap_statement(e: &mut syn::Expr) {
+    let mut inner = &*e;
+    while let syn::Expr::Paren(p) = inner
+        && p.attrs.is_empty()
+    {
+        inner = &p.expr;
+    }
+    let block_like = matches!(
+        inner,
+        syn::Expr::If(_)
+            | syn::Expr::Match(_)
+            | syn::Expr::Block(_)
+            | syn::Expr::Unsafe(_)
+            | syn::Expr::Loop(_)
+            | syn::Expr::While(_)
+            | syn::Expr::ForLoop(_)
+    );
+    if block_like && !std::ptr::eq(inner, e) {
+        *e = inner.clone();
+    }
+}
+
+/// Where two texts part, with a little of each around it.
+fn parting(a: &str, b: &str) -> String {
+    let same = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+    let from = same.saturating_sub(60);
+    let part = |text: &str| text.chars().skip(from).take(160).collect::<String>();
+    format!("they part here:\n  model:    …{}\n  compiler: …{}", part(a), part(b))
+}
+
+/// Whether the emitted Rust is the program the model wrote.
+fn same_program(model: &syn::File, emitted: &syn::File) -> Result<(), String> {
+    let (a, b) = (normalize::attrs(&model.attrs), normalize::attrs(&emitted.attrs));
+    if a != b {
+        return Err(format!("the attributes of the file differ:\n  model:    {a}\n  compiler: {b}"));
+    }
+    if model.items.len() != emitted.items.len() {
+        return Err(format!("the model has {} items, the compiler wrote {}", model.items.len(), emitted.items.len()));
+    }
+    for (m, e) in model.items.iter().zip(&emitted.items) {
+        let mut canonical = Canonical::default();
+        let (mut m, mut e) = (m.clone(), e.clone());
+        canonical.visit_item_mut(&mut m);
+        let model_problems = canonical.problems.len();
+        canonical.visit_item_mut(&mut e);
+        if canonical.problems.len() > model_problems {
+            return Err(canonical.problems[model_problems..].join("\n"));
+        }
+        let (m, e) = (normalize::item(&m), normalize::item(&e));
+        if m != e {
+            return Err(parting(&m, &e));
+        }
+    }
+    Ok(())
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Each name the printer wrote, found in the Rust by the source map and
+/// back again.
+fn names_map(rim: &str, out: &rustim::Output, names: &[(usize, String)]) -> Result<(), Failure> {
+    for (at, name) in names {
+        let (line, col) = rustim::line_col(rim, *at);
+        let place = format!("`{name}` at line {line}, column {col}");
+        let found = quietly("the source map panicked", || out.map.to_generated(rim, &out.rust, *at))?;
+        let Some(g) = found else {
+            return Err(failure("the source map does not find a name in the Rust", place));
+        };
+        let there = out.rust.get(g..).is_some_and(|r| r.starts_with(name.as_str()))
+            && !out.rust[..g].chars().next_back().is_some_and(is_word)
+            && !out.rust[g + name.len()..].chars().next().is_some_and(is_word);
+        if !there {
+            let found: String = out.rust.get(g..).unwrap_or_default().chars().take(30).collect();
+            return Err(failure("the source map finds another name in the Rust", format!("{place} goes to {found:?}")));
+        }
+        let back = quietly("the source map panicked", || out.map.to_source(rim, &out.rust, g))?;
+        if back.map(|s| s.start) != Some(*at) {
+            return Err(failure("the source map does not come back to a name", format!("{place} comes back to {back:?}")));
+        }
+    }
+    Ok(())
+}
+
+/// A case takes this long at most, without optimizations.
+const SLOW: Duration = Duration::from_secs(10);
+
+/// Every property of one case.
+fn check(rim: &str, model_rust: &str, names: &[(usize, String)]) -> Result<(), Failure> {
+    let started = Instant::now();
+    let model = syn::parse_file(model_rust).map_err(|e| failure("the model's Rust does not parse (a bug of the model)", e.to_string()))?;
+    let out = quietly("the compiler panicked", || rustim::compile(rim))?
+        .map_err(|d| rejected("the compiler rejects the program", rim, &d))?;
+    let emitted = syn::parse_file(&out.rust).map_err(|e| failure("the compiler's Rust does not parse", e.to_string()))?;
+    same_program(&model, &emitted).map_err(|d| failure("the compiler's Rust is another program", d))?;
+    names_map(rim, &out, names)?;
+    let formatted = quietly("the formatter panicked", || rustim::fmt::format(rim))?
+        .map_err(|d| rejected("the formatter rejects the program", rim, &d))?;
+    let again = quietly("the formatter panicked on its own output", || rustim::fmt::format(&formatted))?
+        .map_err(|d| rejected("the formatter rejects its own output", &formatted, &d))?;
+    if again != formatted {
+        return Err(failure("formatting twice is not formatting once", format!("once:\n{formatted}\ntwice:\n{again}")));
+    }
+    let after = quietly("the compiler panicked on formatted text", || rustim::compile(&formatted))?
+        .map_err(|d| rejected("the compiler rejects the formatted program", &formatted, &d))?;
+    let after = syn::parse_file(&after.rust).map_err(|e| failure("the compiler's Rust does not parse", e.to_string()))?;
+    same_program(&model, &after).map_err(|d| failure("formatting changed the program", format!("{d}\nformatted:\n{formatted}")))?;
+    if started.elapsed() > SLOW {
+        return Err(failure("a case took too long", format!("{:?}", started.elapsed())));
+    }
+    Ok(())
+}
+
+fn check_case(case: &Case) -> Result<(), Failure> {
+    if !model::shrink::valid(&case.file) {
+        return Err(failure("the generator made a program it calls invalid (a bug of the model)", String::new()));
+    }
+    check(&case.rim.text, &case.rust, &case.rim.names)
+}
+
+/// Rust laid out for a person to read, if it parses.
+fn pretty(rust: &str) -> String {
+    syn::parse_file(rust).map(|f| prettyplease::unparse(&f)).unwrap_or_else(|_| rust.to_string())
+}
+
+/// Shrink a failing case, write it out, and say what it is.
+fn report(n: u64, seed: u64, case: Case, first: Failure) -> String {
+    let (what, key) = (first.what, first.key.clone());
+    let small = model::shrink::shrink(
+        &case.file,
+        &mut |file| {
+            let case = Case::new(file.clone());
+            matches!(check_case(&case), Err(f) if f.what == what && f.key == key)
+        },
+        4000,
+    );
+    let small = Case::new(small);
+    let broken = check_case(&small).err().unwrap_or(first);
+    let emitted = match quietly("", || rustim::compile(&small.rim.text)) {
+        Ok(Ok(out)) => pretty(&out.rust),
+        Ok(Err(d)) => format!("// {}\n", d.message),
+        Err(f) => format!("// the compiler panicked: {}\n", f.detail),
+    };
+    let dir = root().join("target/generated").join(format!("case-{n}"));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&dir);
+    let _ = fs::write(dir.join("case.rim"), &small.rim.text);
+    let _ = fs::write(dir.join("model.rs"), pretty(&small.rust));
+    let _ = fs::write(dir.join("emitted.rs"), &emitted);
+    let _ = fs::write(dir.join("why.txt"), format!("{}\n\n{}\n", broken.what, broken.detail));
+    format!(
+        "case {n} (seed {seed}): {}\n{}\n\nRustim:\n{}\nthe model's Rust:\n{}\nthe compiler's Rust:\n{}\n(in {})",
+        broken.what,
+        broken.detail,
+        small.rim.text,
+        pretty(&small.rust),
+        emitted,
+        dir.display()
+    )
+}
+
+/// The bugs found before, kept with the Rust the model wrote for them.
+fn replay() -> Vec<String> {
+    let dir = root().join("tests/generated");
+    let Ok(entries) = fs::read_dir(&dir) else { return Vec::new() };
+    let mut paths: Vec<PathBuf> =
+        entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "rim")).collect();
+    paths.sort();
+    let mut failures = Vec::new();
+    for path in paths {
+        let rim = fs::read_to_string(&path).unwrap();
+        let rust = fs::read_to_string(path.with_extension("rs")).unwrap_or_default();
+        if let Err(f) = check(&rim, &rust, &[]) {
+            failures.push(format!("{}: {}\n{}", path.display(), f.what, f.detail));
+        }
+    }
+    failures
+}
+
+/// The seed of case `n` of a run: runs of different seeds share no case.
+fn case_seed(seed: u64, n: u64) -> u64 {
+    (seed << 32) ^ n
+}
+
+/// How many failures to shrink and show before the run stops.
+const ENOUGH: usize = 5;
+
+fn run(cases: u64, seed: u64) {
+    let hook = panic::take_hook();
+    panic::set_hook(Box::new(|info| {
+        let at = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+        PANICKED_AT.with(|p| *p.borrow_mut() = at);
+    }));
+    let started = Instant::now();
+    let mut failures = replay();
+    let next = AtomicU64::new(0);
+    let failed = AtomicUsize::new(failures.len());
+    let lines = AtomicU64::new(0);
+    let found = Mutex::new(Vec::new());
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let work = || {
+                loop {
+                    let n = next.fetch_add(1, Ordering::Relaxed);
+                    if n >= cases || failed.load(Ordering::Relaxed) >= ENOUGH {
+                        break;
+                    }
+                    let case = model::case(case_seed(seed, n));
+                    lines.fetch_add(case.rim.text.lines().count() as u64, Ordering::Relaxed);
+                    if let Err(f) = check_case(&case)
+                        && failed.fetch_add(1, Ordering::Relaxed) < ENOUGH
+                    {
+                        let report = report(n, seed, case, f);
+                        found.lock().unwrap().push((n, report));
+                    }
+                }
+            };
+            std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(scope, work).expect("a thread");
+        }
+    });
+    panic::set_hook(hook);
+    let mut found = found.into_inner().unwrap();
+    found.sort_by_key(|(n, _)| *n);
+    failures.extend(found.into_iter().map(|(_, r)| r));
+    let ran = next.load(Ordering::Relaxed).min(cases);
+    eprintln!(
+        "{ran} generated programs, {} lines of Rustim, checked in {:.1?} (seed {seed})",
+        lines.load(Ordering::Relaxed),
+        started.elapsed()
+    );
+    assert!(failures.is_empty(), "{} failed:\n\n{}", failures.len(), failures.join("\n\n"));
+}
+
+#[test]
+fn generated_programs_mean_what_the_spec_says() {
+    let cases = std::env::var("RIM_GENERATED").ok().and_then(|n| n.parse().ok()).unwrap_or(500);
+    let seed = std::env::var("RIM_GENERATED_SEED").ok().and_then(|n| n.parse().ok()).unwrap_or(0);
+    run(cases, seed);
+}

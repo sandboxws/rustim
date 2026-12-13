@@ -1,0 +1,830 @@
+//! The Rust that the spec says a program means.
+//!
+//! Every operand is put in parentheses, so that no rule of Rust's precedence
+//! is needed here: the comparison takes parentheses off before it looks.
+//! Where a `;` goes follows spec 7, "Values and statements".
+
+use super::ast::*;
+
+/// Words that Rust reserves and Rustim does not, and `do`, which both do:
+/// a name spelled with one of them is a raw identifier in Rust.
+pub const RUST_ONLY: &[&str] = &[
+    "abstract", "become", "box", "do", "final", "gen", "macro", "override", "priv", "try", "typeof", "unsized",
+    "virtual", "yield",
+];
+
+pub fn ident(name: &str) -> String {
+    if RUST_ONLY.contains(&name) { format!("r#{name}") } else { name.to_string() }
+}
+
+pub fn file(f: &File) -> String {
+    let mut p = Printer { out: String::new() };
+    for item in &f.items {
+        p.item(item);
+        p.out.push('\n');
+    }
+    p.out
+}
+
+struct Printer {
+    out: String,
+}
+
+/// An expression that ends in a block of its own, as a statement.
+fn block_like(e: &Expr) -> bool {
+    matches!(
+        e,
+        Expr::If(..)
+            | Expr::IfThen(..)
+            | Expr::Match(..)
+            | Expr::While { .. }
+            | Expr::For { .. }
+            | Expr::Loop { .. }
+            | Expr::Do { .. }
+            | Expr::Unsafe(_)
+    )
+}
+
+/// An expression that needs no parentheses around it anywhere.
+fn atomic(e: &Expr) -> bool {
+    matches!(e, Expr::Lit(_) | Expr::Local(_) | Expr::Path(_))
+}
+
+impl Printer {
+    fn w(&mut self, s: &str) {
+        self.out.push_str(s);
+    }
+
+    fn item(&mut self, item: &Item) {
+        match item {
+            Item::Fixed { rust, .. } => self.w(rust),
+            Item::Fn(f) => self.func(f),
+        }
+    }
+
+    fn func(&mut self, f: &Func) {
+        self.w(&format!("fn {}(", ident(&f.name)));
+        for (i, p) in f.params.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            self.pat(&p.pat);
+            self.w(": ");
+            self.ty(&p.ty);
+        }
+        self.w(")");
+        if let Some(ret) = &f.ret {
+            self.w(" -> ");
+            self.ty(ret);
+        }
+        self.w(" ");
+        let value = f.ret.is_some();
+        match &f.body {
+            Body::Block(b) => self.block(b, value),
+            Body::Expr(e) => {
+                self.w("{ ");
+                self.value(e, value);
+                self.w(" }");
+            }
+        }
+    }
+
+    pub fn ty(&mut self, t: &Type) {
+        match t {
+            Type::Name(n) => self.w(n),
+            Type::Path(segs) => self.w(&segs.join("::")),
+            Type::Generic(n, args) => {
+                self.w(n);
+                self.w("<");
+                self.types(args);
+                self.w(">");
+            }
+            Type::Option(t) => {
+                self.w("Option<");
+                self.ty(t);
+                self.w(">");
+            }
+            Type::Result(t, e) => {
+                self.w("Result<");
+                self.ty(t);
+                self.w(", ");
+                self.ty(e);
+                self.w(">");
+            }
+            Type::Ref { lifetime, mutable, inner } => {
+                self.w("&");
+                if let Some(l) = lifetime {
+                    self.w(&format!("'{l} "));
+                }
+                if *mutable {
+                    self.w("mut ");
+                }
+                self.ty(inner);
+            }
+            Type::Slice(t) => {
+                self.w("[");
+                self.ty(t);
+                self.w("]");
+            }
+            Type::Array(t, n) => {
+                self.w("[");
+                self.ty(t);
+                self.w(&format!("; {n}]"));
+            }
+            Type::Tuple(ts) => {
+                self.w("(");
+                self.types(ts);
+                if ts.len() == 1 {
+                    self.w(",");
+                }
+                self.w(")");
+            }
+            Type::FnPtr(args, ret) => {
+                self.w("fn(");
+                self.types(args);
+                self.w(")");
+                if let Some(r) = ret {
+                    self.w(" -> ");
+                    self.ty(r);
+                }
+            }
+            Type::Infer => self.w("_"),
+        }
+    }
+
+    fn types(&mut self, ts: &[Type]) {
+        for (i, t) in ts.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            self.ty(t);
+        }
+    }
+
+    fn lit(&mut self, l: &Lit) {
+        match l {
+            Lit::Text(t) => self.w(t),
+            Lit::Bool(b) => self.w(if *b { "true" } else { "false" }),
+        }
+    }
+
+    fn path(&mut self, segs: &[String]) {
+        let names: Vec<String> = segs.iter().map(|s| ident(s)).collect();
+        self.w(&names.join("::"));
+    }
+
+    pub fn pat(&mut self, p: &Pat) {
+        match p {
+            Pat::Wild => self.w("_"),
+            Pat::Rest => self.w(".."),
+            Pat::Bind { name, by_ref, mutable, sub } => {
+                if *by_ref {
+                    self.w("ref ");
+                }
+                if *mutable {
+                    self.w("mut ");
+                }
+                self.w(&ident(name));
+                if let Some(sub) = sub {
+                    self.w(" @ ");
+                    self.pat_operand(sub);
+                }
+            }
+            Pat::Lit(l) => self.lit(l),
+            Pat::Neg(t) => self.w(&format!("-{t}")),
+            Pat::Tuple(ps) => {
+                self.w("(");
+                self.pats(ps);
+                if ps.len() == 1 {
+                    self.w(",");
+                }
+                self.w(")");
+            }
+            Pat::TupleStruct(path, ps) => {
+                self.path(path);
+                self.w("(");
+                self.pats(ps);
+                self.w(")");
+            }
+            Pat::Struct(path, fields, rest) => {
+                self.path(path);
+                self.w(" { ");
+                for (i, (name, pat)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        self.w(", ");
+                    }
+                    self.w(&ident(name));
+                    if let Some(pat) = pat {
+                        self.w(": ");
+                        self.pat(pat);
+                    }
+                }
+                if *rest {
+                    self.w(if fields.is_empty() { ".." } else { ", .." });
+                }
+                self.w(" }");
+            }
+            Pat::Path(path) => self.path(path),
+            Pat::Slice(ps) => {
+                self.w("[");
+                self.pats(ps);
+                self.w("]");
+            }
+            Pat::Ref { mutable, pat } => {
+                self.w(if *mutable { "&mut " } else { "&" });
+                self.pat_operand(pat);
+            }
+            Pat::Range { start, end, inclusive } => {
+                if let Some(s) = start {
+                    self.w(s);
+                }
+                self.w(if *inclusive { "..=" } else { ".." });
+                if let Some(e) = end {
+                    self.w(e);
+                }
+            }
+            Pat::Or(ps) => {
+                for (i, p) in ps.iter().enumerate() {
+                    if i > 0 {
+                        self.w(" | ");
+                    }
+                    self.pat(p);
+                }
+            }
+        }
+    }
+
+    /// A pattern after `&` or `@`, where an or-pattern or a range needs
+    /// parentheses.
+    fn pat_operand(&mut self, p: &Pat) {
+        if matches!(p, Pat::Or(_) | Pat::Range { .. } | Pat::Bind { sub: Some(_), .. }) {
+            self.w("(");
+            self.pat(p);
+            self.w(")");
+        } else {
+            self.pat(p);
+        }
+    }
+
+    fn pats(&mut self, ps: &[Pat]) {
+        for (i, p) in ps.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            self.pat(p);
+        }
+    }
+
+    /// A block: `value` says whether its value is used.
+    fn block(&mut self, b: &Block, value: bool) {
+        self.w("{ ");
+        let n = b.stmts.len();
+        for (i, s) in b.stmts.iter().enumerate() {
+            let last = i + 1 == n;
+            match s {
+                Stmt::Let { pat, ty, init, els } => {
+                    self.w("let ");
+                    self.pat(pat);
+                    if let Some(t) = ty {
+                        self.w(": ");
+                        self.ty(t);
+                    }
+                    if let Some(e) = init {
+                        self.w(" = ");
+                        self.sub(e);
+                    }
+                    if let Some(els) = els {
+                        self.w(" else ");
+                        self.block(els, false);
+                    }
+                    self.w("; ");
+                }
+                Stmt::Expr(e) if last && value => self.value(e, true),
+                // A statement that ends in a block needs no `;`, where the
+                // block's value is not used. Where it is, the `;` says that
+                // this is no value: a last `()` follows.
+                Stmt::Expr(e) if !value && block_like(e) => {
+                    self.value(e, false);
+                    self.w(" ");
+                }
+                Stmt::Expr(e) => {
+                    self.value(e, false);
+                    self.w("; ");
+                }
+                Stmt::Discard(e) => {
+                    self.w("_ = ");
+                    self.sub(e);
+                    self.w("; ");
+                }
+                Stmt::Unit => {}
+            }
+        }
+        self.w("}");
+    }
+
+    /// An expression in a place of its own: a statement, a block's value,
+    /// a body. `value` says whether its value is used, which matters to the
+    /// blocks inside it.
+    fn value(&mut self, e: &Expr, value: bool) {
+        match e {
+            Expr::If(c, then, els) => self.if_else(c, then, els.as_ref(), value),
+            // Used as a statement, its branches are statements: spec 7.
+            Expr::IfThen(c, a, b) => {
+                let end = if value { " }" } else { "; }" };
+                self.w("if ");
+                self.cond(c);
+                self.w(" { ");
+                self.value(a, value);
+                self.w(end);
+                // `else if`, as the `else` of an `if` with blocks is written.
+                if matches!(**b, Expr::IfThen(..)) {
+                    self.w(" else ");
+                    self.value(b, value);
+                } else {
+                    self.w(" else { ");
+                    self.value(b, value);
+                    self.w(end);
+                }
+            }
+            Expr::Match(x, arms) => self.match_arms(x, arms, value),
+            Expr::Do { label, body } => {
+                self.label(label);
+                self.block(body, value);
+            }
+            Expr::Unsafe(b) => {
+                self.w("unsafe ");
+                self.block(b, value);
+            }
+            Expr::Assign(a, b) => {
+                self.place(a);
+                self.w(" = ");
+                self.sub(b);
+            }
+            Expr::Compound(op, a, b) => {
+                self.place(a);
+                self.w(&format!(" {}= ", binop(*op)));
+                self.sub(b);
+            }
+            _ => self.expr(e),
+        }
+    }
+
+    fn label(&mut self, label: &Option<String>) {
+        if let Some(l) = label {
+            self.w(&format!("'{l}: "));
+        }
+    }
+
+    /// The left side of an assignment, which takes no parentheses.
+    fn place(&mut self, e: &Expr) {
+        self.expr(e);
+    }
+
+    /// What goes before `.`: a number in parentheses, unless its suffix
+    /// ends it.
+    fn receiver(&mut self, e: &Expr) {
+        if bare_number(e) {
+            self.w("(");
+            self.expr(e);
+            self.w(")");
+        } else {
+            self.sub(e);
+        }
+    }
+
+    /// An operand: in parentheses unless it cannot need them.
+    fn sub(&mut self, e: &Expr) {
+        if atomic(e) {
+            self.expr(e);
+        } else {
+            self.w("(");
+            self.value(e, true);
+            self.w(")");
+        }
+    }
+
+    fn cond(&mut self, c: &Cond) {
+        match c {
+            Cond::Expr(e) => self.sub(e),
+            Cond::Let(parts) => {
+                for (i, part) in parts.iter().enumerate() {
+                    if i > 0 {
+                        self.w(" && ");
+                    }
+                    match part {
+                        CondPart::Expr(e) => self.sub(e),
+                        CondPart::Let(p, e) => {
+                            self.w("let ");
+                            self.pat(p);
+                            self.w(" = ");
+                            self.sub(e);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn if_else(&mut self, c: &Cond, then: &Block, els: Option<&Else>, value: bool) {
+        self.w("if ");
+        self.cond(c);
+        self.w(" ");
+        // Without an `else` there is no value: spec 7.
+        self.block(then, value && els.is_some());
+        match els {
+            None => {}
+            Some(Else::Block(b)) => {
+                self.w(" else ");
+                self.block(b, value);
+            }
+            Some(Else::If(c, b, more)) => {
+                self.w(" else ");
+                self.if_else(c, b, more.as_deref(), value);
+            }
+        }
+    }
+
+    fn match_arms(&mut self, x: &Expr, arms: &[Arm], value: bool) {
+        self.w("match ");
+        self.sub(x);
+        self.w(" { ");
+        for arm in arms {
+            self.pat(&arm.pat);
+            if let Some(g) = &arm.guard {
+                self.w(" if ");
+                self.sub(g);
+            }
+            self.w(" => ");
+            match &arm.body {
+                ArmBody::Expr(e) => self.arm_value(e, value),
+                ArmBody::Block(b) => self.block(b, value),
+            }
+            self.w(", ");
+        }
+        self.w("}");
+    }
+
+    /// The body of an arm written on one line: its value is the arm's.
+    fn arm_value(&mut self, e: &Expr, value: bool) {
+        match e {
+            _ if block_like(e) => self.value(e, value),
+            Expr::Assign(..) | Expr::Compound(..) => {
+                self.w("{ ");
+                self.value(e, false);
+                self.w(" }");
+            }
+            _ if value => self.sub(e),
+            // The value of a statement's arm is not used: a block with the
+            // expression as its statement says the same.
+            _ => {
+                self.w("{ ");
+                self.value(e, false);
+                self.w("; }");
+            }
+        }
+    }
+
+    fn args(&mut self, args: &[Expr]) {
+        for (i, a) in args.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            self.sub(a);
+        }
+    }
+
+    fn closure_head(&mut self, moves: bool, params: &[(Pat, Option<Type>)]) {
+        if moves {
+            self.w("move ");
+        }
+        self.w("|");
+        for (i, (p, t)) in params.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            self.pat(p);
+            if let Some(t) = t {
+                self.w(": ");
+                self.ty(t);
+            }
+        }
+        self.w("| ");
+    }
+
+    fn format(&mut self, f: &Format) {
+        // Code is moved out to arguments of its own, after the explicit
+        // ones: the indices of those stay as written.
+        let mut text = String::new();
+        let mut moved = Vec::new();
+        for piece in &f.pieces {
+            match piece {
+                Piece::Text(t) => text.push_str(&escape_format(t)),
+                Piece::Next(spec) => text.push_str(&placeholder("", spec)),
+                Piece::Index(i, spec) => text.push_str(&placeholder(&i.to_string(), spec)),
+                Piece::Name(n, spec) => text.push_str(&placeholder(n, spec)),
+                Piece::Code(e, spec) => {
+                    text.push_str(&placeholder(&(f.args.len() + moved.len()).to_string(), spec));
+                    moved.push(e);
+                }
+            }
+        }
+        self.w(&format!("\"{text}\""));
+        for a in f.args.iter().chain(moved) {
+            self.w(", ");
+            self.sub(a);
+        }
+        for (n, e) in &f.named {
+            self.w(&format!(", {n} = "));
+            self.sub(e);
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        match e {
+            Expr::Lit(l) => self.lit(l),
+            Expr::Local(n) => self.w(&ident(n)),
+            Expr::Path(segs) => {
+                for (i, s) in segs.iter().enumerate() {
+                    if i > 0 {
+                        self.w("::");
+                    }
+                    self.w(&ident(&s.name));
+                    if !s.args.is_empty() {
+                        self.w("::<");
+                        self.types(&s.args);
+                        self.w(">");
+                    }
+                }
+            }
+            Expr::Paren(inner) => self.sub(inner),
+            Expr::Unary(op, x) => {
+                self.w(match op {
+                    UnOp::Neg => "-",
+                    UnOp::Deref => "*",
+                    UnOp::Not => "!",
+                });
+                self.sub(x);
+            }
+            Expr::Ref { mutable, expr } => {
+                self.w(if *mutable { "&mut " } else { "&" });
+                self.sub(expr);
+            }
+            Expr::Binary(op, a, b) => {
+                self.sub(a);
+                self.w(&format!(" {} ", binop(*op)));
+                self.sub(b);
+            }
+            Expr::Cast(x, t) => {
+                self.sub(x);
+                self.w(" as ");
+                self.ty(t);
+            }
+            Expr::Range { start, end, inclusive } => {
+                if let Some(s) = start {
+                    self.sub(s);
+                }
+                self.w(if *inclusive { "..=" } else { ".." });
+                if let Some(e) = end {
+                    self.sub(e);
+                }
+            }
+            Expr::Assign(..) | Expr::Compound(..) => {
+                self.w("{ ");
+                self.value(e, false);
+                self.w(" }");
+            }
+            Expr::Call(f, args) => {
+                self.sub(f);
+                self.w("(");
+                self.args(args);
+                self.w(")");
+            }
+            Expr::Method { recv, name, args_ty, args } => {
+                self.receiver(recv);
+                self.w(&format!(".{}", ident(name)));
+                if !args_ty.is_empty() {
+                    self.w("::<");
+                    self.types(args_ty);
+                    self.w(">");
+                }
+                self.w("(");
+                self.args(args);
+                self.w(")");
+            }
+            Expr::Field(x, n) => {
+                self.receiver(x);
+                self.w(&format!(".{}", ident(n)));
+            }
+            Expr::TupleField(x, i) => {
+                self.receiver(x);
+                self.w(&format!(".{i}"));
+            }
+            Expr::Index(x, i) => {
+                self.sub(x);
+                self.w("[");
+                self.sub(i);
+                self.w("]");
+            }
+            Expr::Try(x) => {
+                self.sub(x);
+                self.w("?");
+            }
+            Expr::Closure { moves, params, ret, body } => {
+                self.closure_head(*moves, params);
+                if let Some(r) = ret {
+                    self.w("-> ");
+                    self.ty(r);
+                    self.w(" { ");
+                    self.value(body, true);
+                    self.w(" }");
+                } else {
+                    self.sub(body);
+                }
+            }
+            Expr::ClosureBlock { moves, params, ret, body } => {
+                self.closure_head(*moves, params);
+                if let Some(r) = ret {
+                    self.w("-> ");
+                    self.ty(r);
+                    self.w(" ");
+                }
+                self.block(body, true);
+            }
+            Expr::If(..) | Expr::IfThen(..) | Expr::Match(..) | Expr::Do { .. } | Expr::Unsafe(_) => self.value(e, true),
+            Expr::While { label, cond, body } => {
+                self.label(label);
+                self.w("while ");
+                self.cond(cond);
+                self.w(" ");
+                self.block(body, false);
+            }
+            Expr::For { label, pat, iter, body } => {
+                self.label(label);
+                self.w("for ");
+                self.pat(pat);
+                self.w(" in ");
+                self.sub(iter);
+                self.w(" ");
+                self.block(body, false);
+            }
+            Expr::Loop { label, body } => {
+                self.label(label);
+                self.w("loop ");
+                self.block(body, false);
+            }
+            Expr::Break { label, value } => {
+                self.w("break");
+                if let Some(l) = label {
+                    self.w(&format!(" '{l}"));
+                }
+                if let Some(v) = value {
+                    self.w(" ");
+                    self.sub(v);
+                }
+            }
+            Expr::Continue(label) => {
+                self.w("continue");
+                if let Some(l) = label {
+                    self.w(&format!(" '{l}"));
+                }
+            }
+            Expr::Return(v) => {
+                self.w("return");
+                if let Some(v) = v {
+                    self.w(" ");
+                    self.sub(v);
+                }
+            }
+            Expr::Struct { path, fields, base } => {
+                self.path(path);
+                self.w(" { ");
+                for (i, (name, value)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        self.w(", ");
+                    }
+                    self.w(&ident(name));
+                    if let Some(v) = value {
+                        self.w(": ");
+                        self.sub(v);
+                    }
+                }
+                if let Some(b) = base {
+                    if !fields.is_empty() {
+                        self.w(", ");
+                    }
+                    self.w("..");
+                    self.sub(b);
+                }
+                self.w(" }");
+            }
+            Expr::Tuple(items) => {
+                self.w("(");
+                self.args(items);
+                if items.len() == 1 {
+                    self.w(",");
+                }
+                self.w(")");
+            }
+            Expr::Array(items) => {
+                self.w("[");
+                self.args(items);
+                self.w("]");
+            }
+            Expr::Repeat(v, n) => {
+                self.w("[");
+                self.sub(v);
+                self.w("; ");
+                self.sub(n);
+                self.w("]");
+            }
+            Expr::FString(f) => {
+                self.w("format!(");
+                self.format(f);
+                self.w(")");
+            }
+            Expr::FormatCall(m, f) => {
+                self.w(&format!("{}!(", format_macro(*m)));
+                self.format(f);
+                self.w(")");
+            }
+            Expr::Vec(items) => {
+                self.w("vec![");
+                self.args(items);
+                self.w("]");
+            }
+            Expr::AssertEq(a, b) => {
+                self.w("assert_eq!(");
+                self.sub(a);
+                self.w(", ");
+                self.sub(b);
+                self.w(")");
+            }
+            Expr::Matches(x, p, guard) => {
+                self.w("matches!(");
+                self.sub(x);
+                self.w(", ");
+                self.pat(p);
+                if let Some(g) = guard {
+                    self.w(" if ");
+                    self.sub(g);
+                }
+                self.w(")");
+            }
+        }
+    }
+}
+
+pub fn binop(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Or => "||",
+        BinOp::And => "&&",
+        BinOp::Eq => "==",
+        BinOp::Ne => "!=",
+        BinOp::Lt => "<",
+        BinOp::Le => "<=",
+        BinOp::Gt => ">",
+        BinOp::Ge => ">=",
+        BinOp::BitOr => "|",
+        BinOp::BitXor => "^",
+        BinOp::BitAnd => "&",
+        BinOp::Shl => "<<",
+        BinOp::Shr => ">>",
+        BinOp::Add => "+",
+        BinOp::Sub => "-",
+        BinOp::Mul => "*",
+        BinOp::Div => "/",
+        BinOp::Rem => "%",
+    }
+}
+
+pub fn format_macro(m: FormatMacro) -> &'static str {
+    match m {
+        FormatMacro::Print => "print",
+        FormatMacro::Println => "println",
+        FormatMacro::Eprint => "eprint",
+        FormatMacro::Eprintln => "eprintln",
+        FormatMacro::Format => "format",
+        FormatMacro::Panic => "panic",
+    }
+}
+
+/// Literal text inside a format string: Rust's escapes, and braces doubled.
+pub fn escape_format(t: &str) -> String {
+    let mut out = String::new();
+    for c in t.chars() {
+        match c {
+            '{' => out.push_str("{{"),
+            '}' => out.push_str("}}"),
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn placeholder(arg: &str, spec: &str) -> String {
+    if spec.is_empty() { format!("{{{arg}}}") } else { format!("{{{arg}:{spec}}}") }
+}

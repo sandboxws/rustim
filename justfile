@@ -49,6 +49,11 @@ speed:
 fuzz n="300000":
     RIM_FUZZ={{ n }} cargo test --release -p rustim --test fuzz
 
+# `n` generated programs checked against a model of the spec; a case that fails is written to target/generated/.
+[group('dev')]
+generated n="100000" seed="0":
+    RIM_GENERATED={{ n }} RIM_GENERATED_SEED={{ seed }} cargo test --release -p rustim-cli --test generated -- --nocapture generated_programs
+
 # The playground: its compiler built for WebAssembly, and its tests.
 [group('dev')]
 website:
@@ -79,7 +84,7 @@ vscode:
 
 # What CI ran on Linux, in order: the tests, clippy, the MSRV, the playground, speed and fuzz, the grammar.
 [group('dev')]
-ci: test clippy msrv website speed fuzz tree-sitter
+ci: test clippy msrv website speed fuzz generated tree-sitter
 
 # Recipes for one's own machines, kept out of git.
 import? 'local.just'

@@ -1,0 +1,1088 @@
+//! Makes programs at random, from a seed.
+//!
+//! The generator keeps track of what each name is (a local, a module, a
+//! type, a constant, a label), because spec 3 decides from that how a
+//! chain of dots is read. It makes only programs that the spec says are
+//! valid Rustim, and gives every name a spelling the rules of spec 3 read
+//! the intended way. The programs need not type-check: nothing here is
+//! compiled by rustc.
+
+use super::ast::*;
+use super::random::Random;
+
+/// The declarations that the generated functions refer to.
+pub const PRELUDE: &[(&str, &str)] = &[
+    (
+        "mod m0\n  pub fn f0(a: i32) -> i32 = a\n  pub const LIMIT_0: i32 = 3\n  pub struct Unit0\n  pub mod inner\n    pub fn f1() -> i32 = 1\n",
+        "mod m0 { pub fn f0(a: i32) -> i32 { a } pub const LIMIT_0: i32 = 3; pub struct Unit0; pub mod inner { pub fn f1() -> i32 { 1 } } }",
+    ),
+    (
+        "@derive(Clone, Copy)\nstruct Point\n  x: i32\n  y: i32\n",
+        "#[derive(Clone, Copy)] struct Point { x: i32, y: i32 }",
+    ),
+    (
+        "enum Shape\n  Circle(f64)\n  Rect { w: f64, h: f64 }\n  Empty\n",
+        "enum Shape { Circle(f64), Rect { w: f64, h: f64 }, Empty }",
+    ),
+    ("const LIMIT: usize = 10\n", "const LIMIT: usize = 10;"),
+    ("static TABLE: [u8; 4] = [1, 2, 3, 4]\n", "static TABLE: [u8; 4] = [1, 2, 3, 4];"),
+    ("fn helper(a: i32, b: i32) -> i32 = a + b\n", "fn helper(a: i32, b: i32) -> i32 { a + b }"),
+];
+
+/// Names that take a rule of their own: Rustim's reserved words, Rust's
+/// reserved words, words that are keywords only in some places, a module
+/// and a function of the prelude, and names the translator uses for itself.
+const TRICKY: &[&str] = &[
+    "then", "and", "or", "not", "do", "gen", "try", "yield", "box", "final", "macro", "priv", "own", "test", "rust",
+    // KNOWN(R15): `union` at the start of a line before `as`.
+    "safe", "raw", "m0", "helper", "it", "out",
+];
+
+const INTEGERS: &[&str] =
+    &["0", "1", "2", "7", "42", "1_000", "0xff", "0o17", "0b1010", "7u8", "300i64", "5usize", "9_u32"];
+const FLOATS: &[&str] = &["1.5", "2.0", "1e9", "2.5e-3", "3.0f32", "0.5_f64"];
+const CHARS: &[&str] = &["'a'", "'\\n'", "'\\u{1F600}'", "b'a'", "'\\''", "'\"'", "'{'", "'é'"];
+const STRINGS: &[&str] = &[
+    "\"text\"",
+    "\"\"",
+    "\"with {braces} and {{doubled}}\"",
+    "\"tab\\tnewline\\n\"",
+    "\"quote \\\" inside\"",
+    "\"back\\\\slash\"",
+    "r\"raw {x} \\d\"",
+    "r#\"raw \"quoted\" {y}\"#",
+    "b\"bytes\"",
+    "c\"cstr\"",
+    "\"é名😀\"",
+    "\"// not a comment\"",
+    "\"a\\u{1F600}b\"",
+];
+const SPECS: &[&str] = &["", "", "", "?", ">5", "<3", "^7", "#?", "x", "08.3", "+", "e"];
+
+/// What a `break` or a `continue` can reach.
+struct Breakable {
+    label: Option<String>,
+    /// `loop`, or a labeled `do`: a `break` there may carry a value.
+    takes_value: bool,
+    /// A loop, which `continue` can go to the start of.
+    is_loop: bool,
+}
+
+pub struct Gen {
+    r: Random,
+    next_name: usize,
+    next_label: usize,
+    scopes: Vec<Vec<String>>,
+    /// The loops and labeled blocks around, innermost last; `None` marks
+    /// the body of a closure, which a `break` cannot leave.
+    breakables: Vec<Option<Breakable>>,
+    returns: bool,
+    /// How many format strings the code being made is inside.
+    strings: usize,
+    /// Whether it is a match guard.
+    guard: bool,
+}
+
+pub fn file(seed: u64) -> File {
+    let mut g = Gen {
+        r: Random::new(seed),
+        next_name: 0,
+        next_label: 0,
+        scopes: Vec::new(),
+        breakables: Vec::new(),
+        returns: false,
+        strings: 0,
+        guard: false,
+    };
+    let mut items: Vec<Item> = PRELUDE.iter().map(|&(rim, rust)| Item::Fixed { rim, rust }).collect();
+    for i in 0..g.r.below(3) + 1 {
+        items.push(Item::Fn(g.func(i)));
+    }
+    File { items }
+}
+
+impl Gen {
+    fn fresh(&mut self) -> String {
+        self.next_name += 1;
+        format!("v{}", self.next_name - 1)
+    }
+
+    /// A name for a new local: most are fresh, a few are tricky.
+    fn local_name(&mut self) -> String {
+        if self.r.one_in(12) {
+            let name = self.r.pick(TRICKY).to_string();
+            if !self.in_scope(&name) {
+                return name;
+            }
+        }
+        self.fresh()
+    }
+
+    fn label(&mut self) -> String {
+        self.next_label += 1;
+        format!("l{}", self.next_label - 1)
+    }
+
+    fn in_scope(&self, name: &str) -> bool {
+        self.scopes.iter().any(|s| s.iter().any(|n| n == name))
+    }
+
+    fn bind(&mut self, name: &str) {
+        if let Some(s) = self.scopes.last_mut() {
+            s.push(name.to_string());
+        }
+    }
+
+    fn locals(&self) -> Vec<String> {
+        let mut all: Vec<String> = self.scopes.iter().flatten().cloned().collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
+    fn func(&mut self, i: usize) -> Func {
+        self.scopes.push(Vec::new());
+        let mut params = Vec::new();
+        for _ in 0..self.r.below(3) {
+            let name = self.fresh();
+            let ty = self.ty(2);
+            params.push(Param { pat: Pat::Bind { name: name.clone(), by_ref: false, mutable: false, sub: None }, ty });
+            self.bind(&name);
+        }
+        let ret = if self.r.one_in(3) { None } else { Some(self.ty(2)) };
+        self.returns = ret.is_some();
+        let body = if ret.is_some() && self.r.one_in(5) {
+            Body::Expr(self.tail_expr(3))
+        } else {
+            Body::Block(self.block(4, ret.is_some()))
+        };
+        self.scopes.pop();
+        Func { name: format!("g{i}"), params, ret, body }
+    }
+
+    // Types.
+
+    fn ty(&mut self, depth: usize) -> Type {
+        const NAMES: &[&str] = &["i32", "u8", "u64", "usize", "f64", "bool", "char", "String", "Point", "Shape"];
+        if depth == 0 || self.r.one_in(3) {
+            return Type::Name(self.r.pick(NAMES).to_string());
+        }
+        match self.r.below(11) {
+            0 => Type::Generic("Vec".into(), vec![self.ty(depth - 1)]),
+            1 => Type::Option(Box::new(self.ty(depth - 1))),
+            2 => Type::Result(Box::new(self.ty(depth - 1)), Box::new(self.ty(depth - 1))),
+            3 => {
+                let inner = Box::new(if self.r.one_in(3) { Type::Name("str".into()) } else { self.ty(depth - 1) });
+                let lifetime = if self.r.one_in(4) { Some("static".to_string()) } else { None };
+                Type::Ref { lifetime, mutable: self.r.one_in(3), inner }
+            }
+            4 => Type::Slice(Box::new(self.ty(depth - 1))),
+            5 => Type::Array(Box::new(self.ty(depth - 1)), self.r.below(5)),
+            6 => {
+                let n = self.r.below(4);
+                Type::Tuple((0..n).map(|_| self.ty(depth - 1)).collect())
+            }
+            7 => {
+                let n = self.r.below(3);
+                let args = (0..n).map(|_| self.ty(depth - 1)).collect();
+                let ret = if self.r.one_in(2) { Some(Box::new(self.ty(depth - 1))) } else { None };
+                Type::FnPtr(args, ret)
+            }
+            8 => Type::Generic("Option".into(), vec![self.ty(depth - 1)]),
+            9 => Type::Generic("Result".into(), vec![self.ty(depth - 1), Type::Name("String".into())]),
+            _ => Type::Path(vec!["m0".into(), "Unit0".into()]),
+        }
+    }
+
+    // Statements and blocks.
+
+    fn block(&mut self, depth: usize, value: bool) -> Block {
+        self.scopes.push(Vec::new());
+        let n = if depth == 0 { 1 } else { self.r.below(4) + 1 };
+        let mut stmts = Vec::new();
+        for _ in 0..n - 1 {
+            let s = self.stmt(depth.saturating_sub(1));
+            stmts.push(s);
+        }
+        if value {
+            if self.r.one_in(10) {
+                if stmts.is_empty() {
+                    let s = self.stmt(depth.saturating_sub(1));
+                    stmts.push(s);
+                }
+                stmts.push(Stmt::Unit);
+            } else {
+                let e = self.tail_expr(depth.saturating_sub(1));
+                stmts.push(Stmt::Expr(e));
+            }
+        } else {
+            let s = self.stmt(depth.saturating_sub(1));
+            stmts.push(s);
+        }
+        self.scopes.pop();
+        Block { stmts }
+    }
+
+    fn stmt(&mut self, depth: usize) -> Stmt {
+        match self.r.weighted(&[30, 22, 10, 16, 8, 4, 4]) {
+            0 => self.let_stmt(depth),
+            1 => Stmt::Expr(self.expr(depth)),
+            2 => match self.assign(depth) {
+                Some(e) => Stmt::Expr(e),
+                None => Stmt::Expr(self.expr(depth)),
+            },
+            3 => Stmt::Expr(self.block_expr(depth, false)),
+            4 => Stmt::Expr(self.format_call(depth)),
+            5 => Stmt::Discard(self.expr(depth)),
+            _ => match self.jump(depth) {
+                Some(e) => Stmt::Expr(e),
+                None => Stmt::Expr(self.expr(depth)),
+            },
+        }
+    }
+
+    fn let_stmt(&mut self, depth: usize) -> Stmt {
+        let ty = if self.r.one_in(3) { Some(self.ty(2)) } else { None };
+        if self.r.one_in(8) {
+            // `let ... else`, with a pattern that can fail.
+            let init = self.expr(depth);
+            // KNOWN(C22): Rust wants some initializers in parentheses here.
+            let init = Expr::Paren(Box::new(init));
+            let (pat, names) = self.refutable_pat(1);
+            // `let` takes no `|` at the top of its pattern, in Rust and in
+            // Rustim alike.
+            let pat = if matches!(pat, Pat::Or(_)) { Pat::TupleStruct(vec!["Some".into()], vec![pat]) } else { pat };
+            let els = self.diverging_block(depth);
+            for n in &names {
+                self.bind(n);
+            }
+            return Stmt::Let { pat, ty: None, init: Some(init), els: Some(els) };
+        }
+        if self.r.one_in(12) {
+            let name = self.local_name();
+            self.bind(&name);
+            return Stmt::Let { pat: Pat::Bind { name, by_ref: false, mutable: true, sub: None }, ty, init: None, els: None };
+        }
+        let init = if self.r.one_in(5) { self.tail_expr(depth) } else { self.expr(depth) };
+        let (pat, names) = self.irrefutable_pat(1);
+        for n in &names {
+            self.bind(n);
+        }
+        Stmt::Let { pat, ty, init: Some(init), els: None }
+    }
+
+    /// A block that never ends normally, for `let ... else`.
+    fn diverging_block(&mut self, depth: usize) -> Block {
+        self.scopes.push(Vec::new());
+        let mut stmts = Vec::new();
+        if depth > 0 && self.r.one_in(2) {
+            let s = self.stmt(depth - 1);
+            stmts.push(s);
+        }
+        let last = match self.r.below(3) {
+            0 if self.returns => Expr::Return(Some(Box::new(self.expr(depth.min(1))))),
+            0 => Expr::Return(None),
+            1 => {
+                let f = Format { pieces: vec![Piece::Text("no".into())], args: Vec::new(), named: Vec::new() };
+                Expr::FormatCall(FormatMacro::Panic, f)
+            }
+            _ => match self.jump(0) {
+                Some(e @ (Expr::Break { .. } | Expr::Continue(_))) => e,
+                _ => Expr::Return(None),
+            },
+        };
+        stmts.push(Stmt::Expr(last));
+        self.scopes.pop();
+        Block { stmts }
+    }
+
+    /// `return`, `break` or `continue`, where they can go.
+    fn jump(&mut self, depth: usize) -> Option<Expr> {
+        let inner = self.breakables.iter().rev().take_while(|b| b.is_some()).flatten().collect::<Vec<_>>();
+        match self.r.below(3) {
+            0 => {
+                let value = if self.returns { Some(Box::new(self.expr(depth))) } else { None };
+                Some(Expr::Return(value))
+            }
+            1 => {
+                let target = inner.get(self.r.below(inner.len().max(1)))?;
+                // An unlabeled `break` goes to the innermost loop only.
+                let label = target.label.clone();
+                let innermost_loop = inner.first().is_some_and(|b| b.is_loop) && std::ptr::eq(*target, inner[0]);
+                if label.is_none() && !innermost_loop {
+                    return None;
+                }
+                let takes_value = target.takes_value;
+                let value = if takes_value && self.r.one_in(2) { Some(Box::new(self.expr(depth))) } else { None };
+                Some(Expr::Break { label, value })
+            }
+            _ => {
+                let loops: Vec<&&Breakable> = inner.iter().filter(|b| b.is_loop).collect();
+                let target = loops.get(self.r.below(loops.len().max(1)))?;
+                if target.label.is_none() && !std::ptr::eq(**target, inner[0]) {
+                    return None;
+                }
+                Some(Expr::Continue(target.label.clone()))
+            }
+        }
+    }
+
+    /// An assignment to a place that exists.
+    fn assign(&mut self, depth: usize) -> Option<Expr> {
+        let locals = self.locals();
+        if locals.is_empty() {
+            return None;
+        }
+        let base = Expr::Local(self.r.pick(&locals).clone());
+        let place = match self.r.below(5) {
+            0 => Expr::Field(Box::new(base), "x".into()),
+            1 => Expr::Index(Box::new(base), Box::new(self.expr(0))),
+            2 => Expr::Unary(UnOp::Deref, Box::new(base)),
+            _ => base,
+        };
+        let value = if self.r.one_in(6) { self.block_expr(depth, true) } else { self.expr(depth) };
+        const OPS: &[BinOp] = &[
+            BinOp::Add,
+            BinOp::Sub,
+            BinOp::Mul,
+            BinOp::Div,
+            BinOp::Rem,
+            BinOp::BitAnd,
+            BinOp::BitOr,
+            BinOp::BitXor,
+            BinOp::Shl,
+            BinOp::Shr,
+        ];
+        Some(if self.r.one_in(3) {
+            Expr::Compound(*self.r.pick(OPS), Box::new(place), Box::new(value))
+        } else {
+            Expr::Assign(Box::new(place), Box::new(value))
+        })
+    }
+
+    /// An expression that ends its line: most often one on the line, now
+    /// and then one with a block.
+    fn tail_expr(&mut self, depth: usize) -> Expr {
+        if depth > 0 && self.r.one_in(4) { self.block_expr(depth, true) } else { self.expr(depth) }
+    }
+
+    /// An expression written with indented blocks. `value` says whether
+    /// its value is used.
+    fn block_expr(&mut self, depth: usize, value: bool) -> Expr {
+        let depth = depth.max(1);
+        match self.r.below(if value { 6 } else { 9 }) {
+            0 => {
+                let cond = self.cond(depth - 1);
+                self.scopes.push(Vec::new());
+                if let Cond::Let(parts) = &cond {
+                    let names: Vec<String> = parts.iter().flat_map(|p| p.names()).collect();
+                    for n in names {
+                        self.bind(&n);
+                    }
+                }
+                let then = self.block(depth - 1, value);
+                self.scopes.pop();
+                let els = if value || self.r.one_in(2) { Some(self.else_branch(depth - 1, value)) } else { None };
+                Expr::If(Box::new(cond), then, els)
+            }
+            1 => {
+                let x = self.expr(depth - 1);
+                let x = self.head(x);
+                let n = self.r.below(3) + 1;
+                let mut arms = Vec::new();
+                for _ in 0..n {
+                    arms.push(self.arm(depth - 1, value));
+                }
+                // The last arm takes whatever is left.
+                if self.r.one_in(2) {
+                    arms.push(Arm { pat: Pat::Wild, guard: None, body: ArmBody::Expr(self.expr(depth - 1)) });
+                }
+                Expr::Match(Box::new(x), arms)
+            }
+            2 => {
+                let label = if self.r.one_in(2) { Some(self.label()) } else { None };
+                self.breakables.push(Some(Breakable { label: label.clone(), takes_value: label.is_some(), is_loop: false }));
+                let body = self.block(depth - 1, value);
+                self.breakables.pop();
+                Expr::Do { label, body }
+            }
+            3 => Expr::Unsafe(self.block(depth - 1, value)),
+            4 => {
+                let label = if self.r.one_in(3) { Some(self.label()) } else { None };
+                self.breakables.push(Some(Breakable { label: label.clone(), takes_value: true, is_loop: true }));
+                let body = self.block(depth - 1, false);
+                self.breakables.pop();
+                Expr::Loop { label, body }
+            }
+            5 => {
+                let (moves, params, names) = self.closure_params();
+                let ret = if self.r.one_in(4) { Some(self.ty(1)) } else { None };
+                self.scopes.push(names);
+                self.breakables.push(None);
+                let saved = std::mem::replace(&mut self.returns, ret.is_some());
+                let body = self.block(depth - 1, true);
+                self.returns = saved;
+                self.breakables.pop();
+                self.scopes.pop();
+                Expr::ClosureBlock { moves, params, ret, body }
+            }
+            6 => {
+                let label = if self.r.one_in(3) { Some(self.label()) } else { None };
+                let cond = self.cond(depth - 1);
+                self.scopes.push(Vec::new());
+                if let Cond::Let(parts) = &cond {
+                    let names: Vec<String> = parts.iter().flat_map(|p| p.names()).collect();
+                    for n in names {
+                        self.bind(&n);
+                    }
+                }
+                self.breakables.push(Some(Breakable { label: label.clone(), takes_value: false, is_loop: true }));
+                let body = self.block(depth - 1, false);
+                self.breakables.pop();
+                self.scopes.pop();
+                Expr::While { label, cond: Box::new(cond), body }
+            }
+            _ => {
+                let label = if self.r.one_in(3) { Some(self.label()) } else { None };
+                let iter = self.expr(depth - 1);
+                // KNOWN(C24): a struct literal in a closure there is not wrapped.
+                let iter = if matches!(iter, Expr::Closure { .. }) { Expr::Paren(Box::new(iter)) } else { iter };
+                let (pat, names) = self.irrefutable_pat(1);
+                self.scopes.push(names);
+                self.breakables.push(Some(Breakable { label: label.clone(), takes_value: false, is_loop: true }));
+                let body = self.block(depth - 1, false);
+                self.breakables.pop();
+                self.scopes.pop();
+                Expr::For { label, pat, iter: Box::new(iter), body }
+            }
+        }
+    }
+
+    fn else_branch(&mut self, depth: usize, value: bool) -> Else {
+        if depth > 0 && self.r.one_in(3) {
+            let cond = self.cond(depth - 1);
+            self.scopes.push(Vec::new());
+            if let Cond::Let(parts) = &cond {
+                let names: Vec<String> = parts.iter().flat_map(|p| p.names()).collect();
+                for n in names {
+                    self.bind(&n);
+                }
+            }
+            let b = self.block(depth - 1, value);
+            self.scopes.pop();
+            let more = if value || self.r.one_in(2) { Some(Box::new(self.else_branch(depth - 1, value))) } else { None };
+            Else::If(Box::new(cond), b, more)
+        } else {
+            Else::Block(self.block(depth, value))
+        }
+    }
+
+    fn arm(&mut self, depth: usize, value: bool) -> Arm {
+        let (pat, names) = self.refutable_pat(2);
+        self.scopes.push(names);
+        // KNOWN(R14): no closure with a return type in a guard.
+        self.guard = true;
+        let guard = if self.r.one_in(4) { Some(self.expr(depth.min(1))) } else { None };
+        self.guard = false;
+        let guard = guard.map(|g| self.head(g));
+        let body = if self.r.one_in(4) {
+            ArmBody::Block(self.block(depth, value))
+        } else if depth > 0 && self.r.one_in(8) {
+            ArmBody::Expr(self.block_expr(depth, value))
+        } else if !value && self.r.one_in(3) {
+            ArmBody::Expr(self.format_call(depth))
+        } else {
+            ArmBody::Expr(self.expr(depth))
+        };
+        self.scopes.pop();
+        Arm { pat, guard, body }
+    }
+
+    /// KNOWN(R12): a range is refused at the head of `if`, `while`, `match`.
+    /// KNOWN(C24): a struct literal in a closure there is not wrapped.
+    fn head(&mut self, e: Expr) -> Expr {
+        if matches!(e, Expr::Range { .. } | Expr::Closure { .. }) { Expr::Paren(Box::new(e)) } else { e }
+    }
+
+    fn cond(&mut self, depth: usize) -> Cond {
+        if self.r.one_in(3) {
+            let n = if self.r.one_in(3) { self.r.below(2) + 2 } else { 1 };
+            let mut parts = Vec::new();
+            self.scopes.push(Vec::new());
+            for i in 0..n {
+                if i == 0 || self.r.one_in(2) {
+                    let e = self.expr(depth);
+                    let e = self.head(e);
+                    let (p, names) = self.refutable_pat(1);
+                    for name in &names {
+                        self.bind(name);
+                    }
+                    parts.push(CondPart::Let(p, e));
+                } else {
+                    let e = self.expr(depth);
+                    let e = self.head(e);
+                    parts.push(CondPart::Expr(e));
+                }
+            }
+            self.scopes.pop();
+            Cond::Let(parts)
+        } else {
+            let e = self.expr(depth);
+            Cond::Expr(self.head(e))
+        }
+    }
+
+    // Expressions on one line.
+
+    fn atom(&mut self) -> Expr {
+        let locals = self.locals();
+        match self.r.weighted(&[if locals.is_empty() { 0 } else { 40 }, 18, 5, 4, 6, 4, 10]) {
+            0 => Expr::Local(self.r.pick(&locals).clone()),
+            1 => Expr::Lit(Lit::Text(self.r.pick(INTEGERS).to_string())),
+            2 => Expr::Lit(Lit::Text(self.r.pick(FLOATS).to_string())),
+            3 => Expr::Lit(Lit::Bool(self.r.one_in(2))),
+            // KNOWN(R13): a quote in a string two strings deep is misread.
+            4 if self.strings >= 2 => Expr::Lit(Lit::Text(self.r.pick(&STRINGS[..2]).to_string())),
+            4 => Expr::Lit(Lit::Text(self.r.pick(STRINGS).to_string())),
+            // KNOWN(R13): quotes and escapes in braces are misread.
+            5 if self.strings >= 2 => Expr::Lit(Lit::Text(self.r.pick(&["'a'", "b'a'"]).to_string())),
+            // KNOWN(C25): an escaped or wide character in braces is skipped
+            // by a fixed width.
+            5 if self.strings >= 1 => Expr::Lit(Lit::Text(self.r.pick(&["'a'", "b'a'", "'{'"]).to_string())),
+            5 => Expr::Lit(Lit::Text(self.r.pick(CHARS).to_string())),
+            _ => self.value_path(),
+        }
+    }
+
+    /// A path that names a value: a constant, a static, a variant.
+    fn value_path(&mut self) -> Expr {
+        let paths: &[&[&str]] = &[
+            &["LIMIT"],
+            &["TABLE"],
+            &["m0", "LIMIT_0"],
+            &["i32", "MAX"],
+            &["u8", "MIN"],
+            &["std", "f64", "consts", "PI"],
+            &["Shape", "Empty"],
+            &["None"],
+            &["usize", "MAX"],
+        ];
+        let path = *self.r.pick(paths);
+        self.path(path, &[])
+    }
+
+    /// A path, its separators chosen as spec 3 allows. A path cannot start
+    /// with a local: one that has the name of its first segment hides it,
+    /// and then only `::` makes it a path.
+    fn path(&mut self, segs: &[&str], last_args: &[Type]) -> Expr {
+        let hidden = self.in_scope(segs[0]);
+        let n = segs.len();
+        Expr::Path(
+            segs.iter()
+                .enumerate()
+                .map(|(i, s)| Seg {
+                    name: s.to_string(),
+                    args: if i + 1 == n { last_args.to_vec() } else { Vec::new() },
+                    // KNOWN(C21): `::` before a variant keeps the path going.
+                    sep: if i == 1 && hidden || (self.r.one_in(10) && !s.starts_with(|c: char| c.is_ascii_uppercase())) {
+                        Sep::Colons
+                    } else {
+                        Sep::Dot
+                    },
+                })
+                .collect(),
+        )
+    }
+
+    /// A function to call, and how many arguments it takes.
+    fn callee(&mut self) -> (Expr, usize) {
+        match self.r.below(12) {
+            0 => (self.path(&["helper"], &[]), 2),
+            1 => (self.path(&["m0", "f0"], &[]), 1),
+            2 => (self.path(&["m0", "inner", "f1"], &[]), 0),
+            3 => (self.path(&["Some"], &[]), 1),
+            4 => (self.path(&["Ok"], &[]), 1),
+            5 => (self.path(&["String", "from"], &[]), 1),
+            6 => (self.path(&["Vec", "new"], &[]), 0),
+            7 => {
+                let t = self.ty(1);
+                let mut p = self.path(&["Vec", "with_capacity"], &[]);
+                if let Expr::Path(segs) = &mut p {
+                    segs[0].args = vec![t];
+                }
+                (p, 1)
+            }
+            8 => (self.path(&["std", "cmp", "max"], &[]), 2),
+            9 => (self.path(&["std", "mem", "size_of"], &[Type::Name("u64".into())]), 0),
+            10 => (self.path(&["Shape", "Circle"], &[]), 1),
+            _ => match self.locals().first() {
+                Some(_) => {
+                    let locals = self.locals();
+                    (Expr::Local(self.r.pick(&locals).clone()), self.r.below(3))
+                }
+                None => (self.path(&["char", "from_u32"], &[]), 1),
+            },
+        }
+    }
+
+    fn args(&mut self, n: usize, depth: usize) -> Vec<Expr> {
+        (0..n).map(|_| self.expr(depth)).collect()
+    }
+
+    pub fn expr(&mut self, depth: usize) -> Expr {
+        if depth == 0 {
+            return self.atom();
+        }
+        let d = depth - 1;
+        let weights = [12, 16, 6, 4, 4, 3, 12, 14, 5, 3, 3, 4, 4, 3, 3, 3, 3, 2, 2, 2, 3];
+        match self.r.weighted(&weights) {
+            0 => self.atom(),
+            1 => {
+                const OPS: &[BinOp] = &[
+                    BinOp::Or,
+                    BinOp::And,
+                    BinOp::Eq,
+                    BinOp::Ne,
+                    BinOp::Lt,
+                    BinOp::Le,
+                    BinOp::Gt,
+                    BinOp::Ge,
+                    BinOp::BitOr,
+                    BinOp::BitXor,
+                    BinOp::BitAnd,
+                    BinOp::Shl,
+                    BinOp::Shr,
+                    BinOp::Add,
+                    BinOp::Sub,
+                    BinOp::Mul,
+                    BinOp::Div,
+                    BinOp::Rem,
+                ];
+                let op = *self.r.pick(OPS);
+                Expr::Binary(op, Box::new(self.expr(d)), Box::new(self.expr(d)))
+            }
+            2 => {
+                let op = *self.r.pick(&[UnOp::Neg, UnOp::Deref, UnOp::Not, UnOp::Not]);
+                Expr::Unary(op, Box::new(self.expr(d)))
+            }
+            3 => Expr::Ref { mutable: self.r.one_in(3), expr: Box::new(self.expr(d)) },
+            4 => {
+                const CASTS: &[&str] = &["u8", "i64", "usize", "f64", "char", "u32"];
+                Expr::Cast(Box::new(self.expr(d)), Type::Name(self.r.pick(CASTS).to_string()))
+            }
+            5 => {
+                let start = if self.r.one_in(4) { None } else { Some(Box::new(self.expr(d))) };
+                let end = if self.r.one_in(4) { None } else { Some(Box::new(self.expr(d))) };
+                let inclusive = end.is_some() && self.r.one_in(3);
+                Expr::Range { start, end, inclusive }
+            }
+            6 => {
+                let (f, n) = self.callee();
+                let args = self.args(n, d);
+                Expr::Call(Box::new(f), args)
+            }
+            7 => self.method(d),
+            8 => {
+                let x = self.expr(d);
+                if self.r.one_in(2) {
+                    Expr::Field(Box::new(x), self.r.pick(&["x", "y"]).to_string())
+                } else {
+                    Expr::TupleField(Box::new(x), self.r.below(3))
+                }
+            }
+            9 => {
+                let x = if self.r.one_in(3) { self.path(&["TABLE"], &[]) } else { self.expr(d) };
+                Expr::Index(Box::new(x), Box::new(self.expr(d)))
+            }
+            10 => Expr::Try(Box::new(self.expr(d))),
+            11 => self.closure(d),
+            12 => {
+                let c = self.cond(d);
+                self.scopes.push(Vec::new());
+                if let Cond::Let(parts) = &c {
+                    let names: Vec<String> = parts.iter().flat_map(|p| p.names()).collect();
+                    for n in names {
+                        self.bind(&n);
+                    }
+                }
+                let a = self.expr(d);
+                self.scopes.pop();
+                let b = self.expr(d);
+                Expr::IfThen(Box::new(c), Box::new(a), Box::new(b))
+            }
+            13 => self.struct_lit(d),
+            14 => {
+                let n = self.r.below(4);
+                Expr::Tuple(self.args(n, d))
+            }
+            15 => {
+                if self.r.one_in(3) {
+                    Expr::Repeat(Box::new(self.expr(d)), Box::new(self.expr(d)))
+                } else {
+                    let n = self.r.below(4);
+                    Expr::Array(self.args(n, d))
+                }
+            }
+            16 => {
+                let n = self.r.below(3);
+                Expr::Vec(self.args(n, d))
+            }
+            17 => Expr::FString(self.format(d, false)),
+            18 => {
+                let x = self.expr(d);
+                let (p, names) = self.refutable_pat(2);
+                self.scopes.push(names);
+                self.guard = true;
+                let guard = if self.r.one_in(3) { Some(self.expr(d)) } else { None };
+                self.guard = false;
+                let guard = guard.map(|g| Box::new(self.head(g)));
+                self.scopes.pop();
+                Expr::Matches(Box::new(x), p, guard)
+            }
+            19 => Expr::Paren(Box::new(self.expr(d))),
+            _ => self.literal_receiver(),
+        }
+    }
+
+    /// A method called on a literal, which the lexer must not read as a
+    /// number with a fraction.
+    fn literal_receiver(&mut self) -> Expr {
+        let (lit, name) = *self.r.pick(&[("1i32", "abs"), ("2.5f64", "floor"), ("7u8", "count_ones"), ("'a'", "is_alphabetic"), ("\"x\"", "len")]);
+        Expr::Method { recv: Box::new(Expr::Lit(Lit::Text(lit.into()))), name: name.into(), args_ty: Vec::new(), args: Vec::new() }
+    }
+
+    fn method(&mut self, d: usize) -> Expr {
+        let recv = Box::new(self.expr(d));
+        let (name, args_ty, n, closure): (&str, Vec<Type>, usize, bool) = match self.r.below(22) {
+            0 => ("len", vec![], 0, false),
+            1 => ("is_empty", vec![], 0, false),
+            2 => ("abs", vec![], 0, false),
+            3 => ("pow", vec![], 1, false),
+            4 => ("max", vec![], 1, false),
+            5 => ("clone", vec![], 0, false),
+            6 => ("to_string", vec![], 0, false),
+            7 => ("unwrap", vec![], 0, false),
+            8 => ("unwrap_or", vec![], 1, false),
+            9 => ("map", vec![], 0, true),
+            10 => ("filter", vec![], 0, true),
+            11 => ("iter", vec![], 0, false),
+            12 => ("sum", vec![Type::Name("i32".into())], 0, false),
+            13 => ("collect", vec![Type::Generic("Vec".into(), vec![Type::Infer])], 0, false),
+            14 => ("parse", vec![Type::Name("i32".into())], 0, false),
+            15 => ("contains", vec![], 1, false),
+            16 => ("push", vec![], 1, false),
+            17 => ("get", vec![], 1, false),
+            // Names that are words of Rustim: plain after a dot.
+            18 => ("then", vec![], 0, true),
+            19 => ("and", vec![], 1, false),
+            20 => ("or", vec![], 1, false),
+            _ => ("not", vec![], 0, false),
+        };
+        let mut args = self.args(n, d);
+        if closure {
+            args.push(self.closure(d));
+        }
+        Expr::Method { recv, name: name.into(), args_ty, args }
+    }
+
+    fn closure_params(&mut self) -> (bool, Params, Vec<String>) {
+        let moves = self.r.one_in(5);
+        let n = self.r.weighted(&[2, 6, 3]);
+        let mut params = Vec::new();
+        let mut names = Vec::new();
+        for _ in 0..n {
+            let (p, bound) = if self.r.one_in(6) { self.irrefutable_pat(1) } else {
+                let name = self.local_name();
+                (Pat::Bind { name: name.clone(), by_ref: false, mutable: false, sub: None }, vec![name])
+            };
+            let ty = if self.r.one_in(4) { Some(self.ty(1)) } else { None };
+            names.extend(bound);
+            params.push((p, ty));
+        }
+        (moves, params, names)
+    }
+
+    fn closure(&mut self, d: usize) -> Expr {
+        let (moves, params, names) = self.closure_params();
+        let ret = if !self.guard && self.r.one_in(6) { Some(self.ty(1)) } else { None };
+        self.scopes.push(names);
+        self.breakables.push(None);
+        let saved = std::mem::replace(&mut self.returns, ret.is_some());
+        let body = self.expr(d);
+        self.returns = saved;
+        self.breakables.pop();
+        self.scopes.pop();
+        Expr::Closure { moves, params, ret, body: Box::new(body) }
+    }
+
+    fn struct_lit(&mut self, d: usize) -> Expr {
+        if self.r.one_in(4) {
+            let fields = vec![("w".to_string(), Some(self.expr(d))), ("h".to_string(), Some(self.expr(d)))];
+            return Expr::Struct { path: vec!["Shape".into(), "Rect".into()], fields, base: None };
+        }
+        let mut fields = Vec::new();
+        for f in ["x", "y"] {
+            if self.r.one_in(4) {
+                continue;
+            }
+            // The shorthand needs a local of the field's name.
+            if self.in_scope(f) && self.r.one_in(2) {
+                fields.push((f.to_string(), None));
+            } else {
+                fields.push((f.to_string(), Some(self.expr(d))));
+            }
+        }
+        let base = if fields.len() < 2 || self.r.one_in(5) { Some(Box::new(self.expr(d))) } else { None };
+        Expr::Struct { path: vec!["Point".into()], fields, base }
+    }
+
+    fn format_call(&mut self, d: usize) -> Expr {
+        let m = *self.r.pick(&[
+            FormatMacro::Println,
+            FormatMacro::Println,
+            FormatMacro::Print,
+            FormatMacro::Eprintln,
+            FormatMacro::Eprint,
+            FormatMacro::Format,
+            FormatMacro::Panic,
+        ]);
+        if self.r.one_in(8) {
+            let a = self.expr(d);
+            let b = self.expr(d);
+            return Expr::AssertEq(Box::new(a), Box::new(b));
+        }
+        Expr::FormatCall(m, self.format(d, true))
+    }
+
+    /// A format string: text, explicit arguments, plain names, and code.
+    /// `arguments` says whether explicit arguments may follow the string,
+    /// as they may in a call of a formatting builtin and not in `f"..."`.
+    fn format(&mut self, d: usize, arguments: bool) -> Format {
+        let explicit = if arguments { self.r.weighted(&[6, 2, 1]) } else { 0 };
+        let args: Vec<Expr> = (0..explicit).map(|_| self.expr(d)).collect();
+        let named: Vec<(String, Expr)> =
+            if arguments && self.r.one_in(6) { vec![("w".to_string(), self.expr(d))] } else { Vec::new() };
+        let mut pieces = Vec::new();
+        let mut implicit = 0;
+        let mut used = vec![false; explicit];
+        let locals: Vec<String> =
+            self.locals().into_iter().filter(|n| !super::rim::RIM_ONLY.contains(&n.as_str()) && !super::rust::RUST_ONLY.contains(&n.as_str())).collect();
+        for _ in 0..self.r.below(4) + 1 {
+            let spec = self.r.pick(SPECS).to_string();
+            match self.r.below(8) {
+                // KNOWN(R13): a quote or an escape in braces is misread.
+                // KNOWN(R13): `}}` two strings deep too.
+                0 | 1 if self.strings >= 2 => pieces.push(Piece::Text(self.r.pick(&["a ", " b", " = "]).to_string())),
+                0 | 1 if self.strings >= 1 => pieces.push(Piece::Text(self.r.pick(&["a ", " b", "{x}", "}", " = "]).to_string())),
+                0 | 1 => pieces.push(Piece::Text(self.r.pick(&["a ", " b", "{x}", "}", " = ", "\"q\"", "\\", "\n"]).to_string())),
+                2 if implicit < explicit => {
+                    used[implicit] = true;
+                    implicit += 1;
+                    pieces.push(Piece::Next(spec));
+                }
+                3 if explicit > 0 => {
+                    let i = self.r.below(explicit);
+                    used[i] = true;
+                    pieces.push(Piece::Index(i, spec));
+                }
+                4 if !locals.is_empty() => pieces.push(Piece::Name(self.r.pick(&locals).clone(), spec)),
+                5 if !named.is_empty() => pieces.push(Piece::Name("w".into(), spec)),
+                _ => {
+                    self.strings += 1;
+                    let e = self.expr(d.min(2));
+                    self.strings -= 1;
+                    // `{1}` is the explicit argument 1, as in Rust.
+                    let e = if index_like(&e) { Expr::Paren(Box::new(e)) } else { e };
+                    // KNOWN(C20): a number, `true` or a name raw in Rust
+                    // stays in the string.
+                    let known = matches!(&e, Expr::Lit(Lit::Bool(_)))
+                        || matches!(&e, Expr::Lit(Lit::Text(t)) if t.starts_with(|c: char| c.is_ascii_digit()))
+                        || matches!(&e, Expr::Local(n) if super::rust::RUST_ONLY.contains(&n.as_str()));
+                    let e = if known { Expr::Paren(Box::new(e)) } else { e };
+                    pieces.push(Piece::Code(e, spec));
+                }
+            }
+        }
+        // Every explicit argument is used, as rustc wants.
+        for (i, u) in used.iter().enumerate() {
+            if !u {
+                pieces.push(Piece::Index(i, String::new()));
+            }
+        }
+        if !named.is_empty() && !pieces.iter().any(|p| matches!(p, Piece::Name(n, _) if n == "w")) {
+            pieces.push(Piece::Name("w".into(), String::new()));
+        }
+        Format { pieces, args, named }
+    }
+
+    // Patterns. Each returns the names it binds.
+
+    fn bind_pat(&mut self) -> (Pat, Vec<String>) {
+        let name = self.local_name();
+        let p = Pat::Bind { name: name.clone(), by_ref: self.r.one_in(8), mutable: self.r.one_in(5), sub: None };
+        (p, vec![name])
+    }
+
+    fn irrefutable_pat(&mut self, depth: usize) -> (Pat, Vec<String>) {
+        if depth == 0 {
+            return if self.r.one_in(6) { (Pat::Wild, vec![]) } else { self.bind_pat() };
+        }
+        match self.r.below(8) {
+            0 => {
+                let n = self.r.below(3) + 1;
+                let mut ps = Vec::new();
+                let mut names = Vec::new();
+                for _ in 0..n {
+                    let (p, ns) = self.irrefutable_pat(depth - 1);
+                    ps.push(p);
+                    names.extend(ns);
+                }
+                (Pat::Tuple(ps), names)
+            }
+            1 => {
+                let (p, names) = self.irrefutable_pat(depth - 1);
+                (Pat::Ref { mutable: self.r.one_in(4), pat: Box::new(p) }, names)
+            }
+            2 if !self.in_scope("x") => {
+                // The shorthand binds the field's name.
+                let (yp, mut names) = self.irrefutable_pat(0);
+                names.push("x".to_string());
+                (Pat::Struct(vec!["Point".into()], vec![("x".into(), None), ("y".into(), Some(yp))], false), names)
+            }
+            3 => (Pat::Wild, vec![]),
+            _ => self.bind_pat(),
+        }
+    }
+
+    fn refutable_pat(&mut self, depth: usize) -> (Pat, Vec<String>) {
+        if depth == 0 {
+            return match self.r.below(5) {
+                0 => (Pat::Lit(Lit::Text(self.r.pick(INTEGERS).to_string())), vec![]),
+                // KNOWN(R13): a quote in a string two strings deep.
+                1 if self.strings >= 2 => (Pat::Lit(Lit::Text(self.r.pick(&STRINGS[..2]).to_string())), vec![]),
+                1 => (Pat::Lit(Lit::Text(self.r.pick(STRINGS[..6].as_ref()).to_string())), vec![]),
+                2 => (Pat::Wild, vec![]),
+                _ => self.bind_pat(),
+            };
+        }
+        match self.r.below(13) {
+            0 => {
+                let (p, names) = self.refutable_pat(depth - 1);
+                (Pat::TupleStruct(vec!["Some".into()], vec![p]), names)
+            }
+            1 => {
+                let (p, names) = self.refutable_pat(depth - 1);
+                (Pat::TupleStruct(vec![self.r.pick(&["Ok", "Err"]).to_string()], vec![p]), names)
+            }
+            2 => {
+                let (p, names) = self.refutable_pat(depth - 1);
+                (Pat::TupleStruct(vec!["Shape".into(), "Circle".into()], vec![p]), names)
+            }
+            3 => (Pat::Path(vec!["Shape".into(), "Empty".into()]), vec![]),
+            4 => (Pat::Path(vec!["None".into()]), vec![]),
+            5 => {
+                let alts = (0..self.r.below(2) + 2).map(|_| Pat::Lit(Lit::Text(self.r.pick(INTEGERS).to_string()))).collect();
+                (Pat::Or(alts), vec![])
+            }
+            6 => {
+                let (s, e) = *self.r.pick(&[
+                    (Some("1"), Some("5")),
+                    (Some("'a'"), Some("'z'")),
+                    (None, Some("9")),
+                    (Some("3"), None),
+                ]);
+                // KNOWN(F4): `3.. =` is refused by the formatter.
+                let (s, e) = if e.is_none() { (s, Some("9")) } else { (s, e) };
+                let inclusive = e.is_some() && (s.is_none() || self.r.one_in(2));
+                (Pat::Range { start: s.map(str::to_string), end: e.map(str::to_string), inclusive }, vec![])
+            }
+            7 => {
+                let n = self.r.below(3) + 1;
+                let mut ps = Vec::new();
+                let mut names = Vec::new();
+                let rest_at = if self.r.one_in(2) { Some(self.r.below(n + 1)) } else { None };
+                for i in 0..=n {
+                    if rest_at == Some(i) {
+                        ps.push(Pat::Rest);
+                    }
+                    if i < n {
+                        let (p, ns) = self.refutable_pat(depth - 1);
+                        // syn reads no range at the top of a slice pattern
+                        // (rustc does), and `[3.., x]` is unstable.
+                        let p = if matches!(p, Pat::Range { .. }) { Pat::TupleStruct(vec!["Some".into()], vec![p]) } else { p };
+                        ps.push(p);
+                        names.extend(ns);
+                    }
+                }
+                (Pat::Slice(ps), names)
+            }
+            8 => {
+                let (p, mut names) = self.refutable_pat(depth - 1);
+                let name = self.local_name();
+                names.push(name.clone());
+                (Pat::Bind { name, by_ref: false, mutable: false, sub: Some(Box::new(p)) }, names)
+            }
+            9 => (Pat::Neg(self.r.pick(&["1", "2.5"]).to_string()), vec![]),
+            10 => {
+                let (p, names) = self.refutable_pat(depth - 1);
+                let fields = vec![("w".to_string(), Some(p)), ("h".to_string(), Some(Pat::Wild))];
+                (Pat::Struct(vec!["Shape".into(), "Rect".into()], fields, false), names)
+            }
+            11 => {
+                let (p, names) = self.refutable_pat(depth - 1);
+                (Pat::Struct(vec!["Point".into()], vec![("y".into(), Some(p))], true), names)
+            }
+            _ => self.irrefutable_pat(depth),
+        }
+    }
+}
+
+/// Whether code in braces would read as the index of an explicit argument.
+pub fn index_like(e: &Expr) -> bool {
+    matches!(e, Expr::Lit(Lit::Text(t)) if t.chars().all(|c| c.is_ascii_digit()))
+}
+
+impl CondPart {
+    fn names(&self) -> Vec<String> {
+        match self {
+            CondPart::Expr(_) => Vec::new(),
+            CondPart::Let(p, _) => p.names(),
+        }
+    }
+}
+
+impl Pat {
+    /// The names a pattern binds.
+    pub fn names(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        self.collect(&mut out);
+        out
+    }
+
+    fn collect(&self, out: &mut Vec<String>) {
+        match self {
+            Pat::Bind { name, sub, .. } => {
+                out.push(name.clone());
+                if let Some(s) = sub {
+                    s.collect(out);
+                }
+            }
+            Pat::Tuple(ps) | Pat::TupleStruct(_, ps) | Pat::Slice(ps) => ps.iter().for_each(|p| p.collect(out)),
+            Pat::Or(ps) => {
+                if let Some(p) = ps.first() {
+                    p.collect(out);
+                }
+            }
+            Pat::Struct(_, fields, _) => {
+                for (name, p) in fields {
+                    match p {
+                        Some(p) => p.collect(out),
+                        None => out.push(name.clone()),
+                    }
+                }
+            }
+            Pat::Ref { pat, .. } => pat.collect(out),
+            _ => {}
+        }
+    }
+}
