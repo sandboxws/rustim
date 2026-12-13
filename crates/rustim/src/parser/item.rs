@@ -185,10 +185,12 @@ impl Parser {
             "test" if matches!(self.peek_at(1), Tok::Str { .. }) => {
                 self.bump();
                 let Tok::Str { raw, .. } = self.bump().tok else { unreachable!() };
-                // The text between the quotes: `r#"a"#` is named `a`.
+                // What the string says: `r#"a"#` is named `a`, and
+                // `"caf\u{e9}"` is named `café`.
                 let hashes = raw.strip_prefix('r').map_or(0, |r| r.len() - r.trim_start_matches('#').len());
                 let quoted = if raw.starts_with('r') { &raw[1 + hashes..raw.len() - hashes] } else { &raw[..] };
-                let name = quoted.strip_prefix('"').and_then(|q| q.strip_suffix('"')).unwrap_or(quoted).to_string();
+                let inside = quoted.strip_prefix('"').and_then(|q| q.strip_suffix('"')).unwrap_or(quoted);
+                let name = if raw.starts_with('r') { inside.to_string() } else { string_value(inside) };
                 self.body_depth += 1;
                 let body = self.block();
                 self.body_depth -= 1;
@@ -675,4 +677,38 @@ impl Parser {
         self.lifetimes.pop();
         result
     }
+}
+
+/// What the inside of a string literal says, its escapes read as Rust reads
+/// them: `\n`, `\t`, `\x41`, `\u{e9}`, and a `\` that ends a line, which
+/// takes the spaces of the next with it.
+fn string_value(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('0') => out.push('\0'),
+            Some('x') => {
+                let hex: String = chars.by_ref().take(2).collect();
+                out.extend(u8::from_str_radix(&hex, 16).ok().map(char::from));
+            }
+            Some('u') if chars.next_if_eq(&'{').is_some() => {
+                let hex: String = chars.by_ref().take_while(|&c| c != '}').filter(|&c| c != '_').collect();
+                out.extend(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32));
+            }
+            Some('\n') => {
+                while chars.next_if(|c| c.is_whitespace()).is_some() {}
+            }
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
 }

@@ -502,7 +502,8 @@ fn item_symbol(src: &str, item: &ast::Item, in_type: bool) -> Option<Value> {
         ItemKind::Static { name, .. } => symbol(src, name, kind::VARIABLE, span, Vec::new()),
         ItemKind::Test { name, .. } => {
             let mut s = symbol(src, "", kind::FUNCTION, span, Vec::new());
-            s["name"] = json!(format!("test \"{name}\""));
+            // Escapes written back: `test "a\nb"`.
+            s["name"] = json!(format!("test {name:?}"));
             s
         }
         ItemKind::Use(_) | ItemKind::ExternCrate { .. } | ItemKind::RawRust(_) | ItemKind::Macro(_) => return None,

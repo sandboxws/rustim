@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 16 | 16 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 33 | 33 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 17 | 17 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 17 | 15 | 2 |
-| **All** | **145** | **141** | **4** |
+| **All** | **146** | **142** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -265,6 +265,26 @@ name. With `--` first (`rim test -- --nocapture`) it was right. `rim clippy`
 read its arguments the same way. The tests of these arguments all named a
 test, and libtest runs a test that any of the names matches, so the extra
 ones went unseen.
+
+### S16. A test is named after the escapes of its string
+
+- [x] fixed: *Name a test after what its string says*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+test "caf\u{e9} au lait"     // fn caf_u_e9_au_lait, not fn café_au_lait
+  assert(true)
+test "line\nbreak"           // fn line_nbreak, not fn line_break
+  assert(true)
+```
+
+Section 6: a test is named after what its string says, the name `rim test`
+prints and filters on. The compiler made the name from the string as
+written, so the letters of an escape went into it, and `rim test café`
+found nothing. Cause: the parser kept the text between the quotes; now it
+reads the escapes of a string that is not raw, and the outline of the
+editor writes them back.
 
 ## C: valid Rustim, Rust that does not compile
 

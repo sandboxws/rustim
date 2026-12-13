@@ -1,0 +1,14 @@
+// S16: a test was named after its string as written, escapes and all:
+// `test "caf\u{e9} au lait"` gave `fn caf_u_e9_au_lait`. It is named after
+// what the string says; a raw string says what is written.
+test "caf\u{e9} au lait"
+  assert(true)
+
+test "line\nbreak and\ttab"
+  assert(true)
+
+test r"raw\n stays"
+  assert(true)
+
+test "say \"hi\" \x41"
+  assert(true)
