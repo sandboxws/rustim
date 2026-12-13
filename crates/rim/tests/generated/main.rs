@@ -4,7 +4,9 @@
 //! as Rustim, and as the Rust that docs/spec.md says the Rustim means. The
 //! compiler's Rust must be the same program as the model's, by the test of
 //! sameness that `rim import` uses (`normalize`). The formatter must keep
-//! the program, and the source map must find each name both ways.
+//! the program, the source map must find each name both ways, and each type
+//! that rustc would quote in a message must be respelled as Rustim that
+//! means it.
 //!
 //! The run is the same every time. `RIM_GENERATED=100000` runs that many
 //! cases (the default is small enough for every test run), and
@@ -395,11 +397,69 @@ fn check(rim: &str, model_rust: &str, names: &[(usize, String)]) -> Result<(), F
     Ok(())
 }
 
+/// Each type of a signature, and of a `let` at the top of a body, written
+/// in Rust as rustc quotes it and respelled (spec 12, "Errors"), means the
+/// same type where it was. The respelled types are put in a function of
+/// their own, with the generic parameters of theirs, and compiled.
+fn respelled(file: &model::ast::File) -> Result<(), Failure> {
+    use model::ast::{Body, Item, Stmt};
+    let (mut rim, mut rust, mut pairs) = (String::new(), String::new(), Vec::new());
+    let mut respell = |t: &model::ast::Type| -> Result<(String, String), Failure> {
+        let quoted = model::rust::ty_text(t);
+        let back = quietly("the respeller panicked", || rustim::respell::code(&quoted))?;
+        pairs.push(format!("  {}  is  {quoted}  respelled  {back}", model::rim::ty_text(t)));
+        Ok((back, quoted))
+    };
+    for (k, item) in file.items.iter().enumerate() {
+        let Item::Fn(f) = item else { continue };
+        let (rim_generics, rim_where) = model::rim::generics_text(&f.generics, &f.preds);
+        let (rust_generics, rust_where) = model::rust::generics_text(&f.generics, &f.preds);
+        let (mut rim_params, mut rust_params) = (Vec::new(), Vec::new());
+        for (i, p) in f.params.iter().enumerate() {
+            let (back, quoted) = respell(&p.ty)?;
+            rim_params.push(format!("p{i}: {back}"));
+            rust_params.push(format!("p{i}: {quoted}"));
+        }
+        rim.push_str(&format!("fn probe{k}{rim_generics}({})", rim_params.join(", ")));
+        rust.push_str(&format!("fn probe{k}{rust_generics}({})", rust_params.join(", ")));
+        if let Some(r) = &f.ret {
+            let (back, quoted) = respell(r)?;
+            rim.push_str(&format!(" -> {back}"));
+            rust.push_str(&format!(" -> {quoted}"));
+        }
+        rim.push_str(&format!("{rim_where}\n"));
+        rust.push_str(&format!("{rust_where} {{\n"));
+        if let Body::Block(b) = &f.body {
+            for (i, t) in b.stmts.iter().filter_map(|s| match s {
+                Stmt::Let { ty: Some(t), .. } => Some(t),
+                _ => None,
+            }).enumerate() {
+                let (back, quoted) = respell(t)?;
+                rim.push_str(&format!("  let q{i}: {back}\n"));
+                rust.push_str(&format!("let q{i}: {quoted};\n"));
+            }
+        }
+        rim.push_str("  todo()\n");
+        rust.push_str(if f.ret.is_some() { "todo!()\n}\n" } else { "todo!();\n}\n" });
+    }
+    if rim.is_empty() {
+        return Ok(());
+    }
+    let shown = || format!("{}\nrespelled:\n{rim}", pairs.join("\n"));
+    let model = syn::parse_file(&rust)
+        .map_err(|e| failure("the model's Rust for respelled types does not parse (a bug of the model)", format!("{e}\n{rust}")))?;
+    let out = quietly("the compiler panicked on respelled types", || rustim::compile(&rim))?
+        .map_err(|d| failure("a respelled type is not Rustim", format!("{}\n{}", d.message, shown())))?;
+    let emitted = syn::parse_file(&out.rust).map_err(|e| failure("the compiler's Rust does not parse", e.to_string()))?;
+    same_program(&model, &emitted).map_err(|d| failure("a respelled type means another type", format!("{d}\n{}", shown())))
+}
+
 fn check_case(case: &Case) -> Result<(), Failure> {
     if !model::shrink::valid(&case.file) {
         return Err(failure("the generator made a program it calls invalid (a bug of the model)", String::new()));
     }
-    check(&case.rim.text, &case.rust, &case.rim.names)
+    check(&case.rim.text, &case.rust, &case.rim.names)?;
+    respelled(&case.file)
 }
 
 /// Rust laid out for a person to read, if it parses.

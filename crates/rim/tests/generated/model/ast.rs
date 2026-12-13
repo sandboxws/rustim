@@ -13,15 +13,106 @@ pub enum Item {
     /// Written the same way in every case: the declarations the generated
     /// code refers to.
     Fixed { rim: &'static str, rust: &'static str },
-    Fn(Func),
+    Fn(Box<Func>),
 }
 
 #[derive(Clone, Debug)]
 pub struct Func {
     pub name: String,
+    /// `pub`, `pub(crate)`: the same in both languages.
+    pub public: Option<&'static str>,
+    pub quals: Quals,
+    pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
+    pub preds: Vec<Pred>,
     pub body: Body,
+}
+
+/// What comes between the visibility and `fn`, in Rust's order.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Quals {
+    pub is_const: bool,
+    pub is_async: bool,
+    pub is_unsafe: bool,
+    /// `extern` or `extern "C"`: the same in both languages.
+    pub abi: Option<&'static str>,
+}
+
+/// A parameter in `[...]` after a name. Lifetimes come first.
+#[derive(Clone, Debug)]
+pub enum GenericParam {
+    /// `a`, `b: a + static`.
+    Lifetime(String, Vec<Lifetime>),
+    /// `T`, `T: Clone + a`.
+    Type(String, Vec<Bound>),
+    /// `const N: usize`.
+    Const(String, Type),
+}
+
+/// One predicate of a `where` clause.
+#[derive(Clone, Debug)]
+pub enum Pred {
+    /// `T: Clone + Debug`, `Vec[T]: Debug`, `for[a] F: Fn(&a u8)`.
+    Type(Type, Vec<Bound>),
+    /// `b: a`.
+    Lifetime(String, Vec<Lifetime>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Lifetime {
+    /// `static`; `'static`.
+    Static,
+    /// `'_` in both. As a generic argument in a signature Rustim may write
+    /// it `_` (spec 5), which is what `underscore` marks.
+    Anon { underscore: bool },
+    /// `a`; `'a`. Only a name that a parameter list around declared.
+    Named(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum Bound {
+    Trait(TraitRef),
+    /// `?Sized`.
+    Maybe(String),
+    Lifetime(Lifetime),
+    /// `use[a, T]`, after `impl`: lifetimes and type parameters.
+    Use(Vec<GenericArg>),
+    /// `for[x] Fn(&x str) -> &x str`.
+    ForAll(Vec<String>, TraitRef),
+}
+
+#[derive(Clone, Debug)]
+pub enum TraitRef {
+    /// `Clone`, `Iterator[Item = u8]`, `std.fmt.Display`.
+    Path(Vec<String>, Vec<GenericArg>),
+    /// `Fn(A, B) -> R`, `FnMut()`, `FnOnce(T)`.
+    Fn(String, Vec<Type>, Option<Box<Type>>),
+}
+
+#[derive(Clone, Debug)]
+pub enum GenericArg {
+    Type(Type),
+    Lifetime(Lifetime),
+    /// `Item = u8`.
+    Binding(String, Type),
+    /// `Item: Clone`.
+    Constraint(String, Vec<Bound>),
+    /// `3`, `-1`, `{2 + 1}`, `N`: the same in both languages.
+    Const(String),
+}
+
+/// `unsafe extern "C" fn(width: u32, ...) -> i32`.
+#[derive(Clone, Debug)]
+pub struct FnPtr {
+    pub is_unsafe: bool,
+    /// `extern` or `extern "C"`.
+    pub abi: Option<&'static str>,
+    /// Each parameter, with the name that only documents it.
+    pub params: Vec<(Option<&'static str>, Type)>,
+    /// `...` at the end, after an `extern "C"` and a parameter.
+    pub variadic: bool,
+    pub ret: Option<Type>,
 }
 
 #[derive(Clone, Debug)]
@@ -71,23 +162,36 @@ pub struct Seg {
 
 #[derive(Clone, Debug)]
 pub enum Type {
-    /// `i32`, `String`, `Point`, `Self`.
+    /// `i32`, `String`, `Point`, `Self`, `T`.
     Name(String),
     /// `m0.Unit0`.
     Path(Vec<String>),
-    /// `Vec[T]`.
-    Generic(String, Vec<Type>),
+    /// `Vec[T]`, `std.collections.HashMap[K, V]`.
+    Generic(Vec<String>, Vec<GenericArg>),
     /// `T?`.
     Option(Box<Type>),
     /// `T ! E`.
     Result(Box<Type>, Box<Type>),
     /// `&T`, `&a T`, `&mut T`.
-    Ref { lifetime: Option<String>, mutable: bool, inner: Box<Type> },
+    Ref { lifetime: Option<Lifetime>, mutable: bool, inner: Box<Type> },
+    /// `*const T`, `*mut T`.
+    Ptr { mutable: bool, inner: Box<Type> },
     Slice(Box<Type>),
-    Array(Box<Type>, usize),
+    /// `[T; 3]`, `[T; N]`: the length is the same in both languages.
+    Array(Box<Type>, String),
     Tuple(Vec<Type>),
-    /// `fn(A, B) -> R`.
-    FnPtr(Vec<Type>, Option<Box<Type>>),
+    FnPtr(Box<FnPtr>),
+    Dyn(Vec<Bound>),
+    Impl(Vec<Bound>),
+    /// `for[a] fn(&a str) -> &a str`, and `for[a] F` before the `:` of a
+    /// `where` predicate.
+    ForAll(Vec<String>, Box<Type>),
+    /// `(T as Trait).Name`.
+    Qualified(Box<Type>, TraitRef, &'static str),
+    /// A type in parentheses that need not be there: `(u8)`, `&(dyn A)`.
+    Paren(Box<Type>),
+    /// `!`.
+    Never,
     /// `_`.
     Infer,
 }

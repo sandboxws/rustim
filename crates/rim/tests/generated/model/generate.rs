@@ -7,6 +7,8 @@
 //! the intended way. The programs need not type-check: nothing here is
 //! compiled by rustc.
 
+mod types;
+
 use super::ast::*;
 use super::random::Random;
 
@@ -27,6 +29,11 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("const LIMIT: usize = 10\n", "const LIMIT: usize = 10;"),
     ("static TABLE: [u8; 4] = [1, 2, 3, 4]\n", "static TABLE: [u8; 4] = [1, 2, 3, 4];"),
     ("fn helper(a: i32, b: i32) -> i32 = a + b\n", "fn helper(a: i32, b: i32) -> i32 { a + b }"),
+    (
+        "struct Grid[T, const N: usize]\n  cells: [T; N]\n",
+        "struct Grid<T, const N: usize> { cells: [T; N] }",
+    ),
+    ("struct Wrap[a, T]\n  r: &a T\n", "struct Wrap<'a, T> { r: &'a T }"),
 ];
 
 /// Names that take a rule of their own: Rustim's reserved words, Rust's
@@ -78,6 +85,11 @@ pub struct Gen {
     returns: bool,
     /// How many format strings the code being made is inside.
     strings: usize,
+    /// The lifetimes that parameter lists around declared, innermost last.
+    lifetimes: Vec<String>,
+    /// The type parameters and const parameters of the function being made.
+    ty_params: Vec<String>,
+    const_params: Vec<String>,
 }
 
 pub fn file(seed: u64) -> File {
@@ -89,10 +101,13 @@ pub fn file(seed: u64) -> File {
         breakables: Vec::new(),
         returns: false,
         strings: 0,
+        lifetimes: Vec::new(),
+        ty_params: Vec::new(),
+        const_params: Vec::new(),
     };
     let mut items: Vec<Item> = PRELUDE.iter().map(|&(rim, rust)| Item::Fixed { rim, rust }).collect();
     for i in 0..g.r.below(3) + 1 {
-        items.push(Item::Fn(g.func(i)));
+        items.push(Item::Fn(Box::new(g.func(i))));
     }
     File { items }
 }
@@ -138,14 +153,19 @@ impl Gen {
 
     fn func(&mut self, i: usize) -> Func {
         self.scopes.push(Vec::new());
+        self.lifetimes.clear();
+        self.ty_params.clear();
+        self.const_params.clear();
+        let (public, quals) = self.quals();
+        let (generics, preds) = self.generics();
         let mut params = Vec::new();
         for _ in 0..self.r.below(3) {
             let name = self.fresh();
-            let ty = self.ty(2);
+            let ty = self.sig_ty(2, false);
             params.push(Param { pat: Pat::Bind { name: name.clone(), by_ref: false, mutable: false, sub: None }, ty });
             self.bind(&name);
         }
-        let ret = if self.r.one_in(3) { None } else { Some(self.ty(2)) };
+        let ret = if self.r.one_in(3) { None } else { Some(self.sig_ty(2, true)) };
         self.returns = ret.is_some();
         let body = if ret.is_some() && self.r.one_in(5) {
             Body::Expr(self.tail_expr(3))
@@ -153,41 +173,7 @@ impl Gen {
             Body::Block(self.block(4, ret.is_some()))
         };
         self.scopes.pop();
-        Func { name: format!("g{i}"), params, ret, body }
-    }
-
-    // Types.
-
-    fn ty(&mut self, depth: usize) -> Type {
-        const NAMES: &[&str] = &["i32", "u8", "u64", "usize", "f64", "bool", "char", "String", "Point", "Shape"];
-        if depth == 0 || self.r.one_in(3) {
-            return Type::Name(self.r.pick(NAMES).to_string());
-        }
-        match self.r.below(11) {
-            0 => Type::Generic("Vec".into(), vec![self.ty(depth - 1)]),
-            1 => Type::Option(Box::new(self.ty(depth - 1))),
-            2 => Type::Result(Box::new(self.ty(depth - 1)), Box::new(self.ty(depth - 1))),
-            3 => {
-                let inner = Box::new(if self.r.one_in(3) { Type::Name("str".into()) } else { self.ty(depth - 1) });
-                let lifetime = if self.r.one_in(4) { Some("static".to_string()) } else { None };
-                Type::Ref { lifetime, mutable: self.r.one_in(3), inner }
-            }
-            4 => Type::Slice(Box::new(self.ty(depth - 1))),
-            5 => Type::Array(Box::new(self.ty(depth - 1)), self.r.below(5)),
-            6 => {
-                let n = self.r.below(4);
-                Type::Tuple((0..n).map(|_| self.ty(depth - 1)).collect())
-            }
-            7 => {
-                let n = self.r.below(3);
-                let args = (0..n).map(|_| self.ty(depth - 1)).collect();
-                let ret = if self.r.one_in(2) { Some(Box::new(self.ty(depth - 1))) } else { None };
-                Type::FnPtr(args, ret)
-            }
-            8 => Type::Generic("Option".into(), vec![self.ty(depth - 1)]),
-            9 => Type::Generic("Result".into(), vec![self.ty(depth - 1), Type::Name("String".into())]),
-            _ => Type::Path(vec!["m0".into(), "Unit0".into()]),
-        }
+        Func { name: format!("g{i}"), public, quals, generics, params, ret, preds, body }
     }
 
     // Statements and blocks.
@@ -735,7 +721,7 @@ impl Gen {
             10 => ("filter", vec![], 0, true),
             11 => ("iter", vec![], 0, false),
             12 => ("sum", vec![Type::Name("i32".into())], 0, false),
-            13 => ("collect", vec![Type::Generic("Vec".into(), vec![Type::Infer])], 0, false),
+            13 => ("collect", vec![Type::Generic(vec!["Vec".into()], vec![GenericArg::Type(Type::Infer)])], 0, false),
             14 => ("parse", vec![Type::Name("i32".into())], 0, false),
             15 => ("contains", vec![], 1, false),
             16 => ("push", vec![], 1, false),

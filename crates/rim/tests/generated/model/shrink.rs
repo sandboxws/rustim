@@ -96,6 +96,22 @@ impl Edit {
 
     fn func(&mut self, f: &mut Func) {
         let mut options = Vec::new();
+        for i in 0..f.generics.len() {
+            let mut g = f.clone();
+            g.generics.remove(i);
+            options.push(g);
+        }
+        for i in 0..f.preds.len() {
+            let mut g = f.clone();
+            g.preds.remove(i);
+            options.push(g);
+        }
+        if f.quals != Quals::default() {
+            options.push(Func { quals: Quals::default(), ..f.clone() });
+        }
+        if f.public.is_some() {
+            options.push(Func { public: None, ..f.clone() });
+        }
         for i in 0..f.params.len() {
             let mut g = f.clone();
             g.params.remove(i);
@@ -107,6 +123,17 @@ impl Edit {
         if let Some(g) = self.pick(options) {
             *f = g;
             return;
+        }
+        for g in &mut f.generics {
+            if let GenericParam::Type(_, bounds) = g {
+                self.bounds(bounds, 0);
+            }
+        }
+        for p in &mut f.preds {
+            if let Pred::Type(t, bounds) = p {
+                self.ty(t);
+                self.bounds(bounds, 1);
+            }
         }
         for p in &mut f.params {
             self.pat(&mut p.pat);
@@ -398,17 +425,71 @@ impl Edit {
             return;
         }
         match t {
-            Type::Generic(_, ts) | Type::Tuple(ts) => {
+            Type::Generic(_, args) => self.generic_args(args),
+            Type::Tuple(ts) => {
                 for u in ts {
                     self.ty(u);
                 }
             }
-            Type::Option(u) | Type::Slice(u) | Type::Array(u, _) | Type::Ref { inner: u, .. } => self.ty(u),
+            Type::Option(u) | Type::Slice(u) | Type::Array(u, _) | Type::Paren(u) => self.ty(u),
+            Type::Ref { inner, .. } | Type::Ptr { inner, .. } | Type::ForAll(_, inner) => self.ty(inner),
             Type::Result(a, b) => {
                 self.ty(a);
                 self.ty(b);
             }
-            Type::FnPtr(args, ret) => {
+            Type::FnPtr(f) => {
+                for (_, u) in &mut f.params {
+                    self.ty(u);
+                }
+                if let Some(r) = &mut f.ret {
+                    self.ty(r);
+                }
+            }
+            Type::Dyn(bounds) | Type::Impl(bounds) => self.bounds(bounds, 1),
+            Type::Qualified(of, tr, _) => {
+                self.ty(of);
+                self.trait_ref(tr);
+            }
+            Type::Name(_) | Type::Path(_) | Type::Never | Type::Infer => {}
+        }
+    }
+
+    /// Drops a bound, keeping `min`, or makes one simpler.
+    fn bounds(&mut self, bounds: &mut Vec<Bound>, min: usize) {
+        if self.made {
+            return;
+        }
+        let options: Vec<Vec<Bound>> =
+            if bounds.len() > min { (0..bounds.len()).map(|i| without(bounds, i)).collect() } else { Vec::new() };
+        if let Some(fewer) = self.pick(options) {
+            *bounds = fewer;
+            return;
+        }
+        for b in bounds {
+            match b {
+                Bound::Trait(tr) | Bound::ForAll(_, tr) => self.trait_ref(tr),
+                Bound::Use(args) => self.generic_args(args),
+                Bound::Maybe(_) | Bound::Lifetime(_) => {}
+            }
+        }
+    }
+
+    fn trait_ref(&mut self, tr: &mut TraitRef) {
+        if self.made {
+            return;
+        }
+        match tr {
+            TraitRef::Path(_, args) => self.generic_args(args),
+            TraitRef::Fn(name, args, ret) => {
+                let mut options: Vec<TraitRef> =
+                    (0..args.len()).map(|i| TraitRef::Fn(name.clone(), without(args, i), ret.clone())).collect();
+                if ret.is_some() {
+                    options.push(TraitRef::Fn(name.clone(), args.clone(), None));
+                }
+                if let Some(simpler) = self.pick(options) {
+                    *tr = simpler;
+                    return;
+                }
                 for u in args {
                     self.ty(u);
                 }
@@ -416,7 +497,25 @@ impl Edit {
                     self.ty(r);
                 }
             }
-            _ => {}
+        }
+    }
+
+    fn generic_args(&mut self, args: &mut Vec<GenericArg>) {
+        if self.made {
+            return;
+        }
+        let options: Vec<Vec<GenericArg>> =
+            if args.len() > 1 { (0..args.len()).map(|i| without(args, i)).collect() } else { Vec::new() };
+        if let Some(fewer) = self.pick(options) {
+            *args = fewer;
+            return;
+        }
+        for a in args {
+            match a {
+                GenericArg::Type(t) | GenericArg::Binding(_, t) => self.ty(t),
+                GenericArg::Constraint(_, bounds) => self.bounds(bounds, 1),
+                GenericArg::Lifetime(_) | GenericArg::Const(_) => {}
+            }
         }
     }
 }
@@ -772,19 +871,52 @@ fn ty_replacements(t: &Type) -> Vec<Type> {
         out.push(Type::Name("i32".into()));
     }
     match t {
-        Type::Generic(_, ts) | Type::Tuple(ts) => out.extend(ts.iter().cloned()),
-        Type::Option(u) | Type::Slice(u) | Type::Array(u, _) | Type::Ref { inner: u, .. } => out.push((**u).clone()),
+        Type::Generic(segs, args) => {
+            out.extend(args.iter().filter_map(|a| match a {
+                GenericArg::Type(u) => Some(u.clone()),
+                _ => None,
+            }));
+            out.push(if segs.len() == 1 { Type::Name(segs[0].clone()) } else { Type::Path(segs.clone()) });
+        }
+        Type::Tuple(ts) => out.extend(ts.iter().cloned()),
+        Type::Option(u) | Type::Slice(u) | Type::Array(u, _) | Type::Paren(u) | Type::Ptr { inner: u, .. } => {
+            out.push((**u).clone())
+        }
+        Type::Ref { lifetime, mutable, inner } => {
+            out.push((**inner).clone());
+            if lifetime.is_some() {
+                out.push(Type::Ref { lifetime: None, mutable: *mutable, inner: inner.clone() });
+            }
+            if *mutable {
+                out.push(Type::Ref { lifetime: lifetime.clone(), mutable: false, inner: inner.clone() });
+            }
+        }
         Type::Result(a, b) => {
             out.push((**a).clone());
             out.push((**b).clone());
         }
-        Type::FnPtr(args, ret) => {
-            out.extend(args.iter().cloned());
-            if let Some(r) = ret {
-                out.push((**r).clone());
+        Type::FnPtr(f) => {
+            out.extend(f.params.iter().map(|(_, u)| u.clone()));
+            if let Some(r) = &f.ret {
+                out.push(r.clone());
+            }
+            let simpler = |g: FnPtr| Type::FnPtr(Box::new(g));
+            for i in 0..f.params.len() {
+                out.push(simpler(FnPtr { params: without(&f.params, i), ..(**f).clone() }));
+            }
+            if f.ret.is_some() {
+                out.push(simpler(FnPtr { ret: None, ..(**f).clone() }));
+            }
+            if f.is_unsafe || f.abi.is_some() || f.variadic {
+                out.push(simpler(FnPtr { is_unsafe: false, abi: None, variadic: false, ..(**f).clone() }));
+            }
+            if f.params.iter().any(|(name, _)| name.is_some()) {
+                let params = f.params.iter().map(|(_, u)| (None, u.clone())).collect();
+                out.push(simpler(FnPtr { params, ..(**f).clone() }));
             }
         }
-        _ => {}
+        Type::ForAll(_, inner) | Type::Qualified(inner, ..) => out.push((**inner).clone()),
+        Type::Dyn(_) | Type::Impl(_) | Type::Name(_) | Type::Path(_) | Type::Never | Type::Infer => {}
     }
     out
 }
@@ -817,10 +949,10 @@ fn mentions(text: &str, word: &str) -> bool {
 
 /// Whether a program is one the generator could have made: every name it
 /// uses in scope, a path after a local of its first name written with
-/// `::`, every `break` and `continue` inside what it leaves, and a block
-/// only where a line can end.
+/// `::`, every `break` and `continue` inside what it leaves, a block only
+/// where a line can end, and every lifetime declared around it.
 pub fn valid(file: &File) -> bool {
-    let mut v = Validator { scopes: Vec::new(), breakables: Vec::new(), ok: true };
+    let mut v = Validator { scopes: Vec::new(), breakables: Vec::new(), lifetimes: Vec::new(), ok: true };
     for item in &file.items {
         if let Item::Fn(f) = item {
             v.func(f);
@@ -839,10 +971,148 @@ struct Validator {
     scopes: Vec<Vec<String>>,
     /// `None` marks a closure, which no `break` leaves.
     breakables: Vec<Option<Target>>,
+    /// The lifetimes declared around.
+    lifetimes: Vec<String>,
     ok: bool,
 }
 
 impl Validator {
+    fn lifetime(&mut self, l: &Lifetime) {
+        if let Lifetime::Named(n) = l
+            && !self.lifetimes.contains(n)
+        {
+            self.ok = false;
+        }
+    }
+
+    /// Runs `f` with the lifetimes of a `for[...]` declared.
+    fn binding(&mut self, names: &[String], f: impl FnOnce(&mut Self)) {
+        self.lifetimes.extend(names.iter().cloned());
+        f(self);
+        self.lifetimes.truncate(self.lifetimes.len() - names.len());
+    }
+
+    /// Every lifetime declared, `for[...]` before a function type, and
+    /// `...` after a parameter of an `extern "C"` function type.
+    fn ty(&mut self, t: &Type) {
+        match t {
+            Type::Name(_) | Type::Path(_) | Type::Never | Type::Infer => {}
+            Type::Generic(_, args) => self.args(args),
+            Type::Option(u) | Type::Slice(u) | Type::Array(u, _) | Type::Paren(u) | Type::Ptr { inner: u, .. } => {
+                self.ty(u)
+            }
+            Type::Ref { lifetime, inner, .. } => {
+                if let Some(l) = lifetime {
+                    self.lifetime(l);
+                }
+                self.ty(inner);
+            }
+            Type::Result(a, b) => {
+                self.ty(a);
+                self.ty(b);
+            }
+            Type::Tuple(ts) => ts.iter().for_each(|u| self.ty(u)),
+            Type::FnPtr(f) => {
+                if f.variadic && (f.abi != Some("extern \"C\"") || f.params.is_empty()) {
+                    self.ok = false;
+                }
+                f.params.iter().for_each(|(_, u)| self.ty(u));
+                if let Some(r) = &f.ret {
+                    self.ty(r);
+                }
+            }
+            Type::Dyn(bounds) | Type::Impl(bounds) => self.bounds(bounds),
+            Type::ForAll(names, inner) => {
+                if !matches!(**inner, Type::FnPtr(_)) {
+                    self.ok = false;
+                }
+                self.binding(names, |v| v.ty(inner));
+            }
+            Type::Qualified(of, tr, _) => {
+                self.ty(of);
+                self.trait_ref(tr);
+            }
+        }
+    }
+
+    fn bounds(&mut self, bounds: &[Bound]) {
+        for b in bounds {
+            match b {
+                Bound::Trait(tr) => self.trait_ref(tr),
+                Bound::Maybe(_) => {}
+                Bound::Lifetime(l) => self.lifetime(l),
+                Bound::Use(args) => self.args(args),
+                Bound::ForAll(names, tr) => self.binding(names, |v| v.trait_ref(tr)),
+            }
+        }
+    }
+
+    fn trait_ref(&mut self, tr: &TraitRef) {
+        match tr {
+            TraitRef::Path(_, args) => self.args(args),
+            TraitRef::Fn(_, args, ret) => {
+                args.iter().for_each(|u| self.ty(u));
+                if let Some(r) = ret {
+                    self.ty(r);
+                }
+            }
+        }
+    }
+
+    fn args(&mut self, args: &[GenericArg]) {
+        for a in args {
+            match a {
+                GenericArg::Type(t) | GenericArg::Binding(_, t) => self.ty(t),
+                GenericArg::Lifetime(l) => self.lifetime(l),
+                GenericArg::Constraint(_, bounds) => self.bounds(bounds),
+                GenericArg::Const(_) => {}
+            }
+        }
+    }
+
+    /// The generic parameters, `where` clause and types of a signature.
+    fn signature(&mut self, f: &Func) {
+        self.lifetimes = f
+            .generics
+            .iter()
+            .filter_map(|g| match g {
+                GenericParam::Lifetime(n, _) => Some(n.clone()),
+                _ => None,
+            })
+            .collect();
+        for g in &f.generics {
+            match g {
+                GenericParam::Lifetime(_, bounds) => bounds.iter().for_each(|l| self.lifetime(l)),
+                GenericParam::Type(_, bounds) => self.bounds(bounds),
+                GenericParam::Const(_, t) => self.ty(t),
+            }
+        }
+        for p in &f.preds {
+            match p {
+                // `for[a] T: Fn(&a u8)`: the `for` stands before a type
+                // parameter here.
+                Pred::Type(Type::ForAll(names, of), bounds) => self.binding(names, |v| {
+                    v.ty(of);
+                    v.bounds(bounds);
+                }),
+                Pred::Type(t, bounds) => {
+                    self.ty(t);
+                    self.bounds(bounds);
+                }
+                Pred::Lifetime(n, bounds) => {
+                    self.lifetime(&Lifetime::Named(n.clone()));
+                    bounds.iter().for_each(|l| self.lifetime(l));
+                }
+            }
+        }
+        for p in &f.params {
+            self.ty(&p.ty);
+        }
+        if let Some(r) = &f.ret {
+            self.ty(r);
+        }
+    }
+
     fn bound(&self, name: &str) -> bool {
         self.scopes.iter().any(|s| s.iter().any(|n| n == name))
     }
@@ -880,6 +1150,7 @@ impl Validator {
     }
 
     fn func(&mut self, f: &Func) {
+        self.signature(f);
         self.scopes.push(Vec::new());
         for p in &f.params {
             self.single(&p.pat);
@@ -898,7 +1169,10 @@ impl Validator {
         self.scopes.push(Vec::new());
         for s in &b.stmts {
             match s {
-                Stmt::Let { pat, init, els, .. } => {
+                Stmt::Let { pat, ty, init, els } => {
+                    if let Some(t) = ty {
+                        self.ty(t);
+                    }
                     match (init, els) {
                         (Some(e), Some(b)) => {
                             self.mid(e);
@@ -932,6 +1206,26 @@ impl Validator {
                     }
                 }
             }
+        }
+    }
+
+    /// A path in scope. Brackets after a lowercase name are generic
+    /// arguments only before a call (spec 5).
+    fn path(&mut self, segs: &[Seg], called: bool) {
+        if segs.len() > 1 && self.bound(&segs[0].name) && segs[1].sep != Sep::Colons {
+            self.ok = false;
+        }
+        let lowercase = |s: &Seg| s.name.starts_with(|c: char| c.is_lowercase());
+        if !called && segs.iter().any(|s| !s.args.is_empty() && lowercase(s)) {
+            self.ok = false;
+        }
+        segs.iter().flat_map(|s| &s.args).for_each(|t| self.ty(t));
+    }
+
+    fn closure_types(&mut self, params: &[(Pat, Option<Type>)], ret: &Option<Type>) {
+        params.iter().filter_map(|(_, t)| t.as_ref()).for_each(|t| self.ty(t));
+        if let Some(r) = ret {
+            self.ty(r);
         }
     }
 
@@ -1012,7 +1306,8 @@ impl Validator {
             Expr::Loop { label, body } => self.looped(label, true, true, body),
             Expr::Do { label, body } => self.looped(label, label.is_some(), false, body),
             Expr::Unsafe(b) => self.block(b),
-            Expr::ClosureBlock { params, body, .. } => {
+            Expr::ClosureBlock { params, ret, body, .. } => {
+                self.closure_types(params, ret);
                 self.scopes.push(Vec::new());
                 for (p, _) in params {
                     self.single(p);
@@ -1048,15 +1343,14 @@ impl Validator {
                     self.ok = false;
                 }
             }
-            Expr::Path(segs) => {
-                if segs.len() > 1 && self.bound(&segs[0].name) && segs[1].sep != Sep::Colons {
-                    self.ok = false;
-                }
+            Expr::Path(segs) => self.path(segs, false),
+            Expr::Cast(x, t) => {
+                self.ty(t);
+                self.mid(x);
             }
             Expr::Paren(x)
             | Expr::Unary(_, x)
             | Expr::Ref { expr: x, .. }
-            | Expr::Cast(x, _)
             | Expr::Try(x)
             | Expr::Field(x, _)
             | Expr::TupleField(x, _) => self.mid(x),
@@ -1075,18 +1369,23 @@ impl Validator {
                 }
             }
             Expr::Call(f, args) => {
-                self.mid(f);
+                match &**f {
+                    Expr::Path(segs) => self.path(segs, true),
+                    f => self.mid(f),
+                }
                 for a in args {
                     self.mid(a);
                 }
             }
-            Expr::Method { recv, args, .. } => {
+            Expr::Method { recv, args_ty, args, .. } => {
+                args_ty.iter().for_each(|t| self.ty(t));
                 self.mid(recv);
                 for a in args {
                     self.mid(a);
                 }
             }
-            Expr::Closure { params, body, .. } => {
+            Expr::Closure { params, ret, body, .. } => {
+                self.closure_types(params, ret);
                 self.scopes.push(Vec::new());
                 for (p, _) in params {
                     self.single(p);

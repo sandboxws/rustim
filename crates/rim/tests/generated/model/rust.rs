@@ -30,6 +30,30 @@ struct Printer {
     out: String,
 }
 
+/// A type alone, as Rust.
+pub fn ty_text(t: &Type) -> String {
+    let mut p = Printer { out: String::new() };
+    p.ty(t);
+    p.out
+}
+
+/// The generic parameters of a function (`<'a, T: Clone>`) and its
+/// `where` clause, as Rust.
+pub fn generics_text(ps: &[GenericParam], preds: &[Pred]) -> (String, String) {
+    let mut p = Printer { out: String::new() };
+    p.generics(ps);
+    let generics = std::mem::take(&mut p.out);
+    p.preds(preds);
+    (generics, p.out)
+}
+
+/// Where Rust takes a type without bounds (after `&`, `*` and `->`), a
+/// `dyn` or an `impl` goes in parentheses. One with a single bound need
+/// not, but the normalizer takes parentheses off before it compares.
+fn bare_bounds(t: &Type) -> bool {
+    matches!(t, Type::Dyn(_) | Type::Impl(_))
+}
+
 /// An expression that ends in a block of its own, as a statement.
 fn block_like(e: &Expr) -> bool {
     matches!(
@@ -63,7 +87,23 @@ impl Printer {
     }
 
     fn func(&mut self, f: &Func) {
-        self.w(&format!("fn {}(", ident(&f.name)));
+        if let Some(v) = f.public {
+            self.w(v);
+            self.w(" ");
+        }
+        let q = &f.quals;
+        for (on, word) in [(q.is_const, "const "), (q.is_async, "async "), (q.is_unsafe, "unsafe ")] {
+            if on {
+                self.w(word);
+            }
+        }
+        if let Some(abi) = q.abi {
+            self.w(abi);
+            self.w(" ");
+        }
+        self.w(&format!("fn {}", ident(&f.name)));
+        self.generics(&f.generics);
+        self.w("(");
         for (i, p) in f.params.iter().enumerate() {
             if i > 0 {
                 self.w(", ");
@@ -77,6 +117,7 @@ impl Printer {
             self.w(" -> ");
             self.ty(ret);
         }
+        self.preds(&f.preds);
         self.w(" ");
         let value = f.ret.is_some();
         match &f.body {
@@ -89,14 +130,158 @@ impl Printer {
         }
     }
 
+    fn generics(&mut self, ps: &[GenericParam]) {
+        if ps.is_empty() {
+            return;
+        }
+        self.w("<");
+        for (i, p) in ps.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            match p {
+                GenericParam::Lifetime(n, bounds) => {
+                    self.w(&format!("'{n}"));
+                    self.lifetime_bounds(bounds);
+                }
+                GenericParam::Type(n, bounds) => {
+                    self.w(n);
+                    if !bounds.is_empty() {
+                        self.w(": ");
+                        self.bounds(bounds);
+                    }
+                }
+                GenericParam::Const(n, t) => {
+                    self.w(&format!("const {n}: "));
+                    self.ty(t);
+                }
+            }
+        }
+        self.w(">");
+    }
+
+    fn lifetime_bounds(&mut self, bounds: &[Lifetime]) {
+        for (i, l) in bounds.iter().enumerate() {
+            self.w(if i == 0 { ": " } else { " + " });
+            self.lifetime(l);
+        }
+    }
+
+    fn preds(&mut self, preds: &[Pred]) {
+        for (i, p) in preds.iter().enumerate() {
+            self.w(if i == 0 { " where " } else { ", " });
+            match p {
+                Pred::Type(t, bounds) => {
+                    self.ty(t);
+                    self.w(": ");
+                    self.bounds(bounds);
+                }
+                Pred::Lifetime(n, bounds) => {
+                    self.w(&format!("'{n}"));
+                    self.lifetime_bounds(bounds);
+                }
+            }
+        }
+    }
+
+    fn lifetime(&mut self, l: &Lifetime) {
+        match l {
+            Lifetime::Static => self.w("'static"),
+            Lifetime::Anon { .. } => self.w("'_"),
+            Lifetime::Named(n) => self.w(&format!("'{n}")),
+        }
+    }
+
+    fn bounds(&mut self, bounds: &[Bound]) {
+        for (i, b) in bounds.iter().enumerate() {
+            if i > 0 {
+                self.w(" + ");
+            }
+            match b {
+                Bound::Trait(tr) => self.trait_ref(tr),
+                Bound::Maybe(n) => self.w(&format!("?{n}")),
+                Bound::Lifetime(l) => self.lifetime(l),
+                Bound::Use(args) => {
+                    self.w("use<");
+                    self.generic_args(args);
+                    self.w(">");
+                }
+                Bound::ForAll(names, tr) => {
+                    self.binder(names);
+                    self.trait_ref(tr);
+                }
+            }
+        }
+    }
+
+    fn binder(&mut self, names: &[String]) {
+        let names: Vec<String> = names.iter().map(|n| format!("'{n}")).collect();
+        self.w(&format!("for<{}> ", names.join(", ")));
+    }
+
+    fn trait_ref(&mut self, tr: &TraitRef) {
+        match tr {
+            TraitRef::Path(segs, args) => {
+                self.w(&segs.join("::"));
+                if !args.is_empty() {
+                    self.w("<");
+                    self.generic_args(args);
+                    self.w(">");
+                }
+            }
+            TraitRef::Fn(name, args, ret) => {
+                self.w(name);
+                self.w("(");
+                self.types(args);
+                self.w(")");
+                if let Some(r) = ret {
+                    self.w(" -> ");
+                    self.no_bounds(r);
+                }
+            }
+        }
+    }
+
+    fn generic_args(&mut self, args: &[GenericArg]) {
+        for (i, a) in args.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            match a {
+                GenericArg::Type(t) => self.ty(t),
+                GenericArg::Lifetime(l) => self.lifetime(l),
+                GenericArg::Binding(n, t) => {
+                    self.w(&format!("{n} = "));
+                    self.ty(t);
+                }
+                GenericArg::Constraint(n, bounds) => {
+                    self.w(&format!("{n}: "));
+                    self.bounds(bounds);
+                }
+                GenericArg::Const(c) => self.w(c),
+            }
+        }
+    }
+
+    /// A type where Rust takes one without bounds.
+    fn no_bounds(&mut self, t: &Type) {
+        if bare_bounds(t) {
+            self.w("(");
+            self.ty(t);
+            self.w(")");
+        } else {
+            self.ty(t);
+        }
+    }
+
     pub fn ty(&mut self, t: &Type) {
         match t {
             Type::Name(n) => self.w(n),
             Type::Path(segs) => self.w(&segs.join("::")),
-            Type::Generic(n, args) => {
-                self.w(n);
+            Type::Generic(segs, args) => {
+                self.w(&segs.join("::"));
                 self.w("<");
-                self.types(args);
+                self.generic_args(args);
                 self.w(">");
             }
             Type::Option(t) => {
@@ -114,12 +299,17 @@ impl Printer {
             Type::Ref { lifetime, mutable, inner } => {
                 self.w("&");
                 if let Some(l) = lifetime {
-                    self.w(&format!("'{l} "));
+                    self.lifetime(l);
+                    self.w(" ");
                 }
                 if *mutable {
                     self.w("mut ");
                 }
-                self.ty(inner);
+                self.no_bounds(inner);
+            }
+            Type::Ptr { mutable, inner } => {
+                self.w(if *mutable { "*mut " } else { "*const " });
+                self.no_bounds(inner);
             }
             Type::Slice(t) => {
                 self.w("[");
@@ -139,15 +329,58 @@ impl Printer {
                 }
                 self.w(")");
             }
-            Type::FnPtr(args, ret) => {
+            Type::FnPtr(f) => {
+                if f.is_unsafe {
+                    self.w("unsafe ");
+                }
+                if let Some(abi) = f.abi {
+                    self.w(abi);
+                    self.w(" ");
+                }
                 self.w("fn(");
-                self.types(args);
+                for (i, (name, t)) in f.params.iter().enumerate() {
+                    if i > 0 {
+                        self.w(", ");
+                    }
+                    if let Some(n) = name {
+                        self.w(&format!("{n}: "));
+                    }
+                    self.ty(t);
+                }
+                if f.variadic {
+                    self.w(", ...");
+                }
                 self.w(")");
-                if let Some(r) = ret {
+                if let Some(r) = &f.ret {
                     self.w(" -> ");
-                    self.ty(r);
+                    self.no_bounds(r);
                 }
             }
+            Type::Dyn(bounds) => {
+                self.w("dyn ");
+                self.bounds(bounds);
+            }
+            Type::Impl(bounds) => {
+                self.w("impl ");
+                self.bounds(bounds);
+            }
+            Type::ForAll(names, inner) => {
+                self.binder(names);
+                self.ty(inner);
+            }
+            Type::Qualified(of, tr, name) => {
+                self.w("<");
+                self.ty(of);
+                self.w(" as ");
+                self.trait_ref(tr);
+                self.w(&format!(">::{name}"));
+            }
+            Type::Paren(t) => {
+                self.w("(");
+                self.ty(t);
+                self.w(")");
+            }
+            Type::Never => self.w("!"),
             Type::Infer => self.w("_"),
         }
     }
