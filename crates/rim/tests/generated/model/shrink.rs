@@ -77,6 +77,8 @@ impl Edit {
                 Item::Fixed { rim, .. } => declared_name(rim).is_none_or(unused),
                 Item::Type(t) => unused(&t.name),
                 Item::Trait(t) => unused(&t.name),
+                Item::Value(v) => v.name == "_" || unused(&v.name),
+                Item::Alias(a) => unused(&a.name),
             };
             if removable {
                 let mut smaller = f.clone();
@@ -94,6 +96,17 @@ impl Edit {
                 Item::Type(t) => self.type_def(t),
                 Item::Trait(t) => self.trait_def(t),
                 Item::Impl(i) => self.impl_def(i),
+                Item::Value(v) => {
+                    self.ty(&mut v.ty);
+                    self.expr(&mut v.value);
+                }
+                Item::Alias(a) => {
+                    if let Some(preds) = self.pick(Self::smaller(&a.preds, 0)) {
+                        a.preds = preds;
+                    }
+                    self.params(&mut a.generics, &mut a.preds);
+                    self.ty(&mut a.ty);
+                }
                 Item::Fixed { .. } => {}
             }
             if self.made {
@@ -1163,6 +1176,7 @@ pub fn valid(file: &File) -> bool {
         .iter()
         .filter_map(|item| match item {
             Item::Type(t) => Some(t.name.clone()),
+            Item::Alias(a) => Some(a.name.clone()),
             _ => None,
         })
         .collect();
@@ -1184,6 +1198,16 @@ pub fn valid(file: &File) -> bool {
                     v.trait_ref(tr);
                 }
                 i.members.iter().for_each(|m| v.member(m));
+            }
+            Item::Value(d) => {
+                v.ty(&d.ty);
+                v.scopes.push(Vec::new());
+                v.tail(&d.value);
+                v.scopes.pop();
+            }
+            Item::Alias(a) => {
+                v.params(&a.generics, &a.preds);
+                v.ty(&a.ty);
             }
             Item::Fixed { .. } => {}
         }

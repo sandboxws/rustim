@@ -191,10 +191,19 @@ pub fn file(f: &File) -> Printed {
         .iter()
         .filter_map(|item| match item {
             Item::Type(t) => Some(t.name.clone()),
+            Item::Alias(a) => Some(a.name.clone()),
             _ => None,
         })
         .collect();
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, types };
+    let values = f
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Value(v) if v.name != "_" => Some(v.name.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, types, values };
     for (i, item) in f.items.iter().enumerate() {
         if i > 0 {
             p.w("\n");
@@ -206,7 +215,7 @@ pub fn file(f: &File) -> Printed {
 
 /// A type alone, as Rustim.
 pub fn ty_text(t: &Type) -> String {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, types: Vec::new() };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, types: Vec::new(), values: Vec::new() };
     p.ty(t, TyCtx::Top);
     p.out
 }
@@ -214,7 +223,7 @@ pub fn ty_text(t: &Type) -> String {
 /// The generic parameters of a function (`[a, T: Clone]`) and its `where`
 /// clause, as Rustim.
 pub fn generics_text(ps: &[GenericParam], preds: &[Pred]) -> (String, String) {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, types: Vec::new() };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, types: Vec::new(), values: Vec::new() };
     p.generics(ps);
     let generics = std::mem::take(&mut p.out);
     p.preds(preds);
@@ -227,6 +236,9 @@ struct Printer {
     in_string: bool,
     /// The types the file defines: types whatever their names look like.
     types: Vec<String>,
+    /// The constants and statics the file declares: values whatever their
+    /// names look like.
+    values: Vec<String>,
 }
 
 /// Whether spec 3 reads a name as a type by its spelling: capitalized,
@@ -288,6 +300,27 @@ impl Printer {
             Item::Type(t) => self.type_def(t),
             Item::Trait(t) => self.trait_def(t),
             Item::Impl(i) => self.impl_def(i),
+            Item::Value(v) => {
+                self.public(v.public);
+                self.w(&format!("{} {}: ", v.keyword, v.name));
+                self.ty(&v.ty, TyCtx::Top);
+                self.w(" = ");
+                self.tail(&v.value, 0);
+            }
+            Item::Alias(a) => {
+                self.public(a.public);
+                self.w(&format!("type {}", a.name));
+                self.generics(&a.generics);
+                if !a.where_after {
+                    self.preds(&a.preds);
+                }
+                self.w(" = ");
+                self.ty(&a.ty, TyCtx::Top);
+                if a.where_after {
+                    self.preds(&a.preds);
+                }
+                self.w("\n");
+            }
         }
     }
 
@@ -782,7 +815,7 @@ impl Printer {
     }
 
     fn is_type(&self, n: &str) -> bool {
-        self.types.iter().any(|t| t == n) || type_by_spelling(n)
+        (self.types.iter().any(|t| t == n) || type_by_spelling(n)) && !self.values.iter().any(|v| v == n)
     }
 
     /// Whether spec 3 reads a path as a value: a member follows a type
@@ -792,6 +825,7 @@ impl Printer {
         segs.iter().enumerate().any(|(i, s)| {
             (i > 0 && self.is_type(&segs[i - 1].name))
                 || (constant_by_spelling(&s.name) && !self.types.contains(&s.name))
+                || (i == 0 && self.values.contains(&s.name))
                 || s.name == "None"
         })
     }

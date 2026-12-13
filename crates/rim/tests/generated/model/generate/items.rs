@@ -7,7 +7,7 @@
 //! local of each method that has a receiver. The code of the file may name
 //! what these define: `Data0.new()`, `Kind1.Leaf(x)`, `Self { a: 1 }`.
 
-use super::types::{ITEM, SIG};
+use super::types::{BODY, ITEM, SIG};
 use super::*;
 
 /// Names for fields: most plain, a few that are words of Rustim or of Rust.
@@ -37,6 +37,13 @@ fn plain(path: &[&str]) -> TraitRef {
 impl Gen {
     /// The trait, the types and the impl of a file, before its functions.
     pub(super) fn items(&mut self, items: &mut Vec<Item>) {
+        for _ in 0..self.r.weighted(&[3, 3, 1]) {
+            let v = self.value_def();
+            if v.name != "_" {
+                self.values.push(v.name.clone());
+            }
+            items.push(Item::Value(Box::new(v)));
+        }
         if self.r.one_in(4) {
             let t = self.trait_def();
             self.traits.push(t.clone());
@@ -51,6 +58,64 @@ impl Gen {
             let i = self.impl_def();
             items.push(Item::Impl(Box::new(i)));
         }
+        for _ in 0..self.r.weighted(&[4, 2, 1]) {
+            let a = self.alias_def();
+            self.aliases.push((a.name.clone(), a.generics.clone()));
+            items.push(Item::Alias(Box::new(a)));
+        }
+    }
+
+    /// A constant or a static, under a name of any spelling: what the file
+    /// declares this way is a value (spec 3). `const _` names nothing.
+    fn value_def(&mut self) -> ValueDef {
+        self.clear_generics();
+        let keyword = *self.r.pick(&["const", "const", "static", "static mut"]);
+        self.next_fn += 1;
+        let n = self.next_fn - 1;
+        let name = match self.r.below(8) {
+            0 => format!("lim{n}"),
+            1 => format!("Lim{n}"),
+            2 if keyword == "const" => "_".to_string(),
+            _ => format!("LIM_{n}"),
+        };
+        let public = self.visibility();
+        let ty = self.ty_in(1, ITEM);
+        self.scopes.push(Vec::new());
+        let value = self.expr(2);
+        self.scopes.pop();
+        ValueDef { public, keyword, name, ty, value }
+    }
+
+    /// A type alias, its `where` clause before the `=` or after the type.
+    fn alias_def(&mut self) -> AliasDef {
+        self.clear_generics();
+        let name = self.type_name("Alias");
+        let public = self.visibility();
+        let (mut generics, preds) = self.generics();
+        self.defaults(&mut generics, false);
+        let ty = self.ty_in(2, ITEM);
+        let where_after = self.r.one_in(2);
+        self.clear_generics();
+        AliasDef { public, name, generics, preds, where_after, ty }
+    }
+
+    /// A function of a type alias: `Alias3.default`, `alias3[u8].default`.
+    pub(super) fn alias_callee(&mut self) -> Option<(Expr, usize)> {
+        if self.aliases.is_empty() {
+            return None;
+        }
+        let (name, generics) = self.aliases[self.r.below(self.aliases.len())].clone();
+        let types_only = generics.iter().all(|g| matches!(g, GenericParam::Type(..)));
+        let args = if !generics.is_empty() && types_only && self.r.one_in(2) {
+            generics.iter().map(|_| self.leaf(BODY)).collect()
+        } else {
+            Vec::new()
+        };
+        let mut p = self.path(&[&name, "default"], &[]);
+        if let Expr::Path(segs) = &mut p {
+            segs[0].args = args;
+        }
+        Some((p, 0))
     }
 
     fn clear_generics(&mut self) {

@@ -515,7 +515,9 @@ fn probes(file: &model::ast::File) -> Vec<Probe<'_>> {
                 out.push(Probe::new(imp.generics.clone(), imp.preds.clone(), vec![&imp.self_ty]));
                 member_probes(&mut out, &imp.generics, &imp.preds, &imp.members);
             }
-            _ => {}
+            Item::Value(v) => out.push(Probe::new(Vec::new(), Vec::new(), vec![&v.ty])),
+            Item::Alias(a) => out.push(Probe::new(merged(&a.generics, &[]), a.preds.clone(), vec![&a.ty])),
+            Item::Fixed { .. } => {}
         }
     }
     out.retain(|p| !p.is_empty());

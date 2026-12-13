@@ -95,6 +95,25 @@ impl Printer {
             Item::Type(t) => self.type_def(t),
             Item::Trait(t) => self.trait_def(t),
             Item::Impl(i) => self.impl_def(i),
+            Item::Value(v) => {
+                self.public(v.public);
+                self.w(&format!("{} {}: ", v.keyword, v.name));
+                self.ty(&v.ty);
+                self.w(" = ");
+                self.sub(&v.value);
+                self.w(";");
+            }
+            // A type alias has its `where` clause before the `=` in Rust,
+            // wherever the Rustim has it (spec 6).
+            Item::Alias(a) => {
+                self.public(a.public);
+                self.w(&format!("type {}", a.name));
+                self.generics(&a.generics);
+                self.preds(&a.preds);
+                self.w(" = ");
+                self.ty(&a.ty);
+                self.w(";");
+            }
         }
     }
 

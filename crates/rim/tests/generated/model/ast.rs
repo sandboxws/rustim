@@ -18,6 +18,33 @@ pub enum Item {
     Type(Box<TypeDef>),
     Trait(Box<TraitDef>),
     Impl(Box<ImplDef>),
+    /// `const LIM_3: T = v`, `static lim3: T = v`, `const _: T = v`.
+    Value(Box<ValueDef>),
+    /// `type Alias3[T] = Vec[T]`.
+    Alias(Box<AliasDef>),
+}
+
+#[derive(Clone, Debug)]
+pub struct ValueDef {
+    pub public: Option<&'static str>,
+    /// `const`, `static` or `static mut`.
+    pub keyword: &'static str,
+    /// What the file declares this way is a value whatever its spelling
+    /// (spec 3): `lim3.pow(2)`, `Lim3[0]`.
+    pub name: String,
+    pub ty: Type,
+    pub value: Expr,
+}
+
+#[derive(Clone, Debug)]
+pub struct AliasDef {
+    pub public: Option<&'static str>,
+    pub name: String,
+    pub generics: Vec<GenericParam>,
+    pub preds: Vec<Pred>,
+    /// The `where` clause after the type, rather than before the `=`.
+    pub where_after: bool,
+    pub ty: Type,
 }
 
 #[derive(Clone, Debug)]

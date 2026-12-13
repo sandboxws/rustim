@@ -107,6 +107,10 @@ pub struct Gen {
     self_ty: Option<SelfTy>,
     next_fn: usize,
     next_type: usize,
+    /// The constants and statics the file declares, whatever their names.
+    values: Vec<String>,
+    /// The type aliases the file declares, with their parameters.
+    aliases: Vec<(String, Vec<GenericParam>)>,
 }
 
 pub fn file(seed: u64) -> File {
@@ -126,6 +130,8 @@ pub fn file(seed: u64) -> File {
         self_ty: None,
         next_fn: 0,
         next_type: 0,
+        values: Vec::new(),
+        aliases: Vec::new(),
     };
     let mut items: Vec<Item> = PRELUDE.iter().map(|&(rim, rust)| Item::Fixed { rim, rust }).collect();
     g.items(&mut items);
@@ -565,6 +571,11 @@ impl Gen {
         {
             return e;
         }
+        if !self.values.is_empty() && self.r.one_in(3) {
+            let values = self.values.clone();
+            let name = self.r.pick(&values).clone();
+            return self.path(&[&name], &[]);
+        }
         let paths: &[&[&str]] = &[
             &["LIMIT"],
             &["TABLE"],
@@ -606,6 +617,11 @@ impl Gen {
     fn callee(&mut self) -> (Expr, usize) {
         if self.r.one_in(4)
             && let Some(c) = self.type_callee()
+        {
+            return c;
+        }
+        if self.r.one_in(8)
+            && let Some(c) = self.alias_callee()
         {
             return c;
         }

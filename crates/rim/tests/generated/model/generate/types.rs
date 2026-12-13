@@ -110,7 +110,7 @@ impl Gen {
         if let Some(t) = self.assoc_ty() {
             return t;
         }
-        if !self.types.is_empty() && self.r.one_in(8) {
+        if (!self.types.is_empty() || !self.aliases.is_empty()) && self.r.one_in(8) {
             return self.declared_ty(place);
         }
         Type::Name(self.r.pick(LEAVES).to_string())
@@ -127,11 +127,14 @@ impl Gen {
         Some(Type::Path(vec!["Self".into(), name]))
     }
 
-    /// A type the file defines, with arguments for its parameters, perhaps
-    /// leaving out those with defaults.
+    /// A type the file defines or names with an alias, with arguments for
+    /// its parameters, perhaps leaving out those with defaults.
     pub(super) fn declared_ty(&mut self, place: Place) -> Type {
-        let k = self.r.below(self.types.len());
-        let (name, generics) = (self.types[k].name.clone(), self.types[k].generics.clone());
+        let k = self.r.below(self.types.len() + self.aliases.len());
+        let (name, generics) = match self.types.get(k) {
+            Some(t) => (t.name.clone(), t.generics.clone()),
+            None => self.aliases[k - self.types.len()].clone(),
+        };
         let mut args = Vec::new();
         for g in &generics {
             match g {
@@ -195,6 +198,10 @@ impl Gen {
                         self.r.pick(&names).clone()
                     }
                     1 => "LIMIT".to_string(),
+                    2 if !self.values.is_empty() => {
+                        let values = self.values.clone();
+                        self.r.pick(&values).clone()
+                    }
                     _ => self.r.pick(&["0", "1", "3"]).to_string(),
                 };
                 Type::Array(Box::new(self.ty_in(d, place)), len)
