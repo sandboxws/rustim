@@ -538,8 +538,8 @@ helper attributes of the traits it derives. An attribute that Rust calls
 unsafe is written as in Rust: `@unsafe(no_mangle)`.
 
 Inside an expression, an attribute goes before a field of a struct literal,
-an element of a list or an argument of a call, which are the places where
-Rust takes one:
+an element of a list or a tuple, or an argument of a call, which are the
+places where Rust takes one (not before the `..base` of a struct literal):
 
 ```
 let tv = libc.timeval { tv_sec: 0, @cfg(unix) tv_usec: 0 }
@@ -1679,7 +1679,7 @@ index_element         = expression | type ;
 trailing_closure_call = postfix closure_expression ;
 
 struct_expression      = postfix field_initializer_list ;
-field_initializer_list = "{" { { attribute } ( field_initializer | base_field_initializer ) // "," } "}" ;
+field_initializer_list = "{" { ( { attribute } field_initializer | base_field_initializer ) // "," } "}" ;
 field_initializer      = ( IDENT | INTEGER ) [ ":" expression ] ;
 base_field_initializer = ".." expression ;
 
@@ -1694,9 +1694,10 @@ boolean_literal = "true" | "false" ;
 
 implicit_field_expression = "." ( IDENT | INTEGER ) ;
 parenthesized_expression  = "(" expression ")" ;
-tuple_expression          = "(" expression "," { expression // "," } ")" ;
+tuple_expression          = "(" { attribute } expression "," { { attribute } expression // "," } ")" ;
 unit_expression           = "(" ")" ;
-array_expression          = "[" [ expression { "," expression } [ "," ] | expression ";" expression ] "]" ;
+array_expression          = "[" [ { attribute } expression { "," { attribute } expression } [ "," ]
+                          | expression ";" expression ] "]" ;
 
 comprehension      = "(" comprehension_body ")" ;
 comprehension_body = [ "move" ] expression for_clause { for_clause } ;

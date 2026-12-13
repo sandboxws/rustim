@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 15 | 13 | 2 |
-| **All** | **142** | **138** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 16 | 14 | 2 |
+| **All** | **143** | **139** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1865,3 +1865,24 @@ tree-sitter grammar both take `@unsafe(...)`. The spec did not: an
 attribute's path is made of `IDENT`s, and `unsafe` is a keyword. The
 grammar now has the form, and section 6 says that an unsafe attribute is
 written as in Rust.
+
+### E16. The spec's grammar puts attributes in the wrong places in expressions
+
+- [x] fixed: *Put attributes where Rust takes them in the spec's grammar of expressions*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+let formats = [Format.Png, @cfg(feature = "jpeg") Format.Jpeg]   // in section 6; no attribute in A.8
+let pair = (@cfg(unix) a, b)                                     // Rust, the compiler and tree-sitter take it
+Point { x: 1, @cfg(unix) ..p }                                   // RIM0001: expected a name, found `..`
+```
+
+Section 6 puts an attribute before an element of a list, and shows one,
+but Appendix A's `array_expression` had no place for it; nor had
+`tuple_expression`, though Rust takes one there and the compiler and the
+tree-sitter grammar read it. And `field_initializer_list` allowed one
+before `..base`, where Rust takes none and the compiler refuses it. The
+grammar now has the attributes of list and tuple elements and none before
+`..base`, and section 6 names tuples. The tree-sitter grammar still reads
+an attribute before `..base`, which costs nothing in an editor.
