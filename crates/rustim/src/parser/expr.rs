@@ -503,9 +503,8 @@ impl Parser {
                 }
                 // A name that reads as a type, or any path when what is in
                 // the braces can only be the fields of a struct.
-                // In the head of a `match`, `{}` says there are no arms.
                 Tok::Punct("{")
-                    if !(self.in_header && self.at_n(1, "}"))
+                    if self.empty_match_at != Some(self.pos)
                         && (is_struct_path(&e, &self.declared_types)
                             || (is_path_like(&e) && self.struct_fields_follow())) =>
                 {
@@ -1077,9 +1076,25 @@ impl Parser {
         let start = self.span();
         self.expect_kw("match")?;
         let scrutinee_start = self.span();
+        let head = self.pos;
         let outer_header = std::mem::replace(&mut self.in_header, true);
-        let scrutinee = self.range();
-        let scrutinee = scrutinee.and_then(|e| self.pipes(e, scrutinee_start));
+        let mut scrutinee = self.range().and_then(|e| self.pipes(e, scrutinee_start));
+        // `{}` after a path is a struct literal, in a head too, but when the
+        // head ends with it and no arms follow, it is the block of a match
+        // with no arms: `match never {}`. The head is then read again
+        // without it.
+        if scrutinee.is_ok()
+            && !self.at_block()
+            && !(self.at("{") && self.at_n(1, "}"))
+            && self.pos >= head + 2
+            && matches!(self.toks[self.pos - 2].tok, Tok::Punct("{"))
+            && matches!(self.toks[self.pos - 1].tok, Tok::Punct("}"))
+        {
+            let outer_empty = self.empty_match_at.replace(self.pos - 2);
+            self.pos = head;
+            scrutinee = self.range().and_then(|e| self.pipes(e, scrutinee_start));
+            self.empty_match_at = outer_empty;
+        }
         self.in_header = outer_header;
         let scrutinee = scrutinee?;
         // `match never {}`: nothing can get here, so there are no arms.

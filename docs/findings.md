@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 28 | 28 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 15 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 16 | 16 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 12 | 10 | 2 |
-| **All** | **133** | **129** | **4** |
+| **All** | **134** | **130** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -841,6 +841,29 @@ fn widen(union: i32) -> i64
 
 `union` starts a union only when a name follows it, and `as` is a keyword.
 `union = 2`, `union[0]`, `union(1)` and `union.len()` are read.
+
+### R16. `{}` after a path is refused in the head of `for`, `if` and `while`
+
+- [x] fixed: *Read {} after a path as a struct literal in a head, but where it ends a match with no arms*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+struct Marker {}
+
+for _ in Marker {}                 // RIM0002: expected an indented block, found `{`
+  count += 1
+if let _ = [1; Marker {}] and ok   // RIM0001: expected `]`, found `{`
+  count += 1
+```
+
+Spec 7: braces after a path are a struct literal when they hold fields, and
+`{}` is one of the forms; a struct literal in a head is wrapped in
+parentheses for you. Only `match never {}` takes `{}` for something else:
+the block of a match with no arms. Cause: the parser read `{}` as that
+block in the head of every `if`, `while`, `for` and `match`, inside
+brackets too. Now `{}` ends the head of a `match` only when no arms follow
+it: `match Marker {}` with arms under it matches on a `Marker {}`.
 
 ## B: robustness
 

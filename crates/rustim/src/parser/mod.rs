@@ -72,6 +72,9 @@ pub struct Parser {
     /// True while parsing the head of `if`, `while`, `for` or `match`, where
     /// a trailing closure's block could not be told from the body.
     in_header: bool,
+    /// The `{` of a match with no arms while the head before it is read
+    /// again, so that `{}` is not read as a struct literal there.
+    empty_match_at: Option<usize>,
     /// Where each line of the source starts. Empty when the source is not
     /// known, and then everything counts as one line.
     line_starts: Vec<usize>,
@@ -198,6 +201,7 @@ impl Parser {
             in_clause: false,
             in_dot: false,
             in_header: false,
+            empty_match_at: None,
             line_starts: Vec::new(),
         }
     }
