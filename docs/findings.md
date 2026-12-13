@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 22 | 3 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 11 | 4 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 12 | 3 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 9 | 9 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 7 | 6 | 1 |
-| **All** | **122** | **112** | **10** |
+| **All** | **122** | **113** | **9** |
 
 ## S: wrong without a word, or loses files
 
@@ -757,7 +757,8 @@ open. Appendix A: a guard is a `condition`, and may hold any expression.
 
 ### R15. A local named `union` is refused at the start of a line before `as`
 
-- [ ] open
+- [x] fixed: *Read union as a name before a keyword* (the tree-sitter
+  grammar read it the same way)
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 
@@ -766,8 +767,8 @@ fn widen(union: i32) -> i64
   union as i64    // RIM0001: expected a name, found `as`
 ```
 
-`union` starts a union only when a name follows it. `union = 2`,
-`union[0]`, `union(1)` and `union.len()` are read.
+`union` starts a union only when a name follows it, and `as` is a keyword.
+`union = 2`, `union[0]`, `union(1)` and `union.len()` are read.
 
 ## B: robustness
 

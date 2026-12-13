@@ -148,7 +148,7 @@ impl Parser {
             }
             "struct" => Ok(ItemKind::Struct(self.struct_decl()?)),
             // `union` and `safe` are only keywords in these positions.
-            "union" if matches!(self.peek_at(1), Tok::Ident(_)) && !self.at_n(1, "(") => {
+            "union" if self.at_union() => {
                 let start_of_union = self.span();
                 self.bump();
                 self.lifetimes.push(Vec::new());

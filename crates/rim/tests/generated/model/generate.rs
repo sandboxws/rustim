@@ -34,8 +34,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
 /// and a function of the prelude, and names the translator uses for itself.
 const TRICKY: &[&str] = &[
     "then", "and", "or", "not", "do", "gen", "try", "yield", "box", "final", "macro", "priv", "own", "test", "rust",
-    // KNOWN(R15): `union` at the start of a line before `as`.
-    "safe", "raw", "m0", "helper", "it", "out",
+    "union", "safe", "raw", "m0", "helper", "it", "out",
 ];
 
 const INTEGERS: &[&str] =

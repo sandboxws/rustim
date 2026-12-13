@@ -304,6 +304,34 @@ static void spaces(TSLexer *lexer) {
   }
 }
 
+// The keywords of Rustim (`KEYWORDS` in crates/rustim/src/parser/mod.rs).
+static const char *const KEYWORDS[] = {
+  "fn", "let", "mut", "pub", "use", "mod", "struct", "enum", "trait", "impl", "type", "const",
+  "static", "if", "then", "else", "match", "for", "in", "while", "loop", "break", "continue",
+  "return", "and", "or", "not", "as", "async", "await", "move", "unsafe", "where", "dyn", "true",
+  "false", "do",
+};
+
+// Whether the word ahead is a keyword. Reads it.
+static bool keyword_ahead(TSLexer *lexer) {
+  char word[16];
+  size_t length = 0;
+  while (is_word(lexer->lookahead)) {
+    if (lexer->lookahead > 127 || length == sizeof word - 1) {
+      return false;
+    }
+    word[length++] = (char)lexer->lookahead;
+    advance(lexer);
+  }
+  word[length] = 0;
+  for (size_t i = 0; i < sizeof KEYWORDS / sizeof KEYWORDS[0]; i++) {
+    if (strcmp(word, KEYWORDS[i]) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // A word that is a keyword only here. `read` is its first letter if that
 // was read already, or 0.
 static bool soft_keyword(TSLexer *lexer, const bool *valid, int32_t read) {
@@ -366,7 +394,7 @@ static bool soft_keyword(TSLexer *lexer, const bool *valid, int32_t read) {
       break;
     }
     case 'u':
-      // `union Name`.
+      // `union Name`. Before a keyword `union` is a name: `union as u64`.
       if (!valid[UNION_KW] || !starts_with_word(lexer, "union")) {
         return false;
       }
@@ -376,6 +404,9 @@ static bool soft_keyword(TSLexer *lexer, const bool *valid, int32_t read) {
       }
       spaces(lexer);
       if (!is_word(lexer->lookahead) || (lexer->lookahead >= '0' && lexer->lookahead <= '9')) {
+        return false;
+      }
+      if (keyword_ahead(lexer)) {
         return false;
       }
       found = UNION_KW;

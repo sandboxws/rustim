@@ -101,8 +101,7 @@ impl Parser {
                         || (self.kw_at(1, "unsafe") && self.kw_at(2, "fn"))
                 }
                 "extern" => true,
-                // `union` is a keyword only before a name.
-                "union" => matches!(self.peek_at(1), Tok::Ident(_)) && !self.at_n(1, "("),
+                "union" => self.at_union(),
                 _ => false,
             },
             _ => false,

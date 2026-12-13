@@ -244,6 +244,13 @@ impl Parser {
         matches!(self.peek_at(n), Tok::Punct(q) if *q == p)
     }
 
+    /// Whether the `union` here starts a union: it is a keyword only before
+    /// a name (`union Bits`), and is a name itself before anything else
+    /// (`union as u64`, `union(a, b)`).
+    fn at_union(&self) -> bool {
+        matches!(self.peek_at(1), Tok::Ident(name) if !KEYWORDS.contains(&name.as_str()))
+    }
+
     fn eat(&mut self, p: &str) -> bool {
         if self.at(p) {
             self.bump();
