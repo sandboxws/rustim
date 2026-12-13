@@ -378,7 +378,13 @@ impl Writer {
                 }
                 Punct(p) => used = self.punct(seq, i, p, prev, top),
                 Group(open, inner) => match open {
-                    '<' if matches!(prev, Some(Ident(_))) || is_punct(prev, "::") || seq.len() == 1 => {
+                    // Generic arguments touch the name before them; after
+                    // a space (`&mut <T as Trait>::Name`) the group is a
+                    // qualified path, which `angles` found.
+                    '<' if matches!(prev, Some(Ident(_))) && !matches!(seq.get(i.wrapping_sub(1)), Some(Space(_)))
+                        || is_punct(prev, "::")
+                        || seq.len() == 1 =>
+                    {
                         self.wrapped('[', inner, ']', false)
                     }
                     // `<T as Trait>::Name` is `(T as Trait).Name`, and
@@ -820,6 +826,10 @@ mod tests {
             ("<[u8]>::len(x)", "([u8])::len(x)"),
             ("<Vec<u8> as Default>::default()", "(Vec[u8] as Default)::default()"),
             ("<T as Trait>::Item", "(T as Trait).Item"),
+            // After a word that is no name, `<` opens a qualified path.
+            ("&mut <T as Iterator>::Item", "&mut (T as Iterator).Item"),
+            ("*const <i32 as IntoIterator>::IntoIter", "*const (i32 as IntoIterator).IntoIter"),
+            ("&'a mut <Vec<u8> as Deref>::Target", "&a mut (Vec[u8] as Deref)::Target"),
             // Expressions respelled whole.
             ("|x| |y| x + y", "x => y => x + y"),
             ("|x| move || x", "x => move () => x"),

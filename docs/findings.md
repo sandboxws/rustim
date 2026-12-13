@@ -24,10 +24,10 @@ order of importance.
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 9 | 9 | 0 |
-| [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
+| [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 11 | 9 | 2 |
-| **All** | **129** | **125** | **4** |
+| **All** | **130** | **126** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1412,6 +1412,18 @@ That is a method call on an array. Spec 7 writes `([u8])::len(x)`.
 E0583's note, "import it with `use crate::...` instead", is respelled
 "`use crate....`", which reads as four dots. The `...` there stands for the
 rest of the path.
+
+### P8. `&mut <T as Trait>::Item` becomes `&mut [T as Trait].Item`
+
+- [x] fixed: *Read a qualified path after mut or const as one in respelled types*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+A `<...>` right after a word is generic arguments, so the respeller wrote
+the qualified path after `&mut`, `*const` and `*mut` in square brackets,
+which is no Rustim: `&mut (T as Iterator).Item` is. It found the group as a
+qualified path, but then took any word before it, even with a space
+between, for the name the arguments belong to.
 
 ## F: rim fmt
 
