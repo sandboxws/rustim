@@ -280,6 +280,7 @@ fn what_is_not_rustim_is_reported_by_rim() {
         ("@a:b\nfn f() = ()\n", "the names of an attribute's path are joined with `.`", 1),
         ("union Bits\n", "a union needs named fields", 1),
         ("fn f()\n  mod m\n    test \"inner\"\n      assert(true)\n", "a test cannot be inside a function", 3),
+        ("fn f()\n  test \"inner\"\n    assert(true)\n", "a test cannot be inside a function", 2),
     ] {
         let (msg, at, _) = error(src);
         assert!(msg.contains(message), "{src}: {msg}");
@@ -399,6 +400,15 @@ fn a_script_that_never_ends_has_no_ok_at_the_end() {
         assert_eq!(rust.contains("Ok(())"), ok, "{src}\n{rust}");
         syn::parse_file(&rust).unwrap_or_else(|e| panic!("{src}: {e}\n{rust}"));
     }
+}
+
+/// A test of a single-file program takes attributes and doc comments, as
+/// one of a module does.
+#[test]
+fn a_test_of_a_script_takes_attributes() {
+    let src = "println(\"hi\")\n\n/// Fails.\n@should_panic\ntest \"boom\"\n  panic(\"x\")\n";
+    let rust = rustim::compile_script(src).unwrap_or_else(|d| panic!("{}", d.message)).rust;
+    assert!(rust.contains("    /// Fails.\n    #[should_panic]\n    #[test]\n    fn boom() {"), "{rust}");
 }
 
 /// `@path` names the `.rim` file a module is in, and Rust reads the `.rs`

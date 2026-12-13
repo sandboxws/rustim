@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 34 | 34 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 17 | 17 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 18 | 18 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 17 | 15 | 2 |
-| **All** | **149** | **145** | **4** |
+| **All** | **150** | **146** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1071,6 +1071,28 @@ the attribute, which Rust then refused. Cause: `attr_value_end` in
 `lexer.rs` read to the end of the line or a comment. Now the value ends
 after one expression: an operand with what touches it (`.name`, a call,
 `!(...)`, an index, `?`), joined to the next only by a binary operator.
+
+
+### R18. A test with an attribute is refused in a single-file program
+
+- [x] fixed: *Read a test with an attribute in a single-file program*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+println("hi")
+
+@should_panic
+test "boom"            // expected the end of the line, found a string
+  panic("x")
+```
+
+A single-file program reads a line at the top as an item when it starts
+with an item's keyword, and as a statement of `main` when not. `test` was
+not one of those keywords: a test was read as an item only when it began
+its line, so one with an attribute or a doc comment above it was read as a
+statement. Now `test` followed by a string begins an item, in a program
+and in a block, where it is the error of S18.
 
 ## B: robustness
 

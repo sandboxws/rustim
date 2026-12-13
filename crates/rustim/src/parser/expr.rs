@@ -102,6 +102,7 @@ impl Parser {
                 }
                 "extern" => true,
                 "union" => self.at_union(),
+                "test" => matches!(self.peek_at(1), Tok::Str { .. }),
                 _ => false,
             },
             _ => false,
