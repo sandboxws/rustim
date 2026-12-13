@@ -433,13 +433,12 @@ fn report(n: u64, seed: u64, case: Case, first: Failure) -> String {
     let _ = fs::write(dir.join("emitted.rs"), &emitted);
     let _ = fs::write(dir.join("why.txt"), format!("{}\n\n{}\n", broken.what, broken.detail));
     format!(
-        "case {n} (seed {seed}): {}\n{}\n\nRustim:\n{}\nthe model's Rust:\n{}\nthe compiler's Rust:\n{}\n(in {})",
+        "case {n} (seed {seed}): {}\n{}\n\nRustim:\n{}\nthe model's Rust:\n{}\nthe compiler's Rust:\n{}\n(in target/generated/case-{n})",
         broken.what,
         broken.detail,
         small.rim.text,
         pretty(&small.rust),
         emitted,
-        dir.display()
     )
 }
 
@@ -455,7 +454,8 @@ fn replay() -> Vec<String> {
         let rim = fs::read_to_string(&path).unwrap();
         let rust = fs::read_to_string(path.with_extension("rs")).unwrap_or_default();
         if let Err(f) = check(&rim, &rust, &[]) {
-            failures.push(format!("{}: {}\n{}", path.display(), f.what, f.detail));
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            failures.push(format!("tests/generated/{name}: {}\n{}", f.what, f.detail));
         }
     }
     failures
