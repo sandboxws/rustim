@@ -531,8 +531,9 @@ impl Parser {
         if !is_path_like(base) && !matches!(base.kind, ExprKind::Field { .. }) {
             return Ok(None);
         }
-        // An element of a constant, whatever its name looks like.
-        if matches!(base.kind, ExprKind::Ident(_)) && self.declared_values.contains(name) {
+        // An element of a constant, whatever its name looks like, behind a
+        // module too: `m.Table[0]`.
+        if self.declared_values.contains(name) {
             return Ok(None);
         }
         if is_type_name(name) || name == "Self" {

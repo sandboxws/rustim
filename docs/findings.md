@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 31 | 31 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 32 | 32 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 16 | 16 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 13 | 11 | 2 |
-| **All** | **138** | **134** | **4** |
+| **All** | **139** | **135** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -722,6 +722,26 @@ not after `::` (`m1::Lim6.len()`, `self::lim5.pow(2)`), nor after a dot
 that follows `::` (`m1::m2.Lim8`). Cause: `kind()` in `resolve.rs` did not
 look at the declared values for a `::` segment, `module_value` did not know
 a module written before `::`, and `self::` was read as the receiver.
+
+### C32. Brackets after a constant behind a module are generic arguments
+
+- [x] fixed: *Read brackets after a constant the file declares as indexing behind a module too*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+mod m1
+  pub const Lim6: [i32; 2] = [1, 2]
+
+fn g2() -> i32 = m1.Lim6[0]                   // m1::Lim6::<0>
+```
+
+Spec 5: after a constant or static that the file declares, `[...]` is
+indexing, whatever the name looks like. The parser knew this only for the
+name alone, `Lim6[0]`, and read `m1.Lim6[0]` and `crate::Table[1]` by the
+spelling, as generic arguments. Cause: `try_generic_args` in
+`parser/expr.rs` looked at the declared values only when the base was a
+single name.
 
 ## R: valid Rustim, rejected
 
