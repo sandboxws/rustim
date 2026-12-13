@@ -486,6 +486,11 @@ fn slug(name: &str) -> String {
     if !starts_well || RUST_KEYWORDS.contains(&s.as_str()) { format!("test_{s}") } else { s }
 }
 
+/// Whether an attribute or a doc comment is of what it is in: `@!`, `//!`.
+fn is_inner(m: &Meta) -> bool {
+    matches!(m, Meta::Doc { inner: true, .. } | Meta::Attr { inner: true, .. })
+}
+
 /// The functions of Rust's prelude, which a function of the same name hides.
 const PRELUDE_FUNCTIONS: &[&str] = &["drop", "size_of", "size_of_val", "align_of", "align_of_val"];
 
@@ -792,6 +797,18 @@ impl Emitter {
         let mut tests: Vec<(&Item, &String, &Block, (usize, usize))> = Vec::new();
         for (i, item) in items.iter().enumerate() {
             if let ItemKind::Test { name, body } = &item.kind {
+                // The inner attributes above a test, at the top of what it
+                // is in, are that module's: they stay where they are.
+                let inner: Vec<&Meta> = item.meta.iter().filter(|m| is_inner(m)).collect();
+                if !inner.is_empty() {
+                    if self.out.trim_end().ends_with('{') {
+                        self.nl();
+                    }
+                    for m in inner {
+                        self.fresh_line();
+                        self.meta(m);
+                    }
+                }
                 // Tests are emitted after their siblings, so their comments wait too.
                 let lo = if i > 0 { items[i - 1].span.end } else { 0 };
                 let hi = items.get(i + 1).map(|n| n.span.start).unwrap_or(usize::MAX);
@@ -858,7 +875,10 @@ impl Emitter {
             let start = self.out.len();
             // `@should_panic`, `@ignore`, `@cfg(...)` and doc comments, as
             // written, on the test's function.
-            self.metas(&test.meta);
+            for m in test.meta.iter().filter(|m| !is_inner(m)) {
+                self.fresh_line();
+                self.meta(m);
+            }
             self.fresh_line();
             self.w("#[test]");
             self.nl();

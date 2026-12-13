@@ -1,0 +1,17 @@
+// C35: the inner attributes at the top of a module went with the test
+// after them into `rim_tests`, after its `use`, where Rust takes none.
+//! The crate.
+@!allow(dead_code)
+
+/// Fails.
+@should_panic
+test "first"
+  assert(false)
+
+fn f() = ()
+
+mod m1
+  @!allow(unused)
+  //! The module.
+  test "second"
+    assert(true)

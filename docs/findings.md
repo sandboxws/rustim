@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 34 | 34 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 35 | 35 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 18 | 18 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 18 | 16 | 2 |
-| **All** | **151** | **147** | **4** |
+| **All** | **152** | **148** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -844,6 +844,26 @@ of the module that called `drop` called it instead. Section 6 adds `_test`
 to a name the module has, for this reason; now also to a function of the
 prelude: `drop`, `size_of`, `size_of_val`, `align_of` and `align_of_val`.
 The spec names them.
+
+### C35. The inner attributes at the top of a module go into its tests
+
+- [x] fixed: *Keep the inner attributes above a test at the top of its module*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+mod m1
+  @!allow(unused)      // #![allow(unused)] in rim_tests, after its `use`:
+  test "works"         // "expected square brackets"
+    assert(true)
+```
+
+The parser hangs the inner attributes and doc comments at the top of a
+module on its first item, and the emitter writes them before that item,
+which is at the top. When the first item was a test, they went with it
+into `rim_tests`, after its `use super::*`, where Rust takes no inner
+attribute. Now the emitter writes a test's inner attributes where the
+test is written, and only its outer ones on its function.
 
 ## R: valid Rustim, rejected
 
