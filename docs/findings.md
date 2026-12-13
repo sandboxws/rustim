@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 25 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 14 | 1 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 15 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 9 | 9 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 7 | 6 | 1 |
-| **All** | **122** | **118** | **4** |
+| **All** | **122** | **119** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -735,7 +735,8 @@ needs parentheses in Rust.
 
 ### R13. Quotes and literal braces are misread in a string inside the braces of a string
 
-- [ ] open
+- [x] fixed: *Read the literals in the braces of a format string whole* (the
+  tree-sitter grammar read them the same way)
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 
@@ -749,7 +750,10 @@ let s = f"{f"{f"}}"}"}"          // RIM0004: unmatched `}`
 Spec 9: the code inside the braces may contain string and character
 literals of its own. One string deep, `'"'` and `"a \" b"` are read right,
 unless both are in the same braces. In a string one level further in, a
-quote in a character literal, an escaped quote or `}}` is misread.
+quote in a character literal, an escaped quote or `}}` is misread. Cause:
+the lexer, the emitter and the reading of Rust's `\"` spelling each read
+the braces their own way, none of them read a format string in the braces
+as one, and that last took the quote of `'"'` for the start of a string.
 
 ### R14. A closure with a return type is refused in a guard, even in parentheses
 

@@ -257,84 +257,36 @@ fn is_plain_capture(s: &str) -> bool {
         && !matches!(s, "_" | "true" | "false")
 }
 
-/// The length of the character literal that starts at `at`, if one does:
-/// `'a'`, `'é'`, `'\n'`, `'\''`, `'\u{1F600}'`. A lifetime or a label is not
-/// one.
-fn char_literal(chars: &[char], at: usize) -> Option<usize> {
-    let mut j = at + 1;
-    match *chars.get(j)? {
-        '\\' if chars.get(j + 1) == Some(&'u') && chars.get(j + 2) == Some(&'{') => {
-            j += chars[j..].iter().position(|&c| c == '}')? + 1;
-        }
-        '\\' if chars.get(j + 1) == Some(&'x') => j += 4,
-        '\\' => j += 2,
-        '\'' => return None,
-        _ => j += 1,
-    }
-    (chars.get(j) == Some(&'\'')).then_some(j + 1 - at)
-}
-
-/// Split the inside of `{expr:spec}` at the first top-level `:`.
+/// Split the inside of `{expr:spec}` at the first `:` of the code that is
+/// not in a bracket, a literal or a `::`.
 fn split_spec(content: &str) -> (&str, Option<&str>) {
-    let chars: Vec<char> = content.chars().collect();
-    let mut depth = 0i32;
-    let mut i = 0;
-    while i < chars.len() {
-        match chars[i] {
-            '\\' => i += 1,
-            '"' => {
-                i += 1;
-                while i < chars.len() && chars[i] != '"' {
-                    if chars[i] == '\\' {
-                        i += 1;
-                    }
-                    i += 1;
-                }
-            }
-            '\'' => i += char_literal(&chars, i).map_or(0, |n| n - 1),
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth -= 1,
-            ':' if depth == 0 => {
-                if chars.get(i + 1) == Some(&':') {
-                    i += 2;
-                    continue;
-                }
-                let at = chars[..i].iter().map(|c| c.len_utf8()).sum::<usize>();
-                return (&content[..at], Some(&content[at + 1..]));
-            }
-            _ => {}
-        }
-        i += 1;
+    let colon = crate::lexer::read_code(content, 0, |b, p, depth| {
+        depth == 0 && b[p] == b':' && b.get(p + 1) != Some(&b':') && (p == 0 || b[p - 1] != b':')
+    });
+    match colon {
+        Some(at) => (&content[..at], Some(&content[at + 1..])),
+        None => (content, None),
     }
-    (content, None)
 }
 
 /// The code inside `{...}` of a format string. A quote in it may be written
-/// as is, or `\"` as Rust would need; a string literal written as is keeps
-/// its own escapes.
+/// as is, or `\"` as Rust would need; the literals in it are kept whole,
+/// with their own escapes.
 fn unescape_fragment(src: &str) -> String {
-    let mut out = String::new();
-    let mut chars = src.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if chars.peek() == Some(&'"') => {
-                chars.next();
-                out.push('"');
-            }
-            '"' => {
-                out.push('"');
-                while let Some(d) = chars.next() {
-                    out.push(d);
-                    if d == '\\' {
-                        out.extend(chars.next());
-                    } else if d == '"' {
-                        break;
-                    }
-                }
-            }
-            _ => out.push(c),
+    let mut quotes = Vec::new();
+    crate::lexer::read_code(src, 0, |b, p, _| {
+        if b[p] == b'\\' && b.get(p + 1) == Some(&b'"') {
+            quotes.push(p);
         }
+        false
+    });
+    let mut out = String::new();
+    let mut from = 0;
+    for at in quotes {
+        out.push_str(&src[from..at]);
+        from = at + 1;
     }
+    out.push_str(&src[from..]);
     out
 }
 
@@ -2992,67 +2944,36 @@ impl Emitter {
             Lifted(String, Option<String>),
         }
         let inner = &raw[1..raw.len() - 1];
-        let chars: Vec<char> = inner.chars().collect();
+        let b = inner.as_bytes();
         let mut pieces: Vec<Piece> = Vec::new();
         let mut text = String::new();
         let mut by_place = false;
         let mut i = 0;
-        while i < chars.len() {
-            let c = chars[i];
-            match c {
-                '\\' => {
-                    text.push(c);
-                    if let Some(n) = chars.get(i + 1) {
-                        text.push(*n);
-                    }
-                    i += 2;
+        while i < b.len() {
+            match b[i] {
+                b'\\' => {
+                    let n = inner[i + 1..].chars().next().map_or(0, char::len_utf8);
+                    text.push_str(&inner[i..i + 1 + n]);
+                    i += 1 + n;
                 }
-                '{' if chars.get(i + 1) == Some(&'{') => {
+                b'{' if b.get(i + 1) == Some(&b'{') => {
                     text.push_str("{{");
                     i += 2;
                 }
-                '}' if chars.get(i + 1) == Some(&'}') => {
+                b'}' if b.get(i + 1) == Some(&b'}') => {
                     text.push_str("}}");
                     i += 2;
                 }
-                '{' => {
-                    let mut depth = 0i32;
-                    let mut close = None;
-                    let mut j = i + 1;
-                    while j < chars.len() {
-                        match chars[j] {
-                            '\\' => j += 1,
-                            // A string or character literal inside the code.
-                            '"' => {
-                                j += 1;
-                                while j < chars.len() && chars[j] != '"' {
-                                    if chars[j] == '\\' {
-                                        j += 1;
-                                    }
-                                    j += 1;
-                                }
-                            }
-                            '\'' => j += char_literal(&chars, j).map_or(0, |n| n - 1),
-                            '(' | '[' | '{' => depth += 1,
-                            ')' | ']' => depth -= 1,
-                            '}' => {
-                                if depth == 0 {
-                                    close = Some(j);
-                                    break;
-                                }
-                                depth -= 1;
-                            }
-                            _ => {}
-                        }
-                        j += 1;
-                    }
-                    let Some(close) = close else {
-                        text.extend(&chars[i..]);
+                b'{' => {
+                    // The code, whose literals are read as the lexer read them.
+                    let Some(end) = crate::lexer::code_end(inner, i + 1) else {
+                        text.push_str(&inner[i..]);
                         break;
                     };
+                    let close = end - 1;
                     pieces.push(Piece::Text(std::mem::take(&mut text)));
-                    let content: String = chars[i + 1..close].iter().collect();
-                    let (expr_part, spec) = split_spec(&content);
+                    let content = &inner[i + 1..close];
+                    let (expr_part, spec) = split_spec(content);
                     let trimmed = expr_part.trim();
                     let spec_text = spec.map(|s| format!(":{s}")).unwrap_or_default();
                     by_place |= spec.is_some_and(takes_argument_by_place);
@@ -3064,11 +2985,12 @@ impl Emitter {
                     } else {
                         pieces.push(Piece::Lifted(trimmed.to_string(), spec.map(str::to_string)));
                     }
-                    i = close + 1;
+                    i = end;
                 }
                 _ => {
+                    let c = inner[i..].chars().next().unwrap_or_default();
                     text.push(c);
-                    i += 1;
+                    i += c.len_utf8();
                 }
             }
         }

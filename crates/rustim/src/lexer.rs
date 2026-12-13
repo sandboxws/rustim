@@ -235,6 +235,190 @@ const RUST_RESERVED: &[&str] = &[
     "yield",
 ];
 
+// ---- The code in the braces of a format string -----------------------------
+//
+// Spec 9: the braces of a format string hold code on one line, and that code
+// may have literals of its own, which are read whole: `"{pad('"')}"`, and
+// format strings with braces of their own, `"{f"{x:?}"}"`. The lexer finds
+// the end of a format string with these, and the emitter the code in its
+// braces, so that the two read it alike.
+
+/// Where the character literal at `at` ends: after `'a'`, `'"'`, `'\''`,
+/// `'\x41'` or `'\u{1F600}'`. `None` when none starts there.
+pub(crate) fn char_literal_end(s: &str, at: usize) -> Option<usize> {
+    let rest = s.get(at + 1..)?;
+    let mut chars = rest.char_indices();
+    let close = match chars.next()? {
+        (_, '\'' | '\n') => return None,
+        (_, '\\') => match chars.next()? {
+            (i, 'u') => i + rest[i..].find('}')? + 1,
+            (i, 'x') => i + 3,
+            (i, e) => i + e.len_utf8(),
+        },
+        (_, c) => c.len_utf8(),
+    };
+    rest.get(close..)?.starts_with('\'').then_some(at + 1 + close + 1)
+}
+
+/// Where the string at `quote`, its opening quote, ends when read plainly:
+/// a backslash escapes what follows unless the string is raw, and a raw
+/// string ends at a quote followed by its `hashes`.
+fn plain_string_end(b: &[u8], quote: usize, raw: bool, hashes: usize) -> Option<usize> {
+    let mut p = quote + 1;
+    while p < b.len() {
+        match b[p] {
+            b'\\' if !raw => p += 2,
+            b'"' => {
+                let tail = &b[p + 1..];
+                if tail.len() >= hashes && tail[..hashes].iter().all(|&c| c == b'#') {
+                    return Some(p + 1 + hashes);
+                }
+                p += 1;
+            }
+            _ => p += 1,
+        }
+    }
+    None
+}
+
+/// How deep format strings may stand in the braces of one another. One that
+/// is deeper is read plainly, which keeps the reading on the stack.
+const FORMAT_NESTING: usize = 16;
+
+/// Where the format string at `quote`, its opening quote, ends: each `{...}`
+/// in it holds code, read by `code_end`. `None` when it does not read that
+/// way, and it is then read plainly.
+pub(crate) fn format_string_end(s: &str, quote: usize) -> Option<usize> {
+    format_string_in(s, quote, 0)
+}
+
+/// `format_string_end` for a format string in the braces of `nesting` others.
+fn format_string_in(s: &str, quote: usize, nesting: usize) -> Option<usize> {
+    if nesting > FORMAT_NESTING {
+        return None;
+    }
+    let b = s.as_bytes();
+    let mut p = quote + 1;
+    while p < b.len() {
+        match b[p] {
+            b'\\' => p += 2,
+            b'"' => return Some(p + 1),
+            b'{' if b.get(p + 1) == Some(&b'{') => p += 2,
+            b'{' => p = read_code_in(s, p + 1, |b, p, depth| depth == 0 && b[p] == b'}', nesting + 1)? + 1,
+            _ => p += 1,
+        }
+    }
+    None
+}
+
+/// Where the code that starts at `from`, after the `{` of a format string,
+/// ends: after its `}`. `None` when the line ends first.
+pub(crate) fn code_end(s: &str, from: usize) -> Option<usize> {
+    read_code(s, from, |b, p, depth| depth == 0 && b[p] == b'}').map(|p| p + 1)
+}
+
+/// Read the code that starts at `from`, on one line, calling `at` with the
+/// position of each byte outside its literals and the number of brackets
+/// open there. The reading stops at the first place where `at` says so,
+/// which is returned. Each literal is read whole, and a string as the lexer
+/// would read it where it stands: the first argument of `println(...)` is
+/// a format string. `None` when the code ends first: at the end of the line
+/// or of the text, or at a bracket it did not open.
+pub(crate) fn read_code(s: &str, from: usize, at: impl FnMut(&[u8], usize, usize) -> bool) -> Option<usize> {
+    read_code_in(s, from, at, 0)
+}
+
+/// `read_code` for code in the braces of `nesting` format strings.
+fn read_code_in(
+    s: &str,
+    from: usize,
+    mut at: impl FnMut(&[u8], usize, usize) -> bool,
+    nesting: usize,
+) -> Option<usize> {
+    let b = s.as_bytes();
+    // The brackets open. For the `(` of a call of a formatting builtin, the
+    // index of its format string among the arguments, and the commas so far.
+    let mut open: Vec<(u8, Option<usize>, usize)> = Vec::new();
+    let mut p = from;
+    while p < b.len() {
+        if at(b, p, open.len()) {
+            return Some(p);
+        }
+        let start = p;
+        p = match b[p] {
+            b'\n' => return None,
+            // Rust's spelling of a quote in the code, `{lookup(\"key\")}`, is
+            // read too: a backslash goes with what follows it.
+            b'\\' => p + 1 + s[p + 1..].chars().next().map_or(0, char::len_utf8),
+            b'\'' => char_literal_end(s, p).unwrap_or(p + 1),
+            b'"' => {
+                let format = matches!(open.last(), Some(&(b'(', Some(index), commas)) if index == commas)
+                    && matches!(b[from..p].iter().rev().find(|&&c| c != b' '), Some(b'(' | b','));
+                let end = if format { format_string_in(s, p, nesting) } else { None };
+                end.or_else(|| plain_string_end(b, p, false, 0))?
+            }
+            b'f' | b'b' | b'c' | b'r' if !s[..p].chars().next_back().is_some_and(is_ident_char) => {
+                prefixed_string_end(s, p, nesting).unwrap_or(p + 1)
+            }
+            c @ (b'(' | b'[' | b'{') => {
+                let format = if c == b'(' { format_call_before(&s[from..p]) } else { None };
+                open.push((c, format, 0));
+                p + 1
+            }
+            b')' | b']' | b'}' => {
+                open.pop()?;
+                p + 1
+            }
+            b',' => {
+                if let Some(bracket) = open.last_mut() {
+                    bracket.2 += 1;
+                }
+                p + 1
+            }
+            _ => p + 1,
+        };
+        if b[start..p.min(b.len())].contains(&b'\n') {
+            return None;
+        }
+    }
+    None
+}
+
+/// Where the string with a prefix at `p` ends: `f"..."`, `b"..."`,
+/// `c"..."`, `r"..."`, `r#"..."#`, `br"..."` or `cr"..."`. `None` when no
+/// such string starts there.
+fn prefixed_string_end(s: &str, p: usize, nesting: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    if b[p] == b'f' {
+        return (b.get(p + 1) == Some(&b'"'))
+            .then(|| format_string_in(s, p + 1, nesting).or_else(|| plain_string_end(b, p + 1, false, 0)))?;
+    }
+    let mut q = p + usize::from(matches!(b[p], b'b' | b'c'));
+    let raw = b.get(q) == Some(&b'r');
+    q += usize::from(raw);
+    let hashes = if raw { b[q..].iter().take_while(|&&c| c == b'#').count() } else { 0 };
+    q += hashes;
+    if b.get(q) != Some(&b'"') {
+        return None;
+    }
+    plain_string_end(b, q, raw, hashes)
+}
+
+/// For the code before a `(`, which ends where the `(` stands: the index of
+/// the format string among the arguments, if it is the call of a formatting
+/// builtin. A method call or a path is none: `out.write(...)`, but a
+/// range ends in no method: `0..format(...)`.
+fn format_call_before(code: &str) -> Option<usize> {
+    let code = code.trim_end_matches(' ');
+    let name_at = code.char_indices().rev().find(|&(_, c)| !is_ident_char(c)).map_or(0, |(i, c)| i + c.len_utf8());
+    let before = code[..name_at].trim_end_matches(' ');
+    let method = before.ends_with('.') && !before.ends_with("..");
+    if method || before.ends_with("::") {
+        return None;
+    }
+    crate::resolve::format_arg_index(&code[name_at..])
+}
+
 fn is_ident_start(c: char) -> bool {
     c == '_' || c.is_alphabetic()
 }
@@ -682,76 +866,15 @@ impl<'a> Lexer<'a> {
 
     /// `quote` is the position of the opening `"`. Returns the position after the literal.
     fn string_end(&self, quote: usize, raw: bool, hashes: usize) -> Result<usize, Diag> {
-        let mut p = quote + 1;
-        while p < self.b.len() {
-            match self.b[p] {
-                b'\\' if !raw => p += 2,
-                b'"' => {
-                    let tail = &self.b[p + 1..];
-                    if tail.len() >= hashes && tail[..hashes].iter().all(|&c| c == b'#') {
-                        return Ok(p + 1 + hashes);
-                    }
-                    p += 1;
-                }
-                _ => p += 1,
-            }
-        }
-        Err(Diag::new("unterminated string literal", Span::new(quote, quote + 1)))
+        plain_string_end(self.b, quote, raw, hashes)
+            .ok_or_else(|| Diag::new("unterminated string literal", Span::new(quote, quote + 1)))
     }
 
     /// Like `string_end`, for a format string: a `{...}` holds code, and that
     /// code may contain string literals of its own. Returns `None` when the
     /// text does not read that way, so the caller can fall back.
     fn format_string_end(&self, quote: usize) -> Option<usize> {
-        let mut p = quote + 1;
-        while p < self.b.len() {
-            match self.b[p] {
-                b'\\' => p += 2,
-                b'"' => return Some(p + 1),
-                b'{' if self.b.get(p + 1) == Some(&b'{') => p += 2,
-                b'{' => p = self.interpolation_end(p)?,
-                _ => p += 1,
-            }
-        }
-        None
-    }
-
-    /// `open` is the position of a `{` inside a format string. Returns the
-    /// position after its `}`. The code in between stays on one line.
-    fn interpolation_end(&self, open: usize) -> Option<usize> {
-        let mut depth = 0usize;
-        let mut p = open + 1;
-        while p < self.b.len() {
-            match self.b[p] {
-                b'\n' => return None,
-                b'\\' => p += 2,
-                b'"' => {
-                    let end = self.string_end(p, false, 0).ok()?;
-                    if self.src[p..end].contains('\n') {
-                        return None;
-                    }
-                    p = end;
-                }
-                b'\'' => p = self.char_end(p).unwrap_or(p + 1),
-                b'(' | b'[' | b'{' => {
-                    depth += 1;
-                    p += 1;
-                }
-                b')' | b']' => {
-                    depth = depth.checked_sub(1)?;
-                    p += 1;
-                }
-                b'}' => {
-                    if depth == 0 {
-                        return Some(p + 1);
-                    }
-                    depth -= 1;
-                    p += 1;
-                }
-                _ => p += 1,
-            }
-        }
-        None
+        format_string_end(self.src, quote)
     }
 
     /// Whether a plain string that starts now is the format string of a
@@ -1404,6 +1527,17 @@ mod tests {
         assert_eq!(joined(r#"s.format("{", "}")"#), r#"s . format ( "{" , "}" ) NL EOF"#);
         // The old spelling still works.
         assert_eq!(joined(r#"println("{name(\"x\")}")"#), r#"println ( "{name(\"x\")}" ) NL EOF"#);
+        // Each literal is read whole, and a format string in the braces
+        // has braces of its own.
+        assert_eq!(joined(r#"println("{'"'..="a \" b"}")"#), r#"println ( "{'"'..="a \" b"}" ) NL EOF"#);
+        assert_eq!(joined(r#"println("{f"{'"'}"}")"#), r#"println ( "{f"{'"'}"}" ) NL EOF"#);
+        assert_eq!(joined(r#"println("{f"{"a \" b"}"}")"#), r#"println ( "{f"{"a \" b"}"}" ) NL EOF"#);
+        assert_eq!(joined(r#"f"{f"{f"}}"}"}""#), r#""{f"{f"}}"}"}" NL EOF"#);
+        assert_eq!(joined(r##"f"{r#"a"b"#}""##), r##""{r#"a"b"#}" NL EOF"##);
+        assert_eq!(joined(r#"f"{format("{"}"}")}""#), r#""{format("{"}"}")}" NL EOF"#);
+        assert_eq!(joined(r#"f"{out.format("{")}""#), r#""{out.format("{")}" NL EOF"#);
+        assert_eq!(joined(r#"f"{fmt::format("{")}""#), r#""{fmt::format("{")}" NL EOF"#);
+        assert_eq!(joined(r#"f"{P { x: format("{"\""}") }}""#), r#""{P { x: format("{"\""}") }}" NL EOF"#);
     }
 
     #[test]

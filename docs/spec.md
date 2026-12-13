@@ -889,9 +889,9 @@ can be mixed with interpolation. `{{` and `}}` are literal braces.
 
 The code inside the braces is ordinary code on one line, and may contain
 string and character literals of its own: `"{lookup("key")} items"`. This
-holds for `f"..."` strings and for the format string of a formatting builtin.
-(The Rust spelling with escaped quotes, `{lookup(\"key\")}`, is also
-accepted.)
+holds for `f"..."` strings and for the format string of a formatting builtin,
+in the braces of another format string too: `f"{f"{x:?}"}"`. (The Rust
+spelling with escaped quotes, `{lookup(\"key\")}`, is also accepted.)
 
 Ordinary strings are never touched, so `"\d{3}"` and `"{not a format}"` are
 safe everywhere else.
@@ -1364,6 +1364,9 @@ Limits that are meant:
   deep, and one chain of operators or calls may have 800 links. Past that
   the program is rejected with `RIM0019`, where a deeper one would overflow
   the stack of the compiler. Code written by hand does not come near it.
+- Format strings in braces. A format string may stand in the braces of
+  another 16 deep. A deeper one is read as an ordinary string, which ends
+  at its first quote.
 
 Known rough edges:
 

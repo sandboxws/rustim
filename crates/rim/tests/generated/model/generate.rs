@@ -519,20 +519,8 @@ impl Gen {
             1 => Expr::Lit(Lit::Text(self.r.pick(INTEGERS).to_string())),
             2 => Expr::Lit(Lit::Text(self.r.pick(FLOATS).to_string())),
             3 => Expr::Lit(Lit::Bool(self.r.one_in(2))),
-            // KNOWN(R13): a quote in a string two strings deep is misread.
-            4 if self.strings >= 2 => Expr::Lit(Lit::Text(self.r.pick(&STRINGS[..2]).to_string())),
             4 => Expr::Lit(Lit::Text(self.r.pick(STRINGS).to_string())),
-            5 => {
-                // KNOWN(R13): a quote is misread in a string in braces, and
-                // an escaped one two strings deep.
-                let deep = self.strings;
-                let chars: Vec<&str> = CHARS
-                    .iter()
-                    .copied()
-                    .filter(|c| deep == 0 || !c.contains('"') && (deep == 1 || !c.contains("\\'")))
-                    .collect();
-                Expr::Lit(Lit::Text(self.r.pick(&chars).to_string()))
-            }
+            5 => Expr::Lit(Lit::Text(self.r.pick(CHARS).to_string())),
             _ => self.value_path(),
         }
     }
@@ -709,6 +697,7 @@ impl Gen {
                 let n = self.r.below(3);
                 Expr::Vec(self.args(n, d))
             }
+            17 if self.r.one_in(3) => Expr::FormatCall(FormatMacro::Format, self.format(d, true)),
             17 => Expr::FString(self.format(d, false)),
             18 => {
                 let x = self.expr(d);
@@ -848,10 +837,6 @@ impl Gen {
         for _ in 0..self.r.below(4) + 1 {
             let spec = self.r.pick(SPECS).to_string();
             match self.r.below(8) {
-                // KNOWN(R13): a quote or an escape in braces is misread.
-                // KNOWN(R13): `}}` two strings deep too.
-                0 | 1 if self.strings >= 2 => pieces.push(Piece::Text(self.r.pick(&["a ", " b", " = "]).to_string())),
-                0 | 1 if self.strings >= 1 => pieces.push(Piece::Text(self.r.pick(&["a ", " b", "{x}", "}", " = "]).to_string())),
                 0 | 1 => pieces.push(Piece::Text(self.r.pick(&["a ", " b", "{x}", "}", " = ", "\"q\"", "\\", "\n"]).to_string())),
                 2 if implicit < explicit => {
                     used[implicit] = true;
@@ -931,8 +916,6 @@ impl Gen {
         if depth == 0 {
             return match self.r.below(5) {
                 0 => (Pat::Lit(Lit::Text(self.r.pick(INTEGERS).to_string())), vec![]),
-                // KNOWN(R13): a quote in a string two strings deep.
-                1 if self.strings >= 2 => (Pat::Lit(Lit::Text(self.r.pick(&STRINGS[..2]).to_string())), vec![]),
                 1 => (Pat::Lit(Lit::Text(self.r.pick(STRINGS[..6].as_ref()).to_string())), vec![]),
                 2 => (Pat::Wild, vec![]),
                 _ => self.bind_pat(),

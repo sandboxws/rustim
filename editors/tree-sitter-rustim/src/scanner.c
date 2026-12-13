@@ -107,88 +107,291 @@ void tree_sitter_rustim_external_scanner_deserialize(void *payload, const char *
 
 // ---- Strings ----------------------------------------------------------------
 
-// The braces of a format string hold code, which may have quotes of its
-// own: `"{lookup("key")} items"`. Rustim reads a format string that way if
-// the whole of it can be read that way, with each `{...}` on one line; if
-// not, the string ends at its first quote (`format_string_end` in
+// The braces of a format string hold code on one line, which may have
+// literals of its own, read whole: `"{pad('"')}"`, and format strings with
+// braces of their own, `"{f"{x:?}"}"`. Rustim reads a format string that way
+// if the whole of it can be read that way; if not, the string ends at its
+// first quote (`format_string_end` and `read_code` in
 // crates/rustim/src/lexer.rs).
 //
 // Which strings are format strings depends on where they stand, which is
 // not known here, so every string is tried. `mark_end` is what makes it
 // possible: the end is marked at the first quote, the reading goes on, and
-// the mark is moved if the other reading works out.
+// the mark is moved if the other reading works out. In the code, where it
+// is known, a string is a format string as it is in Rustim: `f"..."`, and
+// the format string of a formatting builtin.
+
+// How deep format strings may stand in the braces of one another.
+#define FORMAT_NESTING 16
+// How many brackets the code in braces may open.
+#define CODE_BRACKETS 32
 
 static bool is_line_end(TSLexer *lexer) { return lexer->eof(lexer) || lexer->lookahead == '\n'; }
 
+// A reading of a string as a format string. The plain reading ends at the
+// first quote that no backslash escapes, and its end is marked there.
+typedef struct {
+  bool marked;
+  bool escaped;
+} Reading;
+
+// Read a character of the format string, following the plain reading.
+static void take(TSLexer *lexer, Reading *reading) {
+  int32_t c = lexer->lookahead;
+  advance(lexer);
+  if (reading->escaped) {
+    reading->escaped = false;
+  } else if (c == '\\') {
+    reading->escaped = true;
+  } else if (c == '"' && !reading->marked) {
+    lexer->mark_end(lexer);
+    reading->marked = true;
+  }
+}
+
+// The formatting builtins, and the index of the format string among their
+// arguments (`format_arg_index` in crates/rustim/src/resolve.rs); -1 for
+// any other name.
+static int format_index(const char *name) {
+  static const char *const FIRST[] = {"print", "println", "eprint", "eprintln", "format", "panic",
+                                      "todo", "unimplemented", "unreachable", NULL};
+  static const char *const SECOND[] = {"write", "writeln", "assert", "debug_assert", NULL};
+  static const char *const THIRD[] = {"assert_eq", "assert_ne", "debug_assert_eq", "debug_assert_ne", NULL};
+  const char *const *const lists[] = {FIRST, SECOND, THIRD};
+  for (int index = 0; index < 3; index++) {
+    for (const char *const *n = lists[index]; *n; n++) {
+      if (strcmp(name, *n) == 0) {
+        return index;
+      }
+    }
+  }
+  return -1;
+}
+
+static bool code(TSLexer *lexer, Reading *reading, unsigned nesting);
+
 // Read a string of the code inside braces, after its opening quote.
-static bool inner_string(TSLexer *lexer) {
+static bool inner_string(TSLexer *lexer, Reading *reading) {
   while (!is_line_end(lexer)) {
     int32_t c = lexer->lookahead;
-    advance(lexer);
+    take(lexer, reading);
     if (c == '"') {
       return true;
     }
     if (c == '\\' && !is_line_end(lexer)) {
-      advance(lexer);
+      take(lexer, reading);
     }
   }
   return false;
 }
 
+// Read a format string of the code inside braces, after its opening quote.
+static bool inner_format_string(TSLexer *lexer, Reading *reading, unsigned nesting) {
+  if (nesting > FORMAT_NESTING) {
+    return false;
+  }
+  while (!is_line_end(lexer)) {
+    int32_t c = lexer->lookahead;
+    take(lexer, reading);
+    if (c == '"') {
+      return true;
+    }
+    if (c == '\\' && !is_line_end(lexer)) {
+      take(lexer, reading);
+    } else if (c == '{') {
+      if (lexer->lookahead == '{') {
+        take(lexer, reading);
+      } else if (!code(lexer, reading, nesting + 1)) {
+        return false;
+      }
+    }
+  }
+  return false;
+}
+
+// After the `r` of a raw string in the code inside braces: read the string.
+// 1 if one was read, 0 if there is none here (`r#type`), -1 if it does not
+// end on its line.
+static int inner_raw_string(TSLexer *lexer, Reading *reading) {
+  unsigned hashes = 0;
+  while (lexer->lookahead == '#') {
+    hashes++;
+    take(lexer, reading);
+  }
+  if (lexer->lookahead != '"') {
+    return 0;
+  }
+  take(lexer, reading);
+  while (!is_line_end(lexer)) {
+    int32_t c = lexer->lookahead;
+    take(lexer, reading);
+    if (c != '"') {
+      continue;
+    }
+    unsigned seen = 0;
+    while (seen < hashes && lexer->lookahead == '#') {
+      seen++;
+      take(lexer, reading);
+    }
+    if (seen == hashes) {
+      return 1;
+    }
+  }
+  return -1;
+}
+
+// After `c`, the first letter of a word in the code inside braces: read the
+// string it is the prefix of, if any: `f"..."`, `b"..."`, `c"..."`,
+// `r"..."`, `r#"..."#`, `br"..."`, `cr"..."`. 1 if a string was read, 0 if
+// there is none here, -1 if it does not read.
+static int prefixed_string(TSLexer *lexer, int32_t c, Reading *reading, unsigned nesting) {
+  if (c == 'f' || c == 'b' || c == 'c') {
+    if (lexer->lookahead == '"') {
+      take(lexer, reading);
+      bool read = c == 'f' ? inner_format_string(lexer, reading, nesting) : inner_string(lexer, reading);
+      return read ? 1 : -1;
+    }
+    if (c == 'f' || lexer->lookahead != 'r') {
+      return 0;
+    }
+    take(lexer, reading);
+  } else if (c != 'r') {
+    return 0;
+  }
+  if (lexer->lookahead != '"' && lexer->lookahead != '#') {
+    return 0;
+  }
+  return inner_raw_string(lexer, reading);
+}
+
 // After a `{` in a string: read the code up to its `}`. False if this is
-// not code after all. `marked` says the string's first quote was seen, and
-// its end by the plain reading is marked.
-static bool braces(TSLexer *lexer, bool *marked) {
+// not code after all. `nesting` counts the format strings the code is in.
+static bool code(TSLexer *lexer, Reading *reading, unsigned nesting) {
   // Code does not start with a space.
   if (lexer->lookahead == ' ') {
     return false;
   }
   bool first = true;
-  int depth = 0;
+  // The brackets open. For each, the index of the format string among the
+  // arguments if it is the `(` of a formatting builtin, else -1, and the
+  // commas so far.
+  int8_t format[CODE_BRACKETS];
+  uint8_t commas[CODE_BRACKETS];
+  unsigned depth = 0;
+  // The word being read: its letters, as many as fit, and whether a `.` or
+  // a `::` came before it, as in a method call or a path.
+  char word[16];
+  unsigned length = 0;
+  bool in_word = false;
+  bool after_path = false;
+  // The colons and the dots just read, spaces aside: `::` and a lone `.`
+  // come before a path or a method, where `..` ends a range.
+  unsigned colons = 0;
+  unsigned dots = 0;
+  // After a word: the index of the format string among the arguments if a
+  // `(` after it calls a formatting builtin, else -1.
+  int call = -1;
+  // The last character that is not a space.
+  int32_t last = 0;
   while (!is_line_end(lexer)) {
     int32_t c = lexer->lookahead;
-    advance(lexer);
-    if (c == '\'') {
-      // A character of the code: `'"'`, `'\''`, `'\u{1F600}'`.
-      if (lexer->lookahead == '\\') {
-        advance(lexer);
-        while (!is_line_end(lexer) && lexer->lookahead != '\'') {
-          advance(lexer);
-        }
-        if (lexer->lookahead == '\'') {
-          advance(lexer);
-        }
-        first = false;
-        continue;
-      }
-      if (is_line_end(lexer)) {
-        break;
-      }
+    take(lexer, reading);
+    bool path = dots == 1 || colons >= 2;
+    if (c != ' ') {
+      colons = c == ':' ? colons + 1 : 0;
+      dots = c == '.' ? dots + 1 : 0;
+    }
+    if (in_word && !is_word(c)) {
+      in_word = false;
+      bool fits = length < sizeof word;
+      word[fits ? length : 0] = 0;
+      call = fits && !after_path ? format_index(word) : -1;
+    }
+    if (c == '\'' && !is_line_end(lexer)) {
+      // A character of the code: `'"'`, `'\''`, `'\x41'`, `'\u{1F600}'`.
       int32_t inside = lexer->lookahead;
-      advance(lexer);
-      if (lexer->lookahead == '\'') {
-        advance(lexer);
+      take(lexer, reading);
+      if (inside == '\\' && !is_line_end(lexer)) {
+        int32_t escaped = lexer->lookahead;
+        take(lexer, reading);
+        if (escaped == 'u') {
+          while (!is_line_end(lexer) && lexer->lookahead != '}') {
+            take(lexer, reading);
+          }
+          if (lexer->lookahead == '}') {
+            take(lexer, reading);
+          }
+        } else if (escaped == 'x') {
+          for (int i = 0; i < 2 && !is_line_end(lexer); i++) {
+            take(lexer, reading);
+          }
+        }
+      }
+      if (inside == '\\' || (inside != '\'' && lexer->lookahead == '\'')) {
+        if (lexer->lookahead == '\'') {
+          take(lexer, reading);
+        }
         first = false;
+        last = '\'';
+        call = -1;
         continue;
       }
       // Not a character: a lifetime, or an apostrophe. Look at what came
       // after it on its own.
+      last = '\'';
+      path = false;
+      colons = inside == ':';
+      dots = inside == '.';
       c = inside;
     }
-    if (c == '"') {
-      if (!*marked) {
-        lexer->mark_end(lexer);
-        *marked = true;
+    if (is_word(c)) {
+      if (!in_word) {
+        int read = prefixed_string(lexer, c, reading, nesting);
+        if (read < 0) {
+          return false;
+        }
+        if (read > 0) {
+          first = false;
+          last = '"';
+          call = -1;
+          continue;
+        }
+        in_word = true;
+        length = 0;
+        after_path = path;
       }
+      if (length < sizeof word) {
+        word[length] = (char)c;
+      }
+      length++;
+      first = false;
+      last = c;
+      continue;
+    }
+    if (c == ' ') {
+      continue;
+    }
+    int index = c == '(' ? call : -1;
+    call = -1;
+    if (c == '"') {
       // `"{"` is a string that holds a brace: what follows it is not text.
       int32_t after = lexer->lookahead;
-      if (first && (is_line_end(lexer) || after == ')' || after == ',' || after == ']' || after == ' ' || after == ';' || after == '.')) {
+      if (nesting == 1 && first &&
+          (is_line_end(lexer) || after == ')' || after == ',' || after == ']' || after == ' ' || after == ';' ||
+           after == '.')) {
         return false;
       }
-      if (!inner_string(lexer)) {
+      bool formats = depth > 0 && format[depth - 1] >= 0 && format[depth - 1] == commas[depth - 1] &&
+                     (last == '(' || last == ',');
+      if (!(formats ? inner_format_string(lexer, reading, nesting) : inner_string(lexer, reading))) {
         return false;
       }
     } else if (c == '(' || c == '[' || c == '{') {
+      if (depth == CODE_BRACKETS) {
+        return false;
+      }
+      format[depth] = (int8_t)index;
+      commas[depth] = 0;
       depth++;
     } else if (c == ')' || c == ']') {
       if (depth == 0) {
@@ -200,10 +403,15 @@ static bool braces(TSLexer *lexer, bool *marked) {
         return true;
       }
       depth--;
+    } else if (c == ',') {
+      if (depth > 0 && commas[depth - 1] < 255) {
+        commas[depth - 1]++;
+      }
     } else if (c == '\\' && !is_line_end(lexer)) {
-      advance(lexer);
+      take(lexer, reading);
     }
     first = false;
+    last = c;
   }
   // The line ended inside the braces.
   return false;
@@ -212,7 +420,7 @@ static bool braces(TSLexer *lexer, bool *marked) {
 // Read to the end of a string whose opening quote was read, and mark it.
 static bool rest_of_string(TSLexer *lexer) {
   bool nested = true;
-  bool marked = false;
+  Reading reading = {false, false};
   while (!lexer->eof(lexer)) {
     int32_t c = lexer->lookahead;
     advance(lexer);
@@ -225,16 +433,16 @@ static bool rest_of_string(TSLexer *lexer) {
     } else if (c == '{' && nested) {
       if (lexer->lookahead == '{') {
         advance(lexer);
-      } else if (!braces(lexer, &marked)) {
+      } else if (!code(lexer, &reading, 1)) {
         // Not a format string: it ends at its first quote.
-        if (marked) {
+        if (reading.marked) {
           return true;
         }
         nested = false;
       }
     }
   }
-  return marked;
+  return reading.marked;
 }
 
 // A string with its prefix: `"..."`, `f"..."`, `b"..."`, `c"..."`,
