@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 16 | 14 | 2 |
-| **All** | **144** | **140** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 17 | 15 | 2 |
+| **All** | **145** | **141** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1905,3 +1905,25 @@ before `..base`, where Rust takes none and the compiler refuses it. The
 grammar now has the attributes of list and tuple elements and none before
 `..base`, and section 6 names tuples. The tree-sitter grammar still reads
 an attribute before `..base`, which costs nothing in an editor.
+
+### E17. The spec does not say what a test's module is called, where it goes, or how a test is named
+
+- [x] fixed: *Say what the test module is called and how a test's string becomes its name*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+test "2 plus 2"              // #[cfg(test)] mod rim_tests { ... fn test_2_plus_2() ... }, at the end
+  assert(2 + 2 == 4)
+```
+
+Section 6 said the tests go into a `#[cfg(test)]` child module named after
+nothing, at no place, and that a test is a function named after its
+string, without saying how a string with punctuation, digits, a keyword or
+letters outside ASCII becomes a name. The compiler's choices are sound: the
+module is `rim_tests`, at the end of its module, with `use super::*` under
+`#[allow(unused_imports)]`; letters are lowercased, digits kept, each run of
+other characters is one `_`, none at either end, and `test_` comes first
+where the name would be empty, start with a digit or be a word Rust
+reserves; a test's attributes go on its function. The spec now says all of
+it, and that the name comes from what the string says.

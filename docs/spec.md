@@ -568,16 +568,23 @@ test "taking too much fails"
   assert(shop.take("pear", 2).is_err())
 ```
 
-All `test` blocks of a module are collected into a `#[cfg(test)]` child
-module that imports everything from its parent. `rim test` runs them.
+All `test` blocks of a module are collected, in order, into a child module
+`rim_tests` at its end, under `#[cfg(test)]`, which imports everything from
+its parent: `use super::*`, under `#[allow(unused_imports)]`. `rim test`
+runs them. The attributes and doc comments above a `test` go on its
+function, before `#[test]`: `@should_panic`, `@ignore`.
 
-Each test is a function named after its string: `test "taking too much
-fails"` is `fn taking_too_much_fails`, which is the name `rim test` prints
-and filters on. When that name is also the name of something the module
-defines or imports, `_test` is added, because a function of the test
-module with that name would hide it from the test: `test "take"` in a
-module with a function `take` is `fn take_test`, and the test can call
-`take`. A name that two tests share gets a `_` on the second.
+Each test is a function named after what its string says: `test "taking
+too much fails"` is `fn taking_too_much_fails`, which is the name `rim
+test` prints and filters on. Its letters are lowercased and its digits 0
+to 9 kept; each run of other characters is one `_`, and none is left at
+either end. A name that would be empty, start with a digit or be a word
+Rust reserves starts with `test_`: `test "2 + 2"` is `fn test_2_2`. When
+that name is also the name of something the module defines, declares or
+imports by name, `_test` is added, because a function of the test module
+with that name would hide it from the test: `test "take"` in a module with
+a function `take` is `fn take_test`, and the test can call `take`. A name
+that two tests share gets a `_` on the second, and another on the third.
 
 ## 7. Statements and expressions
 
