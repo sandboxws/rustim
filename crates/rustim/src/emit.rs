@@ -1921,6 +1921,19 @@ impl Emitter {
         }
     }
 
+    /// The type after `&` or `*const`: `&dyn A + B` and `*const dyn A + B`
+    /// need parentheses in Rust.
+    fn referent(&mut self, inner: &Type) {
+        let multi = matches!(&inner.kind, TypeKind::Dyn(b) | TypeKind::ImplTrait(b) if b.len() > 1);
+        if multi {
+            self.w("(");
+        }
+        self.ty(inner);
+        if multi {
+            self.w(")");
+        }
+    }
+
     fn ty(&mut self, t: &Type) {
         let start = self.out.len();
         match &t.kind {
@@ -1955,19 +1968,11 @@ impl Emitter {
                 if *mutable {
                     self.w("mut ");
                 }
-                // `&dyn A + B` needs parentheses in Rust.
-                let multi = matches!(&inner.kind, TypeKind::Dyn(b) | TypeKind::ImplTrait(b) if b.len() > 1);
-                if multi {
-                    self.w("(");
-                }
-                self.ty(inner);
-                if multi {
-                    self.w(")");
-                }
+                self.referent(inner);
             }
             TypeKind::Ptr { mutable, inner } => {
                 self.w(if *mutable { "*mut " } else { "*const " });
-                self.ty(inner);
+                self.referent(inner);
             }
             TypeKind::Slice(inner) => {
                 self.w("[");

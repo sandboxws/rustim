@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 25 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 26 | 26 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 15 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 11 | 9 | 2 |
-| **All** | **126** | **122** | **4** |
+| **All** | **127** | **123** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -605,6 +605,22 @@ around line 251) only when it is three bytes long. The closing quote of
 and the `[` after it is skipped. It takes a quote two places after the
 literal, so code met in practice (`{map['\n']}`, `{s.split('é').count()}`) is
 read right.
+
+### C26. A raw pointer to a `dyn` with several bounds loses its parentheses
+
+- [x] fixed: *Wrap a dyn with several bounds after a raw pointer, as after &*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+fn f(a: *const dyn Debug + Send)      // emitted: *const dyn Debug + Send
+let c: *mut dyn Sync + Send = p       // emitted: *mut dyn Sync + Send
+```
+
+A.5 lets a pointer type take a `dyn` type with all its bounds, as a
+reference does. Rust takes a type without bounds after `*const` and `*mut`,
+so the Rust must be `*const (dyn Debug + Send)`. The emitter wrapped such a
+type after `&` (`emit.rs`, around line 1960) and not after `*`.
 
 ## R: valid Rustim, rejected
 
