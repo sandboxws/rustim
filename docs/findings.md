@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 27 | 27 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 28 | 28 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 15 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 11 | 9 | 2 |
-| **All** | **128** | **124** | **4** |
+| **All** | **129** | **125** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -643,6 +643,23 @@ brackets index (spec 5), nor the lifetimes that the generic parameters
 around declare. Outside a string the same code is read right. The parser
 now keeps what the file declares, and the emitter the lifetimes in scope,
 for the code in braces.
+
+### C28. `*const T:` and `&static T:` in a `where` clause declare a constant `T`
+
+- [x] fixed: *Leave the types of pointers and references out of the declared constants*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+fn f() where *const i32: Send
+  let n = "7".parse[i32]()        // emitted: "7".parse[i32]()
+```
+
+The parser collects the names that follow `const` and `static`, because
+brackets after a constant index (spec 5), and it read `*const i32:` and
+`&static i32:` as declarations of a constant `i32`. Each `parse[i32]()`,
+`sum[i32]()` or `size_of[i32]()` in the file was then indexing, which is no
+Rust.
 
 ## R: valid Rustim, rejected
 

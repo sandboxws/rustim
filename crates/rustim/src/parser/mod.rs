@@ -94,7 +94,8 @@ fn declared_types(toks: &[Token]) -> HashSet<String> {
 }
 
 /// Names that follow `const` or `static` and would be read as type names
-/// by their spelling. Associated constants are left out.
+/// by their spelling. Associated constants are left out, and so are the
+/// types of a pointer or reference: `where *const T: Send`, `&static T`.
 fn declared_values(toks: &[Token]) -> HashSet<String> {
     let mut names = HashSet::new();
     // For each open block, whether it is the body of a type, an impl or a
@@ -124,6 +125,9 @@ fn declared_values(toks: &[Token]) -> HashSet<String> {
             head = Some(keyword);
         }
         if !matches!(keyword.as_str(), "const" | "static") || of_type.last() == Some(&true) {
+            continue;
+        }
+        if i > 0 && matches!(&toks[i - 1].tok, Tok::Punct("*" | "&" | "&&")) {
             continue;
         }
         let mut next = i + 1;
