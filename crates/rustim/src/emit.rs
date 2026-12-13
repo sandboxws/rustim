@@ -2736,7 +2736,14 @@ impl Emitter {
                 self.w("let ");
                 self.pat(pat);
                 self.w(" = ");
-                self.expr(expr, Ctx::Value);
+                // Rust ends the value of a `let` in a condition before `..`.
+                if matches!(expr.kind, ExprKind::Range { .. }) {
+                    self.w("(");
+                    self.no_cond(|s| s.expr(expr, Ctx::Value));
+                    self.w(")");
+                } else {
+                    self.expr(expr, Ctx::Value);
+                }
                 self.scopes.declare_pattern(pat);
             }
             ExprKind::If { cond, then, else_ } => {

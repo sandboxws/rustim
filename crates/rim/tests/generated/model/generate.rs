@@ -384,7 +384,6 @@ impl Gen {
             }
             1 => {
                 let x = self.expr(depth - 1);
-                let x = self.head(x);
                 let n = self.r.below(3) + 1;
                 let mut arms = Vec::new();
                 for _ in 0..n {
@@ -479,7 +478,6 @@ impl Gen {
         self.guard = true;
         let guard = if self.r.one_in(4) { Some(self.expr(depth.min(1))) } else { None };
         self.guard = false;
-        let guard = guard.map(|g| self.head(g));
         let body = if self.r.one_in(4) {
             ArmBody::Block(self.block(depth, value))
         } else if depth > 0 && self.r.one_in(8) {
@@ -493,11 +491,6 @@ impl Gen {
         Arm { pat, guard, body }
     }
 
-    /// KNOWN(R12): a range is refused at the head of `if`, `while`, `match`.
-    fn head(&mut self, e: Expr) -> Expr {
-        if matches!(e, Expr::Range { .. }) { Expr::Paren(Box::new(e)) } else { e }
-    }
-
     fn cond(&mut self, depth: usize) -> Cond {
         if self.r.one_in(3) {
             let n = if self.r.one_in(3) { self.r.below(2) + 2 } else { 1 };
@@ -506,7 +499,6 @@ impl Gen {
             for i in 0..n {
                 if i == 0 || self.r.one_in(2) {
                     let e = self.expr(depth);
-                    let e = self.head(e);
                     let (p, names) = self.refutable_pat(1);
                     for name in &names {
                         self.bind(name);
@@ -514,15 +506,13 @@ impl Gen {
                     parts.push(CondPart::Let(p, e));
                 } else {
                     let e = self.expr(depth);
-                    let e = self.head(e);
                     parts.push(CondPart::Expr(e));
                 }
             }
             self.scopes.pop();
             Cond::Let(parts)
         } else {
-            let e = self.expr(depth);
-            Cond::Expr(self.head(e))
+            Cond::Expr(self.expr(depth))
         }
     }
 
@@ -733,7 +723,7 @@ impl Gen {
                 self.guard = true;
                 let guard = if self.r.one_in(3) { Some(self.expr(d)) } else { None };
                 self.guard = false;
-                let guard = guard.map(|g| Box::new(self.head(g)));
+                let guard = guard.map(Box::new);
                 self.scopes.pop();
                 Expr::Matches(Box::new(x), p, guard)
             }

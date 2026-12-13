@@ -82,7 +82,7 @@ impl Parser {
         match self.peek() {
             Tok::Newline | Tok::Indent | Tok::Dedent | Tok::Eof => false,
             Tok::Punct(p) => !matches!(*p, ")" | "]" | "}" | "," | ";" | "=>" | "->" | "=" | ":"),
-            Tok::Ident(s) => !matches!(s.as_str(), "then" | "else"),
+            Tok::Ident(s) => !matches!(s.as_str(), "then" | "else" | "and" | "or" | "as"),
             _ => true,
         }
     }
@@ -259,18 +259,24 @@ impl Parser {
     }
 
     fn range(&mut self) -> PResult<Expr> {
+        self.range_of(0)
+    }
+
+    /// A range whose ends are operations of precedence `min` or tighter, or
+    /// one such operation.
+    fn range_of(&mut self, min: u8) -> PResult<Expr> {
         let start = self.span();
         if self.at("..") || self.at("..=") {
             let inclusive = self.at("..=");
             self.bump();
-            let hi = if self.range_has_end() { Some(Box::new(self.binary(0)?)) } else { None };
+            let hi = if self.range_has_end() { Some(Box::new(self.binary(min)?)) } else { None };
             return Ok(self.mk(ExprKind::Range { lo: None, hi, inclusive }, start));
         }
-        let lhs = self.binary(0)?;
+        let lhs = self.binary(min)?;
         if !self.after_block() && (self.at("..") || self.at("..=")) {
             let inclusive = self.at("..=");
             self.bump();
-            let hi = if self.range_has_end() { Some(Box::new(self.binary(0)?)) } else { None };
+            let hi = if self.range_has_end() { Some(Box::new(self.binary(min)?)) } else { None };
             return Ok(self.mk(ExprKind::Range { lo: Some(Box::new(lhs)), hi, inclusive }, start));
         }
         Ok(lhs)
@@ -973,7 +979,9 @@ impl Parser {
                 self.bump();
                 let pat = self.pattern()?;
                 self.expect("=")?;
-                let expr = self.binary(3)?;
+                // The value ends before `and` and `or`, which join a chain
+                // of conditions; it may be a range of such values.
+                let expr = self.range_of(3)?;
                 Ok(self.mk(ExprKind::Let { pat, expr: Box::new(expr) }, start))
             }
             "matches" if self.at_n(1, "(") => {
@@ -1019,7 +1027,7 @@ impl Parser {
         self.expect_kw("if")?;
         let cond_start = self.span();
         let outer_header = std::mem::replace(&mut self.in_header, true);
-        let cond = self.binary(0);
+        let cond = self.range();
         let cond = cond.and_then(|e| self.pipes(e, cond_start));
         self.in_header = outer_header;
         let cond = cond?;
@@ -1054,7 +1062,7 @@ impl Parser {
         self.expect_kw("match")?;
         let scrutinee_start = self.span();
         let outer_header = std::mem::replace(&mut self.in_header, true);
-        let scrutinee = self.binary(0);
+        let scrutinee = self.range();
         let scrutinee = scrutinee.and_then(|e| self.pipes(e, scrutinee_start));
         self.in_header = outer_header;
         let scrutinee = scrutinee?;
@@ -1075,7 +1083,7 @@ impl Parser {
             let pat = self.pattern()?;
             let guard = if self.eat_kw("if") {
                 let outer = std::mem::replace(&mut self.in_guard, true);
-                let g = self.binary(0);
+                let g = self.range();
                 self.in_guard = outer;
                 Some(g?)
             } else {
@@ -1114,7 +1122,7 @@ impl Parser {
         if self.eat_kw("while") {
             let cond_start = self.span();
             let outer_header = std::mem::replace(&mut self.in_header, true);
-            let cond = self.binary(0);
+            let cond = self.range();
             let cond = cond.and_then(|e| self.pipes(e, cond_start));
             self.in_header = outer_header;
             let cond = cond?;

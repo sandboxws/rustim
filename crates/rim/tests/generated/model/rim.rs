@@ -419,8 +419,20 @@ impl Printer {
                             self.pat(p);
                             self.w(" = ");
                             // What follows `=` ends at `and`, as in Rust,
-                            // and `or` there would be as unclear.
-                            self.expr(e, Ctx { min: NOT, ..ctx });
+                            // and `or` there would be as unclear. It may be
+                            // a range, whose ends are written the same way.
+                            match e {
+                                Expr::Range { start, end, inclusive } => {
+                                    if let Some(s) = start {
+                                        self.expr(s, Ctx { min: NOT, follows: true });
+                                    }
+                                    self.w(if *inclusive { "..=" } else { ".." });
+                                    if let Some(x) = end {
+                                        self.expr(x, Ctx { min: NOT, ..ctx });
+                                    }
+                                }
+                                _ => self.expr(e, Ctx { min: NOT, ..ctx }),
+                            }
                         }
                     }
                 }

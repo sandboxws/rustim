@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 25 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 12 | 3 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 13 | 2 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 9 | 9 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 7 | 6 | 1 |
-| **All** | **122** | **116** | **6** |
+| **All** | **122** | **117** | **5** |
 
 ## S: wrong without a word, or loses files
 
@@ -715,7 +715,7 @@ Either the parser takes them or the grammar loses them.
 
 ### R12. A range is refused at the head of `if`, `while` and `match`, and in a guard
 
-- [ ] open
+- [x] fixed: *Read a range at the head of if, while and match, in a guard, and after let*
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 
@@ -728,7 +728,10 @@ let b = if let r = 0..n then r.len() else 0
 Appendix A: a condition is an expression, and a range is one
 (`range_expression`). `let r = ..5` and `for x in ..5` are read. At the head
 of `if` (`if ..1 then`), `while` and `match`, after the `=` of `if let`, and
-in a match guard, a range is refused, with RIM0001 or RIM0002.
+in a match guard, a range is refused, with RIM0001 or RIM0002. Cause: the
+parser reads these with `binary(0)` (`parser/expr.rs`), which is above
+ranges. After `if let ... =`, rustc stops before `..` too: there the range
+needs parentheses in Rust.
 
 ### R13. Quotes and literal braces are misread in a string inside the braces of a string
 
