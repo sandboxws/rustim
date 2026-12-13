@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 16 | 16 | 0 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 17 | 17 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 33 | 33 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 17 | 17 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 17 | 15 | 2 |
-| **All** | **146** | **142** | **4** |
+| **All** | **147** | **143** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -285,6 +285,29 @@ written, so the letters of an escape went into it, and `rim test café`
 found nothing. Cause: the parser kept the text between the quotes; now it
 reads the escapes of a string that is not raw, and the outline of the
 editor writes them back.
+
+### S17. `super` in a test names the module the test is written in
+
+- [x] fixed: *Let a path in a test mean what it means in the test's module*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+const LIMIT: i32 = 1
+mod m1
+  pub const LIMIT: i32 = 2
+  test "up"
+    assert(super.LIMIT == 1)   // super::LIMIT, which is m1's: the test fails
+```
+
+A test is written in its module, but its function sits in `rim_tests`
+inside it, where Rust's `super` is that module. So `super.LIMIT` in a test
+of `m1` was `m1`'s `LIMIT`, not its parent's, while `self::LIMIT` was
+`m1`'s as written, through `use super::*`. The spec now says that a path
+in a test means what it means in the test's module, and the compiler puts
+one more `super` in a path that goes past it: in expressions, types,
+patterns and `use`, and in a module written in the test, counted from
+there.
 
 ## C: valid Rustim, Rust that does not compile
 

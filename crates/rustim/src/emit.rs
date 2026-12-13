@@ -45,6 +45,11 @@ struct Emitter {
     /// Set inside a comprehension, whose loop the author cannot see: a bare
     /// `break` or `continue` has nothing to refer to.
     in_hidden_loop: bool,
+    /// In the body of a test, how many modules deep it is in that body. A
+    /// test is written in its module but sits in `rim_tests` inside it: a
+    /// path that goes past that module has one more `super`, and one that
+    /// stops at it finds its names through `use super::*`.
+    test_mods: Option<usize>,
     /// The loops and labeled blocks written inside the innermost
     /// comprehension: their label, and whether it is a loop. A `break` that
     /// refers to one of them belongs to it, and not to the comprehension.
@@ -104,6 +109,7 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         in_lazy: false,
         script_main: false,
         in_hidden_loop: false,
+        test_mods: None,
         inner_targets: Vec::new(),
         it_names: Vec::new(),
         words: src
@@ -855,7 +861,9 @@ impl Emitter {
             self.w(&fn_name);
             self.w("() ");
             self.scopes.push();
+            let outer = self.test_mods.replace(0);
             self.block(body, Ctx::Unit);
+            self.test_mods = outer;
             self.scopes.pop();
             self.seg(start, span);
         }
@@ -888,7 +896,7 @@ impl Emitter {
             ItemKind::Use(tree) => {
                 self.w(&vis);
                 self.w("use ");
-                let text = use_text(tree);
+                let text = use_text(tree, self.test_mods);
                 self.w(&text);
                 self.w(";");
             }
@@ -901,7 +909,11 @@ impl Emitter {
                     Some(items) => {
                         self.w(" {");
                         self.indent += 1;
+                        // A module in a test is one more for its paths to leave.
+                        let outer = self.test_mods;
+                        self.test_mods = outer.map(|n| n + 1);
                         self.items(items);
+                        self.test_mods = outer;
                         self.indent -= 1;
                         self.nl();
                         self.w("}");
@@ -1969,7 +1981,44 @@ impl Emitter {
             if i > 0 {
                 self.w("::");
             }
+            if seg.name == "super" && p.segments[..i].iter().all(|s| s.name == "super") {
+                self.w(self.super_word(i));
+                continue;
+            }
             self.path_seg(seg);
+        }
+    }
+
+    /// A `super` that `before` others come before, at the start of a path,
+    /// as Rust needs it: in a test, which sits in `rim_tests`, the one that
+    /// goes past the test's module goes up once more.
+    fn super_word(&self, before: usize) -> &'static str {
+        if self.test_mods == Some(before) { "super::super" } else { "super" }
+    }
+
+    /// A name of a path written as an expression: `super` as Rust needs it.
+    fn path_name<'a>(&self, base: Option<&Expr>, name: &'a str) -> &'a str {
+        let before = match base {
+            None => Some(0),
+            Some(base) => only_supers(base),
+        };
+        match before {
+            Some(before) if name == "super" => self.super_word(before),
+            _ => name,
+        }
+    }
+
+    /// The path of a pattern: `Kind::A`.
+    fn pat_path(&mut self, segments: &[String]) {
+        for (i, s) in segments.iter().enumerate() {
+            if i > 0 {
+                self.w("::");
+            }
+            if s == "super" && segments[..i].iter().all(|s| s == "super") {
+                self.w(self.super_word(i));
+            } else {
+                self.w(s);
+            }
         }
     }
 
@@ -2159,15 +2208,15 @@ impl Emitter {
                     self.pat(hi);
                 }
             }
-            PatKind::Path(segments) => self.w(&segments.join("::")),
+            PatKind::Path(segments) => self.pat_path(segments),
             PatKind::TupleStruct { path, pats } => {
-                self.w(&path.join("::"));
+                self.pat_path(path);
                 self.w("(");
                 self.pat_list(pats);
                 self.w(")");
             }
             PatKind::Struct { path, fields, rest } => {
-                self.w(&path.join("::"));
+                self.pat_path(path);
                 self.w(" { ");
                 for (i, (meta, name, sub)) in fields.iter().enumerate() {
                     if i > 0 {
@@ -2394,11 +2443,11 @@ impl Emitter {
             ExprKind::Field { base, name } | ExprKind::PathSeg { base, name } => {
                 self.macro_path(base);
                 self.w("::");
-                self.w(name);
+                self.w(self.path_name(Some(base), name));
             }
             ExprKind::Ident(n) => {
                 self.check_self(n, e.span);
-                self.w(n)
+                self.w(self.path_name(None, n))
             }
             _ => self.expr(e, Ctx::Value),
         }
@@ -2423,7 +2472,7 @@ impl Emitter {
                 }
                 _ => self.w(raw),
             },
-            ExprKind::Ident(name) => self.w(name),
+            ExprKind::Ident(name) => self.w(self.path_name(None, name)),
             ExprKind::Field { base, name } => {
                 // `(T as Trait).name` is Rust's `<T as Trait>::name`.
                 if let ExprKind::Paren(inner) = &base.kind
@@ -2440,7 +2489,7 @@ impl Emitter {
                 let kind = self.scopes.kind(base);
                 self.operand(base);
                 self.w(if kind == Kind::Value { "." } else { "::" });
-                self.w(name);
+                self.w(self.path_name(Some(base), name));
             }
             ExprKind::PathSeg { base, name } => {
                 // `(T as Trait)::name` is Rust's `<T as Trait>::name`,
@@ -2467,7 +2516,7 @@ impl Emitter {
                 }
                 self.expr(base, Ctx::Value);
                 self.w("::");
-                self.w(name);
+                self.w(self.path_name(Some(base), name));
             }
             ExprKind::Generic { base, args } => {
                 self.expr(base, Ctx::Value);
@@ -3160,10 +3209,34 @@ fn takes_argument_by_place(spec: &str) -> bool {
     spec.contains(".*") || (1..b.len()).any(|i| b[i] == b'$' && b[i - 1].is_ascii_digit())
 }
 
-fn use_text(tree: &UseTree) -> String {
+/// How many `super`s an expression is, if it is nothing else: `super.super`
+/// is 2.
+fn only_supers(e: &Expr) -> Option<usize> {
+    match &e.kind {
+        ExprKind::Ident(name) if name == "super" => Some(1),
+        ExprKind::Field { base, name } | ExprKind::PathSeg { base, name } if name == "super" => {
+            only_supers(base).map(|n| n + 1)
+        }
+        _ => None,
+    }
+}
+
+/// A `use` tree in Rust. In a test, `test_mods` deep in its body, the
+/// `super` that goes past the test's module goes up once more.
+fn use_text(tree: &UseTree, test_mods: Option<usize>) -> String {
+    let joined = |segments: &[String]| {
+        let leaves = test_mods.filter(|&n| segments.len() > n && segments[..=n].iter().all(|s| s == "super"));
+        match leaves {
+            Some(n) => {
+                let (up, rest) = segments.split_at(n);
+                up.iter().chain(["super".to_string()].iter()).chain(rest).cloned().collect::<Vec<_>>().join("::")
+            }
+            None => segments.join("::"),
+        }
+    };
     match tree {
         UseTree::Path { segments, alias } => {
-            let mut s = segments.join("::");
+            let mut s = joined(segments);
             if let Some(a) = alias {
                 s.push_str(" as ");
                 s.push_str(a);
@@ -3171,11 +3244,16 @@ fn use_text(tree: &UseTree) -> String {
             s
         }
         UseTree::Glob { segments } => {
-            if segments.is_empty() { "*".to_string() } else { format!("{}::*", segments.join("::")) }
+            if segments.is_empty() { "*".to_string() } else { format!("{}::*", joined(segments)) }
         }
         UseTree::Group { segments, children } => {
-            let inner = children.iter().map(use_text).collect::<Vec<_>>().join(", ");
-            if segments.is_empty() { format!("{{{inner}}}") } else { format!("{}::{{{inner}}}", segments.join("::")) }
+            // What is inside a group is a path from it, unless it is all there is.
+            let inner = children
+                .iter()
+                .map(|c| use_text(c, test_mods.filter(|_| segments.is_empty())))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if segments.is_empty() { format!("{{{inner}}}") } else { format!("{}::{{{inner}}}", joined(segments)) }
         }
     }
 }

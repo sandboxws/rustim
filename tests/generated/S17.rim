@@ -1,0 +1,27 @@
+// S17: `super` in a test named the module the test is written in, because
+// the test sits in `rim_tests` inside it. A path in a test means what it
+// means in its module: one that goes past it has one more `super` in Rust.
+const LIMIT: i32 = 1
+
+pub enum Kind
+  A
+  B
+
+mod m1
+  pub const LIMIT: i32 = 2
+
+  test "paths"
+    use super.Kind as K
+    assert(super.LIMIT == 1)
+    assert(self::LIMIT == 2)
+    let k: super.Kind = super.Kind.B
+    match k
+      super.Kind.A -> assert(false)
+      K.B -> ()
+
+  test "a module in a test"
+    mod inner
+      pub fn mine() -> i32 = super.LIMIT
+      pub fn top() -> i32 = super.super.LIMIT
+    assert(inner.mine() == 2)
+    assert(inner.top() == 1)

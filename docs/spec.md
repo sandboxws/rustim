@@ -572,7 +572,10 @@ All `test` blocks of a module are collected, in order, into a child module
 `rim_tests` at its end, under `#[cfg(test)]`, which imports everything from
 its parent: `use super::*`, under `#[allow(unused_imports)]`. `rim test`
 runs them. The attributes and doc comments above a `test` go on its
-function, before `#[test]`: `@should_panic`, `@ignore`.
+function, before `#[test]`: `@should_panic`, `@ignore`. A path in a test
+means what it means in the module the test is written in: in a test of
+`m1`, `super.LIMIT` is the `LIMIT` of the parent of `m1`, which Rust
+writes `super::super::LIMIT`.
 
 Each test is a function named after what its string says: `test "taking
 too much fails"` is `fn taking_too_much_fails`, which is the name `rim
