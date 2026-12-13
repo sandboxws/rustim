@@ -45,6 +45,8 @@ struct Emitter {
     /// Set inside a comprehension, whose loop the author cannot see: a bare
     /// `break` or `continue` has nothing to refer to.
     in_hidden_loop: bool,
+    /// The functions of the file that return `!`: a call of one never ends.
+    never_fns: Vec<String>,
     /// In the body of a test, how many modules deep it is in that body. A
     /// test is written in its module but sits in `rim_tests` inside it: a
     /// path that goes past that module has one more `super`, and one that
@@ -110,6 +112,14 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         script_main: false,
         in_hidden_loop: false,
         test_mods: None,
+        never_fns: file
+            .items
+            .iter()
+            .filter_map(|i| match &i.kind {
+                ItemKind::Fn(f) if matches!(f.ret, Some(Type { kind: TypeKind::Never, .. })) => Some(f.name.clone()),
+                _ => None,
+            })
+            .collect(),
         inner_targets: Vec::new(),
         it_names: Vec::new(),
         words: src
@@ -154,10 +164,7 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         em.w("fn main() -> Result<(), Box<dyn std::error::Error>> ");
         let body = Block { stmts: file.script.clone(), span: first.span.to(last.span) };
         em.script_main = true;
-        // After a last statement that never ends, `Ok(())` could never be
-        // reached, and rustc would say so of code the author did not write.
-        let tail = if never_ends(last, &file.items) { None } else { Some("Ok(())") };
-        em.block_then(&body, Ctx::Unit, tail);
+        em.block_then(&body, Ctx::Unit, Some("Ok(())"));
         em.script_main = false;
     }
     em.comments_before(usize::MAX);
@@ -383,45 +390,6 @@ fn rim_paths_to_rs(text: &str) -> String {
     }
     out.push_str(&text[copied.min(text.len())..]);
     out
-}
-
-/// Whether a statement is known never to end: a call of `panic`, `todo`,
-/// `unimplemented` or `unreachable`, of `process.exit` or `process.abort`,
-/// or of a function of `items` that returns `!`; or a `loop` with no
-/// `break` in it.
-fn never_ends(stmt: &Stmt, items: &[Item]) -> bool {
-    fn path(e: &Expr) -> Vec<&str> {
-        match &e.kind {
-            ExprKind::Ident(name) => vec![name.as_str()],
-            ExprKind::Field { base, name } | ExprKind::PathSeg { base, name } => {
-                let mut p = path(base);
-                p.push(name.as_str());
-                p
-            }
-            _ => Vec::new(),
-        }
-    }
-    let defined = |name: &str| items.iter().find_map(|i| match &i.kind {
-        ItemKind::Fn(f) if f.name == name => Some(f),
-        _ => None,
-    });
-    let panics = |name: &str| matches!(name, "panic" | "todo" | "unimplemented" | "unreachable") && defined(name).is_none();
-    let StmtKind::Expr(e) = &stmt.kind else { return false };
-    if !stmt.attrs.is_empty() {
-        return false;
-    }
-    match &e.kind {
-        ExprKind::Call { callee, .. } => match path(callee).as_slice() {
-            [.., "process", "exit" | "abort"] => true,
-            [name] if panics(name) => true,
-            [name] => defined(name).is_some_and(|f| matches!(f.ret, Some(Type { kind: TypeKind::Never, .. }))),
-            _ => false,
-        },
-        ExprKind::MacroCall { path: callee, .. } => matches!(path(callee).as_slice(), [name] if panics(name)),
-        // Read whole: a `break` anywhere in it may leave it.
-        ExprKind::Loop { body, .. } => !format!("{body:?}").contains("Break {"),
-        _ => false,
-    }
 }
 
 fn is_operator_fn(item: &Item) -> bool {
@@ -2361,7 +2329,12 @@ impl Emitter {
         }
         let block_col = self.col(b.stmts[0].span.start);
         self.comments_at_block_end(b.stmts[b.stmts.len() - 1].span.end, block_col);
-        if let Some(last) = last {
+        // After the last statement of a program, if it never ends, `Ok(())`
+        // could never be reached, and rustc would say so of code the author
+        // did not write.
+        if let Some(last) = last
+            && !(self.script_main && self.never_ends(&b.stmts[b.stmts.len() - 1]))
+        {
             self.fresh_line();
             self.w(last);
         }
@@ -2370,6 +2343,44 @@ impl Emitter {
         self.indent -= 1;
         self.nl();
         self.w("}");
+    }
+
+    /// Whether a statement is known never to end: a call of the builtin
+    /// `panic`, `todo`, `unimplemented` or `unreachable`, of `process.exit`
+    /// or `process.abort`, or of a function of the file that returns `!`;
+    /// or a `loop` with no `break` in it. A function or a local that takes
+    /// a builtin's name, where the statement is, is not the builtin.
+    fn never_ends(&self, stmt: &Stmt) -> bool {
+        fn path(e: &Expr) -> Vec<&str> {
+            match &e.kind {
+                ExprKind::Ident(name) => vec![name.as_str()],
+                ExprKind::Field { base, name } | ExprKind::PathSeg { base, name } => {
+                    let mut p = path(base);
+                    p.push(name.as_str());
+                    p
+                }
+                _ => Vec::new(),
+            }
+        }
+        let panics = |name: &str| {
+            matches!(name, "panic" | "todo" | "unimplemented" | "unreachable") && self.scopes.is_builtin_macro(name)
+        };
+        let StmtKind::Expr(e) = &stmt.kind else { return false };
+        if !stmt.attrs.is_empty() {
+            return false;
+        }
+        match &e.kind {
+            ExprKind::Call { callee, .. } => match path(callee).as_slice() {
+                [.., "process", "exit" | "abort"] => true,
+                [name] if panics(name) => true,
+                [name] => !self.scopes.is_local(name) && self.never_fns.iter().any(|f| f == name),
+                _ => false,
+            },
+            ExprKind::MacroCall { path: callee, .. } => matches!(path(callee).as_slice(), [name] if panics(name)),
+            // Read whole: a `break` anywhere in it may leave it.
+            ExprKind::Loop { body, .. } => !format!("{body:?}").contains("Break {"),
+            _ => false,
+        }
     }
 
     fn stmt(&mut self, s: &Stmt, tail_value: bool) {

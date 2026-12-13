@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 35 | 35 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 36 | 36 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 18 | 18 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 18 | 16 | 2 |
-| **All** | **152** | **148** | **4** |
+| **All** | **153** | **149** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -864,6 +864,27 @@ which is at the top. When the first item was a test, they went with it
 into `rim_tests`, after its `use super::*`, where Rust takes no inner
 attribute. Now the emitter writes a test's inner attributes where the
 test is written, and only its outer ones on its function.
+
+### C36. A program that ends with a call of a function named like `todo` loses its `Ok(())`
+
+- [x] fixed: *Ask what is in scope whether a program's last line never ends*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+use m.stop as todo     // a function that returns
+println("x")
+todo(1)                // main ended here, with no Ok(()): "expected Result, found ()"
+```
+
+`main` of a single-file program ends with `Ok(())`, but not after a last
+statement that never ends, where rustc would warn that it is never
+reached: a call of `panic`, `todo`, `unimplemented` or `unreachable`
+among others. The compiler took any call of those names for the builtin
+unless the file defined a function of that name. Section 9 gives the name
+to a function the file imports or declares in an `extern` block too, and
+to a local, and then the call returns. Now the compiler asks what is in
+scope at the end of `main`, as it does for the call itself.
 
 ## R: valid Rustim, rejected
 

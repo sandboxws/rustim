@@ -373,11 +373,12 @@ fn names_map(rim: &str, out: &rustim::Output, names: &[(usize, String)]) -> Resu
 /// A case takes this long at most, without optimizations.
 const SLOW: Duration = Duration::from_secs(10);
 
-/// Every property of one case.
-fn check(rim: &str, model_rust: &str, names: &[(usize, String)]) -> Result<(), Failure> {
+/// Every property of one case: a single-file program when `script` says so.
+fn check(rim: &str, model_rust: &str, names: &[(usize, String)], script: bool) -> Result<(), Failure> {
+    let compile = |src: &str| if script { rustim::compile_script(src) } else { rustim::compile(src) };
     let started = Instant::now();
     let model = syn::parse_file(model_rust).map_err(|e| failure("the model's Rust does not parse (a bug of the model)", e.to_string()))?;
-    let out = quietly("the compiler panicked", || rustim::compile(rim))?
+    let out = quietly("the compiler panicked", || compile(rim))?
         .map_err(|d| rejected("the compiler rejects the program", rim, &d))?;
     let emitted = syn::parse_file(&out.rust).map_err(|e| failure("the compiler's Rust does not parse", e.to_string()))?;
     same_program(&model, &emitted).map_err(|d| failure("the compiler's Rust is another program", d))?;
@@ -389,7 +390,7 @@ fn check(rim: &str, model_rust: &str, names: &[(usize, String)]) -> Result<(), F
     if again != formatted {
         return Err(failure("formatting twice is not formatting once", format!("once:\n{formatted}\ntwice:\n{again}")));
     }
-    let after = quietly("the compiler panicked on formatted text", || rustim::compile(&formatted))?
+    let after = quietly("the compiler panicked on formatted text", || compile(&formatted))?
         .map_err(|d| rejected("the compiler rejects the formatted program", &formatted, &d))?;
     let after = syn::parse_file(&after.rust).map_err(|e| failure("the compiler's Rust does not parse", e.to_string()))?;
     same_program(&model, &after).map_err(|d| failure("formatting changed the program", format!("{d}\nformatted:\n{formatted}")))?;
@@ -605,7 +606,7 @@ fn check_case(case: &Case) -> Result<(), Failure> {
     if !model::shrink::valid(&case.file) {
         return Err(failure("the generator made a program it calls invalid (a bug of the model)", String::new()));
     }
-    check(&case.rim.text, &case.rust, &case.rim.names)?;
+    check(&case.rim.text, &case.rust, &case.rim.names, false)?;
     respelled(&case.file)
 }
 
@@ -652,20 +653,22 @@ fn report(n: u64, seed: u64, case: Case, first: Failure) -> String {
     )
 }
 
-/// The bugs found before, kept with the Rust the model wrote for them.
+/// The bugs found before, kept with the Rust the model wrote for them:
+/// single-file programs in `scripts/`.
 fn replay() -> Vec<String> {
-    let dir = root().join("tests/generated");
-    let Ok(entries) = fs::read_dir(&dir) else { return Vec::new() };
-    let mut paths: Vec<PathBuf> =
-        entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "rim")).collect();
-    paths.sort();
     let mut failures = Vec::new();
-    for path in paths {
-        let rim = fs::read_to_string(&path).unwrap();
-        let rust = fs::read_to_string(path.with_extension("rs")).unwrap_or_default();
-        if let Err(f) = check(&rim, &rust, &[]) {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            failures.push(format!("tests/generated/{name}: {}\n{}", f.what, f.detail));
+    for (dir, script) in [("tests/generated", false), ("tests/generated/scripts", true)] {
+        let Ok(entries) = fs::read_dir(root().join(dir)) else { continue };
+        let mut paths: Vec<PathBuf> =
+            entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "rim")).collect();
+        paths.sort();
+        for path in paths {
+            let rim = fs::read_to_string(&path).unwrap();
+            let rust = fs::read_to_string(path.with_extension("rs")).unwrap_or_default();
+            if let Err(f) = check(&rim, &rust, &[], script) {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                failures.push(format!("{dir}/{name}: {}\n{}", f.what, f.detail));
+            }
         }
     }
     failures
