@@ -124,6 +124,7 @@ impl Gen {
             let u = self.use_def();
             items.push(Item::Use(Box::new(u)));
         }
+        self.tests(&mut items);
         self.mod_path.pop();
         let attrs = self.attrs(Place::Mod);
         ModDef { attrs, public, name, items }

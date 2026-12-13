@@ -11,6 +11,7 @@ mod attrs;
 mod externs;
 mod items;
 mod modules;
+mod tests;
 mod types;
 
 use super::ast::*;
@@ -175,6 +176,7 @@ pub fn file(seed: u64) -> File {
     for _ in 0..g.r.below(3) + 1 {
         items.push(Item::Fn(Box::new(g.func())));
     }
+    g.tests(&mut items);
     File { items }
 }
 

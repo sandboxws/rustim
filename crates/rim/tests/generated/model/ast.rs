@@ -33,6 +33,20 @@ pub enum Item {
     Extern(Box<ExternBlock>),
     /// `extern crate core as kern`: the same in both languages.
     ExternCrate { public: Option<&'static str>, name: &'static str, rename: Option<&'static str> },
+    /// `test "adds two"`: a function of the module `rim_tests` at the end
+    /// of its module, named after what its string says (spec 6, "Tests").
+    Test(Box<TestDef>),
+}
+
+/// A test, wherever its module has it.
+#[derive(Clone, Debug)]
+pub struct TestDef {
+    pub attrs: Vec<Attr>,
+    /// The string as the Rustim writes it: `"caf\u{e9}"`, `r#"a "b""#`.
+    pub rim: String,
+    /// What the string says: `café`, `a "b"`.
+    pub says: String,
+    pub body: Block,
 }
 
 /// An `extern` block: `unsafe extern "C"`, then what it declares.

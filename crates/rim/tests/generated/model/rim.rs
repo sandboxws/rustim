@@ -420,6 +420,13 @@ impl Printer {
                 self.w(" = ");
                 self.tail(&v.value, indent);
             }
+            Item::Test(t) => {
+                self.attrs(&t.attrs, indent);
+                self.w("test ");
+                self.w(&t.rim);
+                self.w("\n");
+                self.block(&t.body, indent + 2);
+            }
             Item::Mod(m) => {
                 self.attrs(&m.attrs, indent);
                 self.public(m.public);

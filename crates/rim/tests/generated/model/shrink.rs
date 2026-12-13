@@ -81,7 +81,7 @@ impl Edit {
                 Item::Alias(a) => unused(&a.name),
                 Item::Mod(m) => unused(&m.name),
                 Item::Extern(b) => b.items.iter().all(|d| unused(&d.name)),
-                Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } => true,
+                Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } | Item::Test(_) => true,
             };
             if removable {
                 let mut smaller = f.clone();
@@ -143,12 +143,23 @@ impl Edit {
                 }
                 Item::Mod(m) => self.mod_items(&mut m.items),
                 Item::Extern(b) => self.extern_block(b),
+                Item::Test(t) => self.test_def(t),
                 Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } | Item::Fixed { .. } => {}
             }
             if self.made {
                 return;
             }
         }
+    }
+
+    /// A test, with a shorter string, or a smaller body.
+    fn test_def(&mut self, t: &mut TestDef) {
+        if t.says != "t" && self.pick(vec![()]).is_some() {
+            t.rim = "\"t\"".into();
+            t.says = "t".into();
+            return;
+        }
+        self.block(&mut t.body);
     }
 
     /// The items of a module, each made smaller; `file` takes them out.
@@ -168,6 +179,7 @@ impl Edit {
                 }
                 Item::Mod(m) => self.mod_items(&mut m.items),
                 Item::Extern(b) => self.extern_block(b),
+                Item::Test(t) => self.test_def(t),
                 _ => {}
             }
             if self.made {
@@ -1282,7 +1294,7 @@ fn ty_replacements(t: &Type) -> Vec<Type> {
 }
 
 /// The name an item of the prelude declares.
-fn declared_name(rim: &str) -> Option<&str> {
+pub(super) fn declared_name(rim: &str) -> Option<&str> {
     for line in rim.lines() {
         let words: Vec<&str> = line.split(|c: char| !is_word(c)).filter(|w| !w.is_empty()).collect();
         for pair in words.windows(2) {
@@ -1325,6 +1337,7 @@ fn without_attrs(item: &Item) -> Option<Item> {
         Item::Trait(t) => &mut t.attrs,
         Item::Impl(i) => &mut i.attrs,
         Item::Type(t) => &mut t.docs,
+        Item::Test(t) => &mut t.attrs,
         Item::Extern(_) | Item::ExternCrate { .. } | Item::Inner(_) | Item::Fixed { .. } => return None,
     };
     if attrs.is_empty() {
@@ -1486,6 +1499,12 @@ impl Validator {
                         ForeignKind::Static { ty, .. } => v.ty(ty),
                     }
                 }
+            }
+            Item::Test(t) => {
+                v.scopes.push(Vec::new());
+                v.fn_body = true;
+                v.block(&t.body);
+                v.scopes.pop();
             }
             Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } | Item::Fixed { .. } => {}
         }
@@ -1845,6 +1864,10 @@ impl Validator {
                 // An item in a block sees none of the locals, loops and
                 // lifetimes around it, only the items of the block.
                 Stmt::Item(item) => {
+                    // A test belongs to a module (spec 6, "Tests").
+                    if matches!(**item, Item::Test(_)) {
+                        self.ok = false;
+                    }
                     let scopes = std::mem::take(&mut self.scopes);
                     let breakables = std::mem::take(&mut self.breakables);
                     let lifetimes = std::mem::take(&mut self.lifetimes);

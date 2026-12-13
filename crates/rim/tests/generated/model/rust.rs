@@ -17,22 +17,101 @@ pub fn ident(name: &str) -> String {
     if RUST_ONLY.contains(&name) { format!("r#{name}") } else { name.to_string() }
 }
 
-pub fn file(f: &File) -> String {
-    let mut p = Printer { out: String::new() };
-    for item in &f.items {
-        p.item(item);
-        p.out.push('\n');
+/// The words Rust reserves in every edition, strict and reserved ones (the
+/// Rust reference, "Keywords").
+const RESERVED: &[&str] = &[
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn",
+    "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self",
+    "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while", "abstract", "become",
+    "box", "do", "final", "gen", "macro", "override", "priv", "try", "typeof", "unsized", "virtual", "yield",
+];
+
+/// The functions of Rust's prelude, which a test named the same would hide
+/// from the tests.
+const PRELUDE_FNS: &[&str] = &["drop", "size_of", "size_of_val", "align_of", "align_of_val"];
+
+/// The function of a test that says `says`, before `_test` or `_` (spec 6,
+/// "Tests"): its letters lowercased and its digits 0 to 9 kept, each run of
+/// anything else one `_`, none at either end, and `test_` first where it
+/// would be empty, start with a digit or be a word Rust reserves.
+pub fn test_fn(says: &str) -> String {
+    let mut name = String::new();
+    let mut gap = false;
+    for c in says.chars() {
+        if c.is_alphabetic() || c.is_ascii_digit() {
+            if gap && !name.is_empty() {
+                name.push('_');
+            }
+            gap = false;
+            name.extend(c.to_lowercase());
+        } else {
+            gap = true;
+        }
     }
+    if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) || RESERVED.contains(&name.as_str()) {
+        name.insert_str(0, "test_");
+    }
+    name
+}
+
+/// What a module defines, declares or imports by name, which a test named
+/// the same would hide from the tests.
+fn module_names(items: &[Item]) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            Item::Fixed { rim, .. } => out.extend(super::shrink::declared_name(rim).map(str::to_string)),
+            Item::Fn(f) => out.push(f.name.clone()),
+            Item::Type(t) => out.push(t.name.clone()),
+            Item::Trait(t) => out.push(t.name.clone()),
+            Item::Value(v) => out.push(v.name.clone()),
+            Item::Alias(a) => out.push(a.name.clone()),
+            Item::Mod(m) => out.push(m.name.clone()),
+            Item::Use(u) => imported(&u.tree, None, &mut out),
+            Item::Extern(b) => out.extend(b.items.iter().map(|f| f.name.clone())),
+            Item::ExternCrate { name, rename, .. } => out.push(rename.unwrap_or(name).to_string()),
+            Item::Impl(_) | Item::Inner(_) | Item::Test(_) => {}
+        }
+    }
+    out
+}
+
+/// The names a `use` imports by name: the last of a path, or its `as`;
+/// `self` in a list imports the list's module. A glob imports none by name.
+fn imported(tree: &UseTree, list: Option<&String>, out: &mut Vec<String>) {
+    match tree {
+        UseTree::Name(path, rename) => {
+            let last = match path.as_slice() {
+                [only] if only == "self" => list,
+                [.., module, last] if last == "self" => Some(module),
+                [.., last] => Some(last),
+                [] => None,
+            };
+            out.extend(rename.as_ref().or(last).cloned());
+        }
+        UseTree::Glob(_) => {}
+        UseTree::List(path, trees) => {
+            let list = path.last().or(list);
+            trees.iter().for_each(|t| imported(t, list, out));
+        }
+    }
+}
+
+pub fn file(f: &File) -> String {
+    let mut p = Printer { out: String::new(), in_test: false };
+    p.items(&f.items, "\n");
     p.out
 }
 
 struct Printer {
     out: String,
+    /// In a test's body, which sits in `rim_tests`.
+    in_test: bool,
 }
 
 /// A type alone, as Rust.
 pub fn ty_text(t: &Type) -> String {
-    let mut p = Printer { out: String::new() };
+    let mut p = Printer { out: String::new(), in_test: false };
     p.ty(t);
     p.out
 }
@@ -40,7 +119,7 @@ pub fn ty_text(t: &Type) -> String {
 /// The generic parameters of a function (`<'a, T: Clone>`) and its
 /// `where` clause, as Rust.
 pub fn generics_text(ps: &[GenericParam], preds: &[Pred]) -> (String, String) {
-    let mut p = Printer { out: String::new() };
+    let mut p = Printer { out: String::new(), in_test: false };
     p.generics(ps);
     let generics = std::mem::take(&mut p.out);
     p.preds(preds);
@@ -96,8 +175,51 @@ impl Printer {
         }
     }
 
+    /// The items of a file or a module, then its tests, in order, in a
+    /// module of their own at its end (spec 6, "Tests").
+    fn items(&mut self, items: &[Item], sep: &str) {
+        for item in items.iter().filter(|i| !matches!(i, Item::Test(_))) {
+            self.item(item);
+            self.w(sep);
+        }
+        let tests: Vec<&TestDef> = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Test(t) => Some(&**t),
+                _ => None,
+            })
+            .collect();
+        if tests.is_empty() {
+            return;
+        }
+        let mut taken = module_names(items);
+        taken.extend(PRELUDE_FNS.iter().map(|f| f.to_string()));
+        let mut used: Vec<String> = Vec::new();
+        self.w("#[cfg(test)] mod rim_tests { #[allow(unused_imports)] use super::*; ");
+        for t in tests {
+            let mut name = test_fn(&t.says);
+            if taken.contains(&name) {
+                name.push_str("_test");
+            }
+            while taken.contains(&name) || used.contains(&name) {
+                name.push('_');
+            }
+            used.push(name.clone());
+            self.attrs(&t.attrs);
+            self.w(&format!("#[test] fn {name}() "));
+            self.in_test = true;
+            self.block(&t.body, false);
+            self.in_test = false;
+            self.w(" ");
+        }
+        self.w("}");
+        self.w(sep);
+    }
+
     fn item(&mut self, item: &Item) {
         match item {
+            // Only in what `items` writes.
+            Item::Test(_) => {}
             Item::Fixed { rust, .. } => self.w(rust),
             Item::Inner(a) => {
                 self.w(a.rust);
@@ -178,10 +300,7 @@ impl Printer {
                 self.attrs(&m.attrs);
                 self.public(m.public);
                 self.w(&format!("mod {} {{ ", m.name));
-                for i in &m.items {
-                    self.item(i);
-                    self.w(" ");
-                }
+                self.items(&m.items, " ");
                 self.w("}");
             }
             Item::Use(u) => {
@@ -1190,6 +1309,11 @@ impl Printer {
             Expr::Lit(l) => self.lit(l),
             Expr::Local(n) => self.w(&ident(n)),
             Expr::Path(segs) => {
+                // A test is written in its module and sits in `rim_tests`:
+                // a path that goes past the module goes up once more.
+                if self.in_test && segs.first().is_some_and(|s| s.name == "super") {
+                    self.w("super::");
+                }
                 for (i, s) in segs.iter().enumerate() {
                     if i > 0 {
                         self.w("::");

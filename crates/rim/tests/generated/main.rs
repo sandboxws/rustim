@@ -417,21 +417,14 @@ impl<'a> Probe<'a> {
 
     /// A function's types, with the generic parameters of the items it is in.
     fn of_fn(f: &'a model::ast::Func, generics: &[model::ast::GenericParam], preds: &[model::ast::Pred]) -> Self {
-        use model::ast::{Body, Receiver, Stmt};
+        use model::ast::{Body, Receiver};
         let mut params = Vec::new();
         if let Some(Receiver::Typed(t)) = &f.receiver {
             params.push(t);
         }
         params.extend(f.params.iter().map(|p| &p.ty));
         let lets = match &f.body {
-            Body::Block(b) => b
-                .stmts
-                .iter()
-                .filter_map(|s| match s {
-                    Stmt::Let { ty: Some(t), .. } => Some(t),
-                    _ => None,
-                })
-                .collect(),
+            Body::Block(b) => lets(b),
             _ => Vec::new(),
         };
         Probe { generics: merged(generics, &f.generics), preds: [preds, &f.preds].concat(), params, ret: f.ret.as_ref(), lets }
@@ -440,6 +433,17 @@ impl<'a> Probe<'a> {
     fn is_empty(&self) -> bool {
         self.params.is_empty() && self.ret.is_none() && self.lets.is_empty()
     }
+}
+
+/// The types that the `let`s of a block give.
+fn lets(b: &model::ast::Block) -> Vec<&model::ast::Type> {
+    b.stmts
+        .iter()
+        .filter_map(|s| match s {
+            model::ast::Stmt::Let { ty: Some(t), .. } => Some(t),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The generic parameters of an item and of one inside it as one list, as
@@ -535,6 +539,11 @@ fn item_probes<'a>(items: &'a [model::ast::Item], out: &mut Vec<Probe<'a>>) {
                         ForeignKind::Static { ty, .. } => out.push(Probe::new(Vec::new(), Vec::new(), vec![ty])),
                     }
                 }
+            }
+            Item::Test(t) => {
+                let mut probe = Probe::new(Vec::new(), Vec::new(), Vec::new());
+                probe.lets = lets(&t.body);
+                out.push(probe);
             }
             Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } | Item::Fixed { .. } => {}
         }

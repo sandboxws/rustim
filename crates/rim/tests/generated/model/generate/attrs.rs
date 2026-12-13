@@ -29,6 +29,8 @@ pub(super) enum Place {
     Extern,
     /// A function or a static an `extern` block declares.
     Foreign,
+    /// A test: they go on its function, before `#[test]`.
+    Test,
 }
 
 /// Attributes of any item, as Rustim and as Rust.
@@ -118,6 +120,16 @@ const FOREIGN: &[(&str, &str)] = &[
     ("@doc(alias = \"c.name\")", "#[doc(alias = \"c.name\")]"),
 ];
 
+const TEST: &[(&str, &str)] = &[
+    ("@should_panic", "#[should_panic]"),
+    ("@should_panic(expected = \"no {value}\")", "#[should_panic(expected = \"no {value}\")]"),
+    ("@ignore", "#[ignore]"),
+    ("@ignore = \"slow\"", "#[ignore = \"slow\"]"),
+    ("@cfg(unix)", "#[cfg(unix)]"),
+    ("@cfg_attr(miri, ignore)", "#[cfg_attr(miri, ignore)]"),
+    ("@allow(unused_variables)", "#[allow(unused_variables)]"),
+];
+
 const INNER: &[(&str, &str)] = &[
     ("@!allow(dead_code)", "#![allow(dead_code)]"),
     ("@!warn(missing_docs, unreachable_pub)", "#![warn(missing_docs, unreachable_pub)]"),
@@ -153,6 +165,7 @@ impl Gen {
             Place::Let => LET.to_vec(),
             Place::Extern => [ANY, EXTERN].concat(),
             Place::Foreign => FOREIGN.to_vec(),
+            Place::Test => [ANY, TEST].concat(),
             Place::Type => Vec::new(),
         };
         for _ in 0..self.r.weighted(&[4, 2, 1]) + 1 {
