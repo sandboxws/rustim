@@ -245,8 +245,6 @@ impl Gen {
         if self.r.one_in(8) {
             // `let ... else`, with a pattern that can fail.
             let init = self.expr(depth);
-            // KNOWN(C22): Rust wants some initializers in parentheses here.
-            let init = Expr::Paren(Box::new(init));
             let (pat, names) = self.refutable_pat(1);
             // `let` takes no `|` at the top of its pattern, in Rust and in
             // Rustim alike.

@@ -2293,7 +2293,20 @@ impl Emitter {
                 }
                 if let Some(e) = init {
                     self.w(" = ");
+                    let at = self.out.len();
+                    let written = self.segments.len();
                     self.expr(e, Ctx::Value);
+                    // Rust refuses a `}` just before the `else` of `let ...
+                    // else`, and a `&&` or `||` in its value.
+                    let lazy = matches!(&e.kind, ExprKind::Binary { op: "&&" | "||", .. });
+                    if else_.is_some() && (lazy || self.out.trim_end().ends_with('}')) {
+                        self.out.insert(at, '(');
+                        for s in &mut self.segments[written..] {
+                            s.start += 1;
+                            s.end += 1;
+                        }
+                        self.w(")");
+                    }
                 }
                 if let Some(b) = else_ {
                     self.w(" else ");

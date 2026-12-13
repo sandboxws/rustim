@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 22 | 3 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 25 | 23 | 2 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 12 | 3 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 7 | 6 | 1 |
-| **All** | **122** | **113** | **9** |
+| **All** | **122** | **114** | **8** |
 
 ## S: wrong without a word, or loses files
 
@@ -534,7 +534,7 @@ not end the path.
 
 ### C22. A `let ... else` whose value Rust needs in parentheses does not get them
 
-- [ ] open
+- [x] fixed: *Wrap the value of a let-else in parentheses where Rust needs them*
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 
