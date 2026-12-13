@@ -536,7 +536,7 @@ module.exports = grammar({
     captured_pattern: $ => prec.right(seq($.identifier, '@', $._pattern)),
     range_pattern: $ => prec.right(PREC.range, choice(
       seq($._range_bound, choice('..', '..='), optional($._range_bound)),
-      seq('..=', $._range_bound),
+      seq(choice('..', '..='), $._range_bound),
     )),
     _range_bound: $ => choice($._literal_pattern, $.identifier, $.pattern_path),
     or_pattern: $ => prec.left(-1, seq($._pattern, '|', $._pattern)),

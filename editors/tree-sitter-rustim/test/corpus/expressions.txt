@@ -224,6 +224,7 @@ match shape
   Shape.Rect { w, h } -> w * h
   1 | 2 -> 0.0
   n @ 3..=9 -> n as f64
+  ..0 -> 0.5
   _ ->
     log("other")
     0.0
@@ -273,6 +274,10 @@ match shape
         (cast_expression
           (identifier)
           (identifier)))
+      (match_arm
+        (range_pattern
+          (integer_literal))
+        (float_literal))
       (match_arm
         (block
           (call_expression

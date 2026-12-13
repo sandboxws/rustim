@@ -947,7 +947,7 @@ impl Gen {
                     (None, Some("9")),
                     (Some("3"), None),
                 ]);
-                let inclusive = e.is_some() && (s.is_none() || self.r.one_in(2));
+                let inclusive = e.is_some() && self.r.one_in(2);
                 (Pat::Range { start: s.map(str::to_string), end: e.map(str::to_string), inclusive }, vec![])
             }
             7 => {
