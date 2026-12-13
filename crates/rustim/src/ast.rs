@@ -13,6 +13,18 @@ pub struct File {
     /// The top-level statements of a single-file program. They become the
     /// body of `main`.
     pub script: Vec<Stmt>,
+    /// What the file declares that reading a name depends on. Code in the
+    /// braces of a format string is read on its own, and with this.
+    pub declared: Declared,
+}
+
+/// The names a file declares that spec 3 and spec 5 read by.
+#[derive(Clone, Debug, Default)]
+pub struct Declared {
+    /// Types with names that do not look like types: `struct point`.
+    pub types: std::collections::HashSet<String>,
+    /// Constants and statics, which brackets after index: `Table[0]`.
+    pub values: std::collections::HashSet<String>,
 }
 
 /// A doc comment or attribute attached to an item, field or variant.

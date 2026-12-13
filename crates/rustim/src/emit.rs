@@ -3,7 +3,7 @@
 
 use crate::ast::*;
 use crate::lexer::{Comment, StrKind};
-use crate::parser::parse_expr_fragment;
+use crate::parser::parse_expr_fragment_in;
 use crate::resolve::{Kind, OPERATOR_NAMES, OperatorKind, Scopes, format_arg_index, operator};
 use crate::sourcemap::{Segment, SourceMap};
 use crate::span::{Diag, Span};
@@ -59,6 +59,11 @@ struct Emitter {
     line_starts: Vec<usize>,
     /// Set after a `//` comment is written: nothing else may follow on that line.
     after_comment: bool,
+    /// What the file declares, for the code in braces of a format string.
+    declared: Declared,
+    /// The lifetimes that the generic parameters of the items around
+    /// declare, for the code in braces of a format string.
+    lifetimes: Vec<String>,
 }
 
 /// A source comment waiting to be written to the output.
@@ -113,6 +118,8 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
             .collect(),
         line_starts,
         after_comment: false,
+        declared: file.declared.clone(),
+        lifetimes: Vec::new(),
     };
     for (i, m) in file.inner.iter().enumerate() {
         // Comments above the `//!` lines or among the attributes stay there,
@@ -290,25 +297,36 @@ fn unescape_fragment(src: &str) -> String {
     out
 }
 
+/// The generic parameters an item declares.
+fn item_generics(kind: &ItemKind) -> &[GenericParam] {
+    match kind {
+        ItemKind::Fn(f) => &f.generics.params,
+        ItemKind::Struct(s) => &s.generics.params,
+        ItemKind::Enum(e) => &e.generics.params,
+        ItemKind::Trait(t) => &t.generics.params,
+        ItemKind::Impl(imp) => &imp.generics.params,
+        ItemKind::TypeAlias { generics, .. } => &generics.params,
+        _ => &[],
+    }
+}
+
 /// The const generic parameters an item declares.
 fn const_params(kind: &ItemKind) -> Vec<&str> {
-    let generics = match kind {
-        ItemKind::Fn(f) => &f.generics,
-        ItemKind::Struct(s) => &s.generics,
-        ItemKind::Enum(e) => &e.generics,
-        ItemKind::Trait(t) => &t.generics,
-        ItemKind::Impl(imp) => &imp.generics,
-        ItemKind::TypeAlias { generics, .. } => generics,
-        _ => return Vec::new(),
-    };
-    generics
-        .params
+    item_generics(kind)
         .iter()
         .filter_map(|p| match p {
             GenericParam::Const { name, .. } => Some(name.as_str()),
             _ => None,
         })
         .collect()
+}
+
+/// The lifetimes that generic parameters declare.
+fn lifetime_params(params: &[GenericParam]) -> impl Iterator<Item = String> + '_ {
+    params.iter().filter_map(|p| match p {
+        GenericParam::Lifetime { name, .. } => Some(name.clone()),
+        _ => None,
+    })
 }
 
 /// `@path = "other/q.rim"` names the file a module is written in, and
@@ -849,6 +867,10 @@ impl Emitter {
         self.metas(&item.meta);
         self.fresh_line();
         let vis = if item.vis.is_empty() { String::new() } else { format!("{} ", item.vis) };
+        // Its lifetimes are in scope in the whole item, also in the code in
+        // braces of a format string.
+        let outer_lifetimes = self.lifetimes.len();
+        self.lifetimes.extend(lifetime_params(item_generics(&item.kind)));
         // A const parameter is a value for the whole item: `N.max(3)`.
         let consts = const_params(&item.kind);
         if !consts.is_empty() {
@@ -1023,6 +1045,7 @@ impl Emitter {
         if !consts.is_empty() {
             self.scopes.pop();
         }
+        self.lifetimes.truncate(outer_lifetimes);
         self.seg(start, item.span);
     }
 
@@ -1228,7 +1251,11 @@ impl Emitter {
         self.comments_before(item.span.start);
         self.self_is_reference = by_ref;
         self.operator_method = true;
+        // The function's lifetimes went to the impl, and are in scope in it.
+        let outer_lifetimes = self.lifetimes.len();
+        self.lifetimes.extend(lifetime_params(&f.generics.params));
         self.item(&function);
+        self.lifetimes.truncate(outer_lifetimes);
         self.self_is_reference = false;
         self.trailing_comment(item.span.end);
         self.indent -= 1;
@@ -3073,7 +3100,7 @@ impl Emitter {
     /// The code of a `{...}` of a format string, as an argument.
     fn lifted_argument(&mut self, code: &str, span: Span) {
         let src = unescape_fragment(code);
-        match parse_expr_fragment(&src) {
+        match parse_expr_fragment_in(&src, &self.declared, &self.lifetimes) {
             Ok(e) => {
                 // Spans inside the fragment are relative to it; point
                 // everything at the string literal instead.

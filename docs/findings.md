@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 26 | 26 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 27 | 27 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 15 | 15 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 7 | 7 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 11 | 9 | 2 |
-| **All** | **127** | **123** | **4** |
+| **All** | **128** | **124** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -621,6 +621,28 @@ A.5 lets a pointer type take a `dyn` type with all its bounds, as a
 reference does. Rust takes a type without bounds after `*const` and `*mut`,
 so the Rust must be `*const (dyn Debug + Send)`. The emitter wrapped such a
 type after `&` (`emit.rs`, around line 1960) and not after `*`.
+
+### C27. Code in the braces of a format string is read without the file around it
+
+- [x] fixed: *Read code in braces with the file's declarations and the lifetimes in scope*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+const Table: [u8; 4] = [1, 2, 3, 4]
+fn f[c](v: &c u64)
+  println("{Table[0]}")                       // emitted: Table::<0>
+  println("{Vec[Box[dyn Debug + c]].new()}")  // emitted: dyn Debug + c, a trait `c`
+  println("{Vec[&c u64].new()}")              // RIM0001: expected `]`, found `u64`
+```
+
+The code in braces is parsed on its own, when the string is written out
+(`parse_expr_fragment`, called from `emit.rs` around line 3076). That parse
+knew neither the constants and statics the file declares, after which
+brackets index (spec 5), nor the lifetimes that the generic parameters
+around declare. Outside a string the same code is read right. The parser
+now keeps what the file declares, and the emitter the lifetimes in scope,
+for the code in braces.
 
 ## R: valid Rustim, rejected
 

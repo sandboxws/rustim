@@ -159,8 +159,17 @@ pub fn parse_script_with_comments(src: &str) -> Result<(File, Vec<Comment>), Dia
 
 /// Parse a single expression, as found inside a `{...}` of a format string.
 pub fn parse_expr_fragment(src: &str) -> Result<Expr, Diag> {
+    parse_expr_fragment_in(src, &Declared::default(), &[])
+}
+
+/// Parse the code of a `{...}` of a format string as it is read where the
+/// string is: with what the file declares, and the lifetimes in scope.
+pub fn parse_expr_fragment_in(src: &str, declared: &Declared, lifetimes: &[String]) -> Result<Expr, Diag> {
     let toks = lex(src)?;
     let mut p = Parser::new(toks);
+    p.declared_types.extend(declared.types.iter().cloned());
+    p.declared_values.extend(declared.values.iter().cloned());
+    p.lifetimes.push(lifetimes.to_vec());
     p.body_depth = 1;
     let e = p.expr()?;
     match p.peek() {
@@ -442,7 +451,12 @@ impl Parser {
             file.items.push(self.item()?);
             self.end_stmt()?;
         }
+        file.declared = self.declared();
         Ok(file)
+    }
+
+    fn declared(&self) -> Declared {
+        Declared { types: self.declared_types.clone(), values: self.declared_values.clone() }
     }
 
     /// A single-file program. Items go where they would in any file; the
@@ -486,6 +500,7 @@ impl Parser {
             )
             .with_help("the top-level statements are the program; move them into `main`, or remove it"));
         }
+        file.declared = self.declared();
         Ok(file)
     }
 
