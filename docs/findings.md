@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 17 | 17 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 33 | 33 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 34 | 34 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 17 | 17 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 17 | 15 | 2 |
-| **All** | **147** | **143** | **4** |
+| **All** | **148** | **144** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -804,6 +804,25 @@ range or an assignment, and reads `#[cfg(unix)] a + b` as an attribute of
 `a`, which it refuses there. Cause: the emitter wrote the expression after
 the attribute as it was. Now it puts those four in parentheses, and the
 spec says whose the attribute is.
+
+### C34. A test named like a function of the prelude hides it from the tests
+
+- [x] fixed: *Give a test named like a function of the prelude its _test*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+test "drop"            // fn drop() in rim_tests
+  let g = Guard
+  drop(g)              // calls the test: "takes 0 arguments but 1 argument was supplied"
+```
+
+A test is a function of `rim_tests`, and a function of a module hides a
+name of the prelude in it: `test "drop"` was `fn drop()`, and every test
+of the module that called `drop` called it instead. Section 6 adds `_test`
+to a name the module has, for this reason; now also to a function of the
+prelude: `drop`, `size_of`, `size_of_val`, `align_of` and `align_of_val`.
+The spec names them.
 
 ## R: valid Rustim, rejected
 

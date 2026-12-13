@@ -1,0 +1,14 @@
+// C34: a test named like a function of Rust's prelude hid that function
+// from every test of its module: `test "drop"` was `fn drop()`, and
+// `drop(g)` in a test called it. It gets `_test`, as a module's names do.
+pub struct Guard
+
+test "drop"
+  let g = Guard
+  drop(g)
+
+test "size of"
+  assert(size_of[Guard]() == 0)
+
+test "align of val"
+  assert(align_of_val(&Guard) == 1)

@@ -486,6 +486,9 @@ fn slug(name: &str) -> String {
     if !starts_well || RUST_KEYWORDS.contains(&s.as_str()) { format!("test_{s}") } else { s }
 }
 
+/// The functions of Rust's prelude, which a function of the same name hides.
+const PRELUDE_FUNCTIONS: &[&str] = &["drop", "size_of", "size_of_val", "align_of", "align_of_val"];
+
 /// The words Rust reserves, in every edition: none of them names a function.
 const RUST_KEYWORDS: &[&str] = &[
     "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in",
@@ -833,8 +836,10 @@ impl Emitter {
         self.nl();
         self.w("use super::*;");
         // A test named like something of its module would hide it from
-        // the tests, which see the module through `use super::*`.
-        let taken = module_names(items);
+        // the tests, which see the module through `use super::*`, and one
+        // named like a function of the prelude would hide that.
+        let mut taken = module_names(items);
+        taken.extend(PRELUDE_FUNCTIONS.iter().map(|f| f.to_string()));
         let mut used: Vec<String> = Vec::new();
         for (test, name, body, (lo, hi)) in tests {
             let span = test.span;
