@@ -507,6 +507,11 @@ union Bits                       // fields and methods, like a struct
   float: f32
 ```
 
+A `type` item may have its `where` clause before the `=` or after the
+type. The Rust has it where Rust takes it, whichever was written: before
+the `=` for a type alias, and after the type for an associated type in an
+impl.
+
 ### Attributes
 
 `@name(...)` is an outer attribute and `@!name(...)` an inner one. The path

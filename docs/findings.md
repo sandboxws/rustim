@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 15 | 15 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 29 | 29 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 30 | 30 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 16 | 16 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 13 | 11 | 2 |
-| **All** | **136** | **132** | **4** |
+| **All** | **137** | **133** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -681,6 +681,25 @@ out: there `dyn Debug + b` named a trait `b`, and `&b str` was refused.
 Outside a string the same code is read right. Cause: `members` in
 `emit.rs` (around line 1720) put the impl's const parameters in scope, and
 not its lifetimes.
+
+### C30. A type alias with a `where` clause does not compile
+
+- [x] fixed: *Write the where clause of a type alias where Rust takes it*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+type Pairs[K, V] where K: Ord = Vec[(K, V)]
+// type Pairs<K, V> = Vec<(K, V)> where K: Ord;
+// rustc: where clauses are not allowed after the type for type aliases
+```
+
+The compiler wrote the `where` clause of every `type` item after the type.
+Rust takes it there only for an associated type in an impl, and before the
+`=` for a type alias. Appendix A lets a `type` item have its `where` clause
+in either place, and the spec did not say where it goes in the Rust. It
+now says: where Rust takes it, whichever place it was written in. Cause:
+the emitter wrote `type` items the same way inside and outside an impl.
 
 ## R: valid Rustim, rejected
 

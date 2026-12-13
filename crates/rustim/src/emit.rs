@@ -64,6 +64,9 @@ struct Emitter {
     /// The lifetimes that the generic parameters of the items around
     /// declare, for the code in braces of a format string.
     lifetimes: Vec<String>,
+    /// Set just before an item of a trait or an impl is written, and taken
+    /// by it: a type alias there is an associated type.
+    assoc: bool,
 }
 
 /// A source comment waiting to be written to the output.
@@ -120,6 +123,7 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         after_comment: false,
         declared: file.declared.clone(),
         lifetimes: Vec::new(),
+        assoc: false,
     };
     for (i, m) in file.inner.iter().enumerate() {
         // Comments above the `//!` lines or among the attributes stay there,
@@ -861,6 +865,7 @@ impl Emitter {
     }
 
     fn item(&mut self, item: &Item) {
+        let assoc = std::mem::take(&mut self.assoc);
         // The node starts at its attributes, as its span in the source does.
         self.fresh_line();
         let start = self.out.len();
@@ -1001,11 +1006,19 @@ impl Emitter {
                     self.w(": ");
                     self.bounds(bounds);
                 }
+                // Rust takes the `where` clause of a type alias before the
+                // `=`, and that of an associated type after the type.
+                let before = !assoc && ty.is_some();
+                if before {
+                    self.where_clause(&generics.where_preds);
+                }
                 if let Some(t) = ty {
                     self.w(" = ");
                     self.ty(t);
                 }
-                self.where_clause(&generics.where_preds);
+                if !before {
+                    self.where_clause(&generics.where_preds);
+                }
                 self.w(";");
             }
             ItemKind::Const { name, ty, value } => {
@@ -1489,6 +1502,7 @@ impl Emitter {
                 self.nl();
             }
             self.comments_before(item.span.start);
+            self.assoc = true;
             self.item(item);
             self.trailing_comment(item.span.end);
         }
