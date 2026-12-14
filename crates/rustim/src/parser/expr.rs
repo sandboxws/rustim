@@ -280,8 +280,9 @@ impl Parser {
     }
 
     /// The clauses of a comprehension, after its element: `for x in xs`,
-    /// then any mix of `if cond` and further `for`s.
-    fn comprehension(&mut self, element: Expr, moves: bool, start: Span) -> PResult<Expr> {
+    /// then any mix of `if cond` and further `for`s. `bare` when it has no
+    /// parentheses of its own, as the only argument of a call.
+    fn comprehension(&mut self, element: Expr, moves: bool, bare: bool, start: Span) -> PResult<Expr> {
         let outer = std::mem::replace(&mut self.in_clause, true);
         let result = (|| -> PResult<Vec<Clause>> {
             let mut clauses = Vec::new();
@@ -303,7 +304,7 @@ impl Parser {
             }
         })();
         self.in_clause = outer;
-        Ok(self.mk(ExprKind::Comprehension { element: Box::new(element), clauses: result?, moves }, start))
+        Ok(self.mk(ExprKind::Comprehension { element: Box::new(element), clauses: result?, moves, bare }, start))
     }
 
     fn range(&mut self) -> PResult<Expr> {
@@ -499,7 +500,7 @@ impl Parser {
                         }
                         if self.at_kw("for") {
                             // `f(x * x for x in xs)`: the only argument.
-                            let comprehension = self.comprehension(first, moves, arg_start)?;
+                            let comprehension = self.comprehension(first, moves, true, arg_start)?;
                             if self.at(",") {
                                 return Err(Diag::new(
                                     "a comprehension without parentheses is the only argument of its call",
@@ -873,7 +874,7 @@ impl Parser {
     /// a comprehension, the closing parenthesis, or the rest of a tuple.
     fn paren_rest(&mut self, first: Expr, moves: bool, start: Span) -> PResult<Expr> {
         if self.at_kw("for") {
-            let comprehension = self.comprehension(first, moves, start)?;
+            let comprehension = self.comprehension(first, moves, false, start)?;
             self.expect(")")?;
             return Ok(comprehension);
         }

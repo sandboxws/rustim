@@ -345,10 +345,11 @@ pub enum ExprKind {
     DotClosure(Box<Expr>),
     /// The parameter of the enclosing `DotClosure`.
     It,
-    /// `expr for pat in iter if cond`, inside parentheses or as the only
-    /// argument of a call. An iterator, or a loop when it is the argument of
-    /// the builtin `vec`.
-    Comprehension { element: Box<Expr>, clauses: Vec<Clause>, moves: bool },
+    /// `expr for pat in iter if cond`, inside parentheses or, `bare`, as the
+    /// only argument of a call. An iterator, or a loop when it is the bare
+    /// argument of the builtin `vec`: `vec((x for x in xs))` is a `Vec` of
+    /// one iterator.
+    Comprehension { element: Box<Expr>, clauses: Vec<Clause>, moves: bool, bare: bool },
     /// `value |> f(args)`, already rewritten to the call `f(value, args)`
     /// it stands for (with any `?` or `.await` around it).
     Pipe(Box<Expr>),

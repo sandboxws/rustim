@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 19 | 19 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 42 | 42 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 23 | 23 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 25 | 23 | 2 |
-| **All** | **172** | **168** | **4** |
+| **All** | **173** | **169** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -329,6 +329,25 @@ end of the line; in a module written in a function it took it, and wrote a
 and the run passed. The spec now says that a test belongs to a module
 outside any function, and the compiler refuses one inside a function,
 saying why.
+
+### S19. `vec((x for x in xs))` is read as the eager form
+
+- [x] fixed: *Read vec((x for x in xs)) as a Vec of one iterator*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+fn sources(xs: Vec[i32]) -> usize = vec((x * 2 for x in xs)).len()   // 3, not 1
+```
+
+A.7 tells the two apart: the eager form's argument is a
+`comprehension_body`, with no parentheses of its own, and a comprehension
+in parentheses is an expression, the iterator. The parser made the same
+node of both, so `vec` with a lazy comprehension in parentheses built the
+`Vec` of its elements. Where the types allowed it, as with `.len()`, the
+Rust compiled and gave another answer. The node now records whether the
+comprehension has parentheses of its own, and only a bare one is the
+eager form. Test: `tests/generated/S19.rim`.
 
 ## C: valid Rustim, Rust that does not compile
 

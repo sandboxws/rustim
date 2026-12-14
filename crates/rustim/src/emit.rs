@@ -1549,7 +1549,7 @@ impl Emitter {
     fn eager(&self, e: &Expr) -> bool {
         let ExprKind::Call { callee, args, .. } = &e.kind else { return false };
         matches!(&callee.kind, ExprKind::Ident(name) if name == "vec" && self.scopes.is_builtin_macro(name))
-            && matches!(args.as_slice(), [Expr { kind: ExprKind::Comprehension { .. }, .. }])
+            && matches!(args.as_slice(), [Expr { kind: ExprKind::Comprehension { bare: true, .. }, .. }])
     }
 
     /// `Self` inside an operator on `self` would be a reference type.
@@ -2855,7 +2855,7 @@ impl Emitter {
                 let name = self.it_names.last().cloned().unwrap_or_else(|| "it".to_string());
                 self.w(&name);
             }
-            ExprKind::Comprehension { element, clauses, moves } => {
+            ExprKind::Comprehension { element, clauses, moves, .. } => {
                 self.lazy_comprehension(element, clauses, *moves, e.span);
             }
             ExprKind::Pipe(call) => {
@@ -3132,7 +3132,7 @@ impl Emitter {
 
     fn builtin(&mut self, name: &str, args: &[Expr], semi: bool) {
         if name == "vec"
-            && let [Expr { kind: ExprKind::Comprehension { element, clauses, .. }, .. }] = args
+            && let [Expr { kind: ExprKind::Comprehension { element, clauses, bare: true, .. }, .. }] = args
         {
             self.eager_comprehension(element, clauses);
             return;
