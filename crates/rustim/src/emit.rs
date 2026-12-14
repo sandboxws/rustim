@@ -38,9 +38,11 @@ struct Emitter {
     /// Set inside a lazy comprehension, which is a closure: `?`, `.await`
     /// and `return` there would not mean what they say.
     in_lazy: bool,
-    /// Where an expression starts that Rust reads as a statement, or as a
-    /// match arm, when it is more than `vec(... for ...)`: a block written
-    /// there would be all of it to Rust. Set by `at_block_start`.
+    /// Where an expression starts at which a block would be cut off from
+    /// what follows it: that of a statement or a match arm when it is more
+    /// than `vec(... for ...)`, which Rust would take for all of it, or the
+    /// end of a range in a head. `vec(... for ...)` written there goes in
+    /// parentheses.
     block_start: Option<usize>,
     /// Set in the statements of a single-file program, outside closures,
     /// async blocks and items: a bare `return` there leaves `main`, which
@@ -2840,6 +2842,11 @@ impl Emitter {
                 }
                 self.w(if *inclusive { "..=" } else { ".." });
                 if let Some(hi) = hi {
+                    // In a head Rust ends a range before a block, and takes
+                    // the block for the body: `for i in 0..({ ... }).len() {`.
+                    if self.cond_depth > 0 {
+                        self.block_start = Some(self.out.len());
+                    }
                     self.expr(hi, Ctx::Value);
                 }
             }

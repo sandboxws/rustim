@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 19 | 19 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 42 | 42 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 43 | 43 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 25 | 25 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 26 | 24 | 2 |
-| **All** | **176** | **172** | **4** |
+| **All** | **177** | **173** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1026,6 +1026,23 @@ reason; a bare `return` now gets them too: `if x >= 0 || (return) {`. A
 bare `break` or `continue` ends before a block, and stays as it is. The
 heads of the loops of `vec(... for ...)` are conditions too. Test:
 `tests/generated/C42.rim`.
+
+### C43. `vec(... for ...)` at the start of a range's end in a head breaks the head
+
+- [x] fixed: *Put vec(... for ...) in parentheses at the start of a range's end in a head*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+for i in 0..vec(x for x in xs if x > 0).len()     // for i in 0..{ ... }.len() {
+```
+
+In the head of `if`, `while`, `for` or `match`, Rust ends a range before
+a block and takes the block for the body: `for _ in 0..{ 3 } { }` loops
+over `0..` with `{ 3 }` for its body, and with `..=` the range has no end
+(E0586). The eager form is a block in Rust, so where it began the end of
+a range in a head, the head broke. It now goes in parentheses there, as
+at the start of a statement (C40). Test: `tests/generated/C43.rim`.
 
 ## R: valid Rustim, rejected
 
