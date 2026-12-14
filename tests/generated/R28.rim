@@ -1,0 +1,15 @@
+// R28: after `move`, the element of a comprehension in a call's arguments
+// was read as a closure shorthand of its own and refused, though the
+// argument starts with `move`. In a shorthand around, that dot is its
+// parameter.
+struct Order
+  qty: u32
+  price: u32
+
+fn costs(orders: &[Order], days: &[u32]) -> Vec[u32]
+  orders.iter().map(.qty * vec(move .price * d for d in days.iter()).iter().sum[u32]()).collect()
+
+fn sum_of(xs: impl Iterator[Item = u32]) -> u32 = xs.sum()
+
+fn prices(orders: &[Order], days: &[u32]) -> Vec[u32]
+  orders.iter().map(.qty + sum_of(move .price * d for d in days.iter())).collect()

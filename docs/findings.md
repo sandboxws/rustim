@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 44 | 44 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 27 | 27 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 28 | 28 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 27 | 25 | 2 |
-| **All** | **182** | **178** | **4** |
+| **All** | **183** | **179** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1507,6 +1507,27 @@ dot was refused there. It is now read as the parameter, `it.age`, in a
 shorthand, and still refused outside one. A positional argument after
 the string is an argument of a call, so `format("{}", .age)` stays a
 closure of its own. Test: `tests/generated/R27.rim`.
+
+### R28. After `move`, a comprehension's element is read as a shorthand of its own
+
+- [x] fixed: *Read a comprehension's element after move as no shorthand of its own*
+
+*(Found in the fifth round, by hand, while the model was taught the closure shorthand, 2026-12-13.)*
+
+```
+orders.iter().map(.qty + sum_of(move .price * d for d in days.iter()))
+// the element of a comprehension cannot be a `.name` shorthand
+```
+
+Spec 7 makes a call argument that starts with `.` a closure, and every
+other dot in a shorthand that stands where a value is expected its
+parameter. An argument that starts with `move` is a comprehension, and
+its element does not start the argument; but the parser read the element
+as an argument still, so a dot there began a shorthand of its own, which
+the element of a comprehension cannot be, and the program was refused.
+After `move` the element is now read as any value is: in a shorthand
+around, `.price` is its parameter, and outside one the dot is refused.
+Test: `tests/generated/R28.rim`.
 
 ## B: robustness
 

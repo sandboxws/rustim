@@ -502,7 +502,10 @@ impl Parser {
                     let moves = self.eat_comprehension_move();
                     if moves || !self.at(")") {
                         self.in_element = true;
-                        let first = self.call_arg();
+                        // After `move` the argument is a comprehension that
+                        // does not start with a dot: a dot in its element is
+                        // the parameter of a shorthand around (spec 7).
+                        let first = if moves { self.expr() } else { self.call_arg() };
                         self.in_element = false;
                         let first = first?;
                         if self.at_kw("for") && matches!(first.kind, ExprKind::DotClosure(_)) {
