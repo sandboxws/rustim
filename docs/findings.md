@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 21 | 21 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 51 | 51 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 32 | 32 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 34 | 32 | 2 |
-| **All** | **203** | **199** | **4** |
+| **All** | **204** | **200** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -369,6 +369,23 @@ went on. They are now refused there too, except in the first iterable,
 which runs where the comprehension stands (E25). A label still reaches a
 loop of the author's. Test: `comprehensions_say_what_is_not_allowed` in
 `golden.rs`.
+
+### S21. A comment in the code of a format string is left out of the Rust
+
+- [x] fixed: *Carry a comment in a format string's code over to the Rust*
+
+*(Found in the fifth round, while the model was taught comments, 2026-12-14.)*
+
+```
+println("{x /* the value */} and {items.len() /* how many */:>4}")
+```
+
+Spec 2 says every comment is carried over to the Rust. The code in the
+braces of a format string becomes an argument of the macro, and its
+comments were lost on the way, without a word. They now follow the
+argument: `println!("{} and {:>4}", x /* the value */, items.len() /* how
+many */)`. Test: `tests/generated/S21.rim`, whose comments the replay
+counts in the Rust.
 
 ## C: valid Rustim, Rust that does not compile
 

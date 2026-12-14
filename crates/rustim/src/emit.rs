@@ -3450,6 +3450,16 @@ impl Emitter {
                 for s in &mut self.segments[first..] {
                     s.span = span;
                 }
+                // Its comments are carried over too, after it (spec 2). One
+                // that runs to the end of the line ends a line here too.
+                let comments = crate::lexer::lex_with_comments(&src).map(|(_, c)| c).unwrap_or_default();
+                for c in comments {
+                    self.w(" ");
+                    self.w(&plain_comment(&c.text));
+                    if c.text.starts_with("//") {
+                        self.nl();
+                    }
+                }
             }
             Err(d) => self.errors.push(Diag::new(format!("in `{{{src}}}` of this format string: {}", d.message), span)),
         }
