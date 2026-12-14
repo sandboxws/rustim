@@ -64,6 +64,7 @@ impl Gen {
             self.aliases.push((a.name.clone(), a.generics.clone()));
             items.push(Item::Alias(Box::new(a)));
         }
+        self.raw_items(items);
     }
 
     /// A constant or a static, under a name of any spelling: what the file
@@ -276,6 +277,9 @@ impl Gen {
     fn member(&mut self, inherent: bool) -> Member {
         if inherent && self.r.one_in(6) {
             return self.op_member();
+        }
+        if inherent && self.r.one_in(12) {
+            return self.raw_member(false);
         }
         let public = if inherent { self.visibility() } else { None };
         if self.r.one_in(4) {
@@ -550,6 +554,11 @@ impl Gen {
             let method = !self.r.one_in(4);
             let body = self.r.one_in(3);
             members.push(Member::Fn(self.function(name, None, quals, method, body)));
+        }
+        if self.r.one_in(5) {
+            let m = self.raw_member(true);
+            let at = self.r.below(members.len() + 1);
+            members.insert(at, m);
         }
         self.self_ty = None;
         self.clear_generics();

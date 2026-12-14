@@ -23,6 +23,17 @@ impl Gen {
         self.restore_body(outer_body);
         self.scopes.pop();
         self.returns = false;
+        // A macro called at the top of a program is a statement there.
+        let mut i = 0;
+        while i < items.len() {
+            if let Item::Macro(..) = items[i] {
+                let Item::Macro(path, args) = items.remove(i) else { unreachable!() };
+                let at = self.r.below(stmts.len() + 1);
+                stmts.insert(at, Stmt::Expr(Expr::Macro(path, args)));
+            } else {
+                i += 1;
+            }
+        }
         let first = items.iter().take_while(|i| matches!(i, Item::Inner(_))).count();
         let keep = first + self.r.below(items.len() - first + 1);
         for item in items.split_off(keep) {

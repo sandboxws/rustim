@@ -11,6 +11,7 @@ mod attrs;
 mod externs;
 mod items;
 mod modules;
+mod raw;
 mod scripts;
 mod tests;
 mod types;
@@ -398,7 +399,9 @@ impl Gen {
         let n = if depth == 0 { 1 } else { self.r.below(4) + 1 };
         let mut stmts = Vec::new();
         for _ in 0..n - 1 {
-            let s = self.stmt(depth.saturating_sub(1));
+            // A `rust` block holds whole statements, and is no block's
+            // value.
+            let s = if self.r.one_in(25) { self.raw_stmt() } else { self.stmt(depth.saturating_sub(1)) };
             stmts.push(s);
         }
         if value {
@@ -580,6 +583,9 @@ impl Gen {
     /// An expression written with indented blocks. `value` says whether
     /// its value is used.
     fn block_expr(&mut self, depth: usize, value: bool) -> Expr {
+        if self.r.one_in(16) {
+            return self.macro_block();
+        }
         let depth = depth.max(1);
         match self.r.below(if value { 6 } else { 9 }) {
             0 => {
@@ -990,7 +996,7 @@ impl Gen {
             return self.atom();
         }
         let d = depth - 1;
-        let weights = [12, 16, 6, 4, 4, 3, 12, 14, 5, 3, 3, 4, 4, 3, 3, 3, 3, 2, 2, 2, 3, 2, 4, 4, 1];
+        let weights = [12, 16, 6, 4, 4, 3, 12, 14, 5, 3, 3, 4, 4, 3, 3, 3, 3, 2, 2, 2, 3, 2, 4, 4, 2, 1];
         match self.r.weighted(&weights) {
             0 => self.atom(),
             1 => {
@@ -1119,6 +1125,7 @@ impl Gen {
                 Expr::Pipe(Box::new(value), Box::new(target))
             }
             23 => self.comprehension(d, false),
+            24 => self.macro_call(d),
             // A jump in the middle of a line, where one may go.
             _ => self.jump(d).unwrap_or_else(|| self.atom()),
         }

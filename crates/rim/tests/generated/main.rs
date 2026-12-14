@@ -191,9 +191,54 @@ impl Canonical {
     }
 }
 
+impl Canonical {
+    /// A macro that is not a builtin. In parentheses or brackets it takes
+    /// Rustim expressions (spec 9), each compared as an expression, in a
+    /// string of its own; in braces it takes tokens, which are compared as
+    /// they are. A word first says which brackets it was called with, which
+    /// `normalize` leaves out.
+    fn other_macro(&mut self, m: &mut syn::Macro) {
+        let (marker, listed) = match m.delimiter {
+            syn::MacroDelimiter::Paren(_) => ("in_parentheses", true),
+            syn::MacroDelimiter::Bracket(_) => ("in_brackets", true),
+            syn::MacroDelimiter::Brace(_) => ("in_braces", false),
+        };
+        let marker = proc_macro2::Ident::new(marker, Span::call_site());
+        let text = |c: &mut Canonical, mut e: syn::Expr| {
+            c.visit_expr_mut(&mut e);
+            let mut item: syn::ItemConst = syn::parse_quote!(const _: () = (););
+            item.expr = Box::new(e);
+            syn::LitStr::new(&normalize::item(&syn::Item::Const(item)), Span::call_site())
+        };
+        if listed && let Ok(args) = m.parse_body_with(Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
+            let comma = args.trailing_punct().then(|| quote::quote!(,));
+            let args: Vec<syn::LitStr> = args.into_iter().map(|e| text(self, e)).collect();
+            m.tokens = quote::quote!(#marker #(#args),* #comma);
+            return;
+        }
+        if listed
+            && let Ok((value, count)) = m.parse_body_with(|input: syn::parse::ParseStream| {
+                let value: syn::Expr = input.parse()?;
+                input.parse::<syn::Token![;]>()?;
+                let count: syn::Expr = input.parse()?;
+                Ok((value, count))
+            })
+        {
+            let (value, count) = (text(self, value), text(self, count));
+            m.tokens = quote::quote!(#marker #value ; #count);
+            return;
+        }
+        let tokens = std::mem::take(&mut m.tokens);
+        m.tokens = quote::quote!(#marker #tokens);
+    }
+}
+
 impl VisitMut for Canonical {
     fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
-        let Some(name) = m.path.get_ident().map(|i| i.to_string()) else { return };
+        let builtin = |name: &str| name == "matches" || rustim::resolve::BUILTINS.contains(&name);
+        let Some(name) = m.path.get_ident().map(|i| i.to_string()).filter(|name| builtin(name)) else {
+            return self.other_macro(m);
+        };
         if name == "matches" {
             let parsed = m.parse_body_with(|input: syn::parse::ParseStream| {
                 let subject: syn::Expr = input.parse()?;
@@ -217,9 +262,6 @@ impl VisitMut for Canonical {
                 }
                 m.tokens = tokens;
             }
-            return;
-        }
-        if !rustim::resolve::BUILTINS.contains(&name.as_str()) {
             return;
         }
         if let Ok(args) = m.parse_body_with(Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
@@ -478,7 +520,7 @@ fn member_probes<'a>(
             Member::Fn(f) | Member::Op(f) => out.push(Probe::of_fn(f, generics, preds)),
             Member::Const { ty, .. } => types.push(ty),
             Member::Type { value: Some(t), .. } => types.push(t),
-            Member::Type { value: None, .. } => {}
+            Member::Type { value: None, .. } | Member::Raw(_) | Member::Macro(..) => {}
         }
     }
     out.push(Probe::new(generics.to_vec(), preds.to_vec(), types));
@@ -555,7 +597,13 @@ fn item_probes<'a>(items: &'a [model::ast::Item], out: &mut Vec<Probe<'a>>) {
                 probe.lets = lets(&t.body.stmts);
                 out.push(probe);
             }
-            Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } | Item::Fixed { .. } => {}
+            Item::Use(_)
+            | Item::Inner(_)
+            | Item::ExternCrate { .. }
+            | Item::Fixed { .. }
+            | Item::Raw(_)
+            | Item::MacroRules(..)
+            | Item::Macro(..) => {}
         }
     }
 }

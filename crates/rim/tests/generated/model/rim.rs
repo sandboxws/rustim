@@ -142,6 +142,7 @@ pub fn block_form(e: &Expr) -> bool {
         Expr::Break { value: Some(v), .. } => block_form(v),
         Expr::Assign(_, v) | Expr::Compound(_, _, v) => block_form(v),
         Expr::Trailing { call, .. } => matches!(trailing_closure(call), Some(Expr::ClosureBlock { .. })),
+        Expr::Macro(_, MacroArgs::Block(_)) => true,
         _ => false,
     }
 }
@@ -394,6 +395,60 @@ impl Printer {
         self.out.push_str(s);
     }
 
+    /// The lines of raw Rust after the line that opens their block, which
+    /// is indented by `indent` (spec 10): each after the block's
+    /// indentation, but a `LEFT` line as it is.
+    fn raw_lines(&mut self, lines: Raw, indent: usize) {
+        for line in lines {
+            if let Some(rest) = line.strip_prefix(LEFT) {
+                self.raw(rest);
+            } else if !line.is_empty() {
+                self.indent(indent + 2);
+                self.raw(line);
+            }
+            self.raw("\n");
+        }
+    }
+
+    /// A macro's path and `!`, and what follows it on the line (spec 9).
+    fn macro_call(&mut self, path: &[String], args: &MacroArgs) {
+        self.w(&path.join("."));
+        self.w("!");
+        match args {
+            MacroArgs::List { brackets, args, comma } => {
+                self.w(if *brackets { "[" } else { "(" });
+                self.arguments(args);
+                if *comma {
+                    self.w(",");
+                }
+                self.w(if *brackets { "]" } else { ")" });
+            }
+            MacroArgs::Repeat(x, n) => {
+                self.w("[");
+                self.expr(x, FREE);
+                self.w("; ");
+                self.expr(n, FREE);
+                self.w("]");
+            }
+            MacroArgs::Braces(tokens) => {
+                self.raw(" { ");
+                self.raw(tokens);
+                self.raw(" }");
+            }
+            MacroArgs::Block(_) => {}
+        }
+    }
+
+    /// A macro call that ends its line, `indent` deep: its indented block
+    /// of raw tokens follows it.
+    fn macro_line(&mut self, path: &[String], args: &MacroArgs, indent: usize) {
+        self.macro_call(path, args);
+        self.w("\n");
+        if let MacroArgs::Block(lines) = args {
+            self.raw_lines(lines, indent);
+        }
+    }
+
     /// Whether what is written next stands in a comprehension's clause, in
     /// no bracket opened inside it, where an `if` after a complete
     /// expression begins the next clause (spec 7).
@@ -543,6 +598,28 @@ impl Printer {
     fn item_in(&mut self, item: &Item, indent: usize) {
         match item {
             Item::Fixed { rim, .. } => self.w(rim),
+            Item::Raw(lines) => {
+                self.w("rust\n");
+                self.raw_lines(lines, indent);
+            }
+            Item::MacroRules(name, rules) => {
+                self.w(&format!("macro_rules! {name}"));
+                match rules {
+                    MacroRules::Block(lines) => {
+                        self.w("\n");
+                        self.raw_lines(lines, indent);
+                    }
+                    MacroRules::Tree(open, body) => {
+                        let close = match open {
+                            '(' => ')',
+                            '[' => ']',
+                            _ => '}',
+                        };
+                        self.raw(&format!(" {open}{body}{close}\n"));
+                    }
+                }
+            }
+            Item::Macro(path, args) => self.macro_line(path, args, indent),
             Item::Inner(a) => {
                 self.w(a.rim);
                 self.w("\n");
@@ -757,6 +834,11 @@ impl Printer {
         match m {
             Member::Fn(f) => self.func(f, indent),
             Member::Op(f) => self.func_named(f, indent, true),
+            Member::Raw(lines) => {
+                self.w("rust\n");
+                self.raw_lines(lines, indent);
+            }
+            Member::Macro(path, args) => self.macro_line(path, args, indent),
             Member::Const { public, name, ty, value } => {
                 self.public(*public);
                 self.w(&format!("const {name}: "));
@@ -995,6 +1077,10 @@ impl Printer {
                     self.tail(e, indent);
                 }
             }
+            Stmt::Raw(lines) => {
+                self.w("rust\n");
+                self.raw_lines(lines, indent);
+            }
             Stmt::Discard(e) => {
                 self.w("_ = ");
                 self.tail(e, indent);
@@ -1092,6 +1178,7 @@ impl Printer {
                 self.block(body, indent + 2);
             }
             Expr::Trailing { call, bare } if block_form(e) => self.trailing(call, *bare, Some(indent)),
+            Expr::Macro(path, args) => self.macro_line(path, args, indent),
             Expr::Return(Some(v)) if block_form(v) => {
                 self.w("return ");
                 self.tail(v, indent);
@@ -1319,6 +1406,12 @@ impl Printer {
         }
         match e {
             Expr::Lit(l) => self.lit(l),
+            Expr::Macro(path, args) => {
+                if matches!(args, MacroArgs::Block(_)) {
+                    self.misprinted = true;
+                }
+                self.macro_call(path, args);
+            }
             Expr::Local(n) => self.name(n),
             Expr::Path(segs) => {
                 for (i, s) in segs.iter().enumerate() {

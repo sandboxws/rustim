@@ -54,6 +54,22 @@ pub enum Item {
     /// `test "adds two"`: a function of the module `rim_tests` at the end
     /// of its module, named after what its string says (spec 6, "Tests").
     Test(Box<TestDef>),
+    /// A `rust` block among the items, passed through (spec 10).
+    Raw(Raw),
+    /// `macro_rules! name` and its rules, raw (spec 9).
+    MacroRules(String, MacroRules),
+    /// A macro call where an item is expected (spec 9).
+    Macro(Vec<String>, MacroArgs),
+}
+
+/// The rules of a `macro_rules!`, as they are written after its name.
+#[derive(Clone, Copy, Debug)]
+pub enum MacroRules {
+    /// An indented block, in braces in Rust.
+    Block(Raw),
+    /// `{ rules }`, `( rules )` or `[ rules ]` on one line, the same in
+    /// both languages, with a `;` after the last two in Rust.
+    Tree(char, &'static str),
 }
 
 /// A test, wherever its module has it.
@@ -316,6 +332,10 @@ pub enum Member {
     Const { public: Option<&'static str>, name: String, ty: Type, value: Option<Expr> },
     /// `type Item: Clone` in a trait, `type Item = T` in an impl.
     Type { name: String, bounds: Vec<Bound>, value: Option<Type> },
+    /// A `rust` block among the members (spec 10).
+    Raw(Raw),
+    /// A macro call among the members (spec 9).
+    Macro(Vec<String>, MacroArgs),
 }
 
 /// An `impl Trait` in a type body.
@@ -455,6 +475,8 @@ pub enum Stmt {
     Unit,
     /// An item in a block: a `use` or a function.
     Item(Box<Item>),
+    /// A `rust` block among the statements, passed through (spec 10).
+    Raw(Raw),
 }
 
 /// How a path separator is written in Rustim: `.`, or `::`, which always
@@ -755,6 +777,42 @@ pub enum Expr {
     /// name when `bare` and nothing else is passed, `for_each x => ...`.
     /// The Rust is the call. A closure with a block makes it a block form.
     Trailing { call: Box<Expr>, bare: bool },
+    /// A call of a macro that is not a builtin (spec 9): its path, with
+    /// dots in Rustim and `::` in Rust, and what follows its `!`.
+    Macro(Vec<String>, MacroArgs),
+}
+
+/// What follows the `!` of a macro that is not a builtin (spec 9).
+#[derive(Clone, Debug)]
+pub enum MacroArgs {
+    /// `(a, b)` or `[a, b]`, and the last comma if written: Rustim
+    /// expressions, which the macro sees as they are in Rust.
+    List { brackets: bool, args: Vec<Expr>, comma: bool },
+    /// `[x; n]`.
+    Repeat(Box<Expr>, Box<Expr>),
+    /// `{ tokens }`: raw, the same in both languages.
+    Braces(&'static str),
+    /// An indented block of raw tokens, in braces in Rust. It ends its line.
+    Block(Raw),
+}
+
+/// Raw Rust, the same in both languages: the lines of a `rust` block or of
+/// a macro's indented body (spec 9, 10). Each line is written after the
+/// block's indentation, but one that starts with `LEFT`, a line of a
+/// string over several lines, is written as it is, left of the block. A
+/// line loses the indentation the block as a whole loses, or all of its
+/// own when it has less: the Rust of a `LEFT` line has none.
+pub type Raw = &'static [&'static str];
+
+/// Marks a line of `Raw` that is written left of its block.
+pub const LEFT: char = '\u{1}';
+
+/// The Rust of a line of raw text.
+pub fn raw_rust(line: &str) -> &str {
+    match line.strip_prefix(LEFT) {
+        Some(rest) => rest.trim_start_matches(' '),
+        None => line,
+    }
 }
 
 /// A clause of a comprehension, after its element.

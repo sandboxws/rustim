@@ -71,7 +71,8 @@ fn module_names(items: &[Item]) -> Vec<String> {
             Item::Use(u) => imported(&u.tree, None, &mut out),
             Item::Extern(b) => out.extend(b.items.iter().map(|f| f.name.clone())),
             Item::ExternCrate { name, rename, .. } => out.push(rename.unwrap_or(name).to_string()),
-            Item::Impl(_) | Item::Inner(_) | Item::Test(_) => {}
+            // Raw Rust and macros declare what nobody reads before Rust does.
+            Item::Impl(_) | Item::Inner(_) | Item::Test(_) | Item::Raw(_) | Item::MacroRules(..) | Item::Macro(..) => {}
         }
     }
     out
@@ -201,11 +202,23 @@ struct Printer {
     /// The words of the Rustim, which the names the translation takes for
     /// itself avoid (spec 7).
     words: BTreeSet<String>,
+    /// Where the expression of the statement being written starts.
+    stmt_start: Option<usize>,
+    /// Where a macro called with braces at that start ends.
+    braced_end: Option<usize>,
 }
 
 impl Printer {
     fn new() -> Printer {
-        Printer { out: String::new(), in_test: false, script_main: false, program_items: false, words: BTreeSet::new() }
+        Printer {
+            out: String::new(),
+            in_test: false,
+            script_main: false,
+            program_items: false,
+            words: BTreeSet::new(),
+            stmt_start: None,
+            braced_end: None,
+        }
     }
 
     /// A name for the translation's own use: the first of `base`, `base2`,
@@ -390,6 +403,27 @@ impl Printer {
             // Only in what `items` writes.
             Item::Test(_) => {}
             Item::Fixed { rust, .. } => self.w(rust),
+            Item::Raw(lines) => self.raw_lines(lines),
+            Item::MacroRules(name, rules) => {
+                self.w(&format!("macro_rules! {name} "));
+                match rules {
+                    MacroRules::Block(lines) => {
+                        self.w("{\n");
+                        self.raw_lines(lines);
+                        self.w("}\n");
+                    }
+                    // Rust ends a rule set in parentheses or brackets with `;`.
+                    MacroRules::Tree(open, body) => {
+                        let close = match open {
+                            '(' => ");",
+                            '[' => "];",
+                            _ => "}",
+                        };
+                        self.w(&format!("{open}{body}{close}\n"));
+                    }
+                }
+            }
+            Item::Macro(path, args) => self.macro_item(path, args),
             Item::Inner(a) => {
                 self.w(a.rust);
                 self.w("\n");
@@ -557,6 +591,8 @@ impl Printer {
                 Member::Fn(f) => self.func(f),
                 // An impl of its own, which `op_impl` writes.
                 Member::Op(_) => continue,
+                Member::Raw(lines) => self.raw_lines(lines),
+                Member::Macro(path, args) => self.macro_item(path, args),
                 Member::Const { public, name, ty, value } => {
                     self.public(*public);
                     self.w(&format!("const {name}: "));
@@ -1365,6 +1401,17 @@ impl Printer {
                     self.script_main = script_main;
                     self.w(" ");
                 }
+                // Where the block's value is used, a last `()` makes the
+                // Rust before it a statement (spec 7): an expression at the
+                // end of the lines takes a `;`, which is no statement at all
+                // after a `;` or an item. It goes on a line of its own, after
+                // any comment.
+                Stmt::Raw(lines) => {
+                    self.raw_lines(lines);
+                    if value {
+                        self.w("; ");
+                    }
+                }
             }
         }
         if let Some(tail) = tail {
@@ -1375,8 +1422,26 @@ impl Printer {
 
     /// An expression in a place of its own: a statement, a block's value,
     /// a body. `value` says whether its value is used, which matters to the
-    /// blocks inside it.
+    /// blocks inside it. A macro called with braces at the start of a
+    /// statement is a statement of its own to Rust, unless `.` or `?`
+    /// follows it, so the expression goes in parentheses when more of it
+    /// follows.
     fn value(&mut self, e: &Expr, value: bool) {
+        let start = self.out.len();
+        let outer = (self.stmt_start.replace(start), self.braced_end.take());
+        self.value_in(e, value);
+        if let Some(end) = self.braced_end.take() {
+            let rest = &self.out[end..];
+            let goes_on = rest.starts_with('?') || (rest.starts_with('.') && !rest.starts_with(".."));
+            if !rest.is_empty() && !goes_on {
+                self.out.insert(start, '(');
+                self.out.push(')');
+            }
+        }
+        (self.stmt_start, self.braced_end) = outer;
+    }
+
+    fn value_in(&mut self, e: &Expr, value: bool) {
         match e {
             Expr::If(c, then, els) => self.if_else(c, then, els.as_ref(), value),
             // Used as a statement, its branches are statements: spec 7.
@@ -1597,6 +1662,57 @@ impl Printer {
         }
     }
 
+    /// Raw Rust, passed through (spec 10).
+    fn raw_lines(&mut self, lines: Raw) {
+        for line in lines {
+            self.w(raw_rust(line));
+            self.w("\n");
+        }
+    }
+
+    /// A macro call: its path with `::`, its `!` and what follows it
+    /// (spec 9). Its arguments are Rust, its tokens as they are.
+    fn macro_call(&mut self, path: &[String], args: &MacroArgs) {
+        let at_start = self.stmt_start == Some(self.out.len());
+        self.w(&format!("{}!", path.join("::")));
+        match args {
+            MacroArgs::List { brackets, args, comma } => {
+                self.w(if *brackets { "[" } else { "(" });
+                self.args(args);
+                if *comma {
+                    self.w(",");
+                }
+                self.w(if *brackets { "]" } else { ")" });
+            }
+            MacroArgs::Repeat(x, n) => {
+                self.w("[");
+                self.sub(x);
+                self.w("; ");
+                self.sub(n);
+                self.w("]");
+            }
+            MacroArgs::Braces(tokens) => self.w(&format!(" {{ {tokens} }}")),
+            MacroArgs::Block(lines) => {
+                self.w(" {\n");
+                self.raw_lines(lines);
+                self.w("}");
+            }
+        }
+        if at_start && matches!(args, MacroArgs::Braces(_) | MacroArgs::Block(_)) {
+            self.braced_end = Some(self.out.len());
+        }
+    }
+
+    /// A macro call where an item is: Rust ends one in parentheses or
+    /// brackets with `;`.
+    fn macro_item(&mut self, path: &[String], args: &MacroArgs) {
+        self.macro_call(path, args);
+        if matches!(args, MacroArgs::List { .. } | MacroArgs::Repeat(..)) {
+            self.w(";");
+        }
+        self.w("\n");
+    }
+
     fn args(&mut self, args: &[Expr]) {
         for (i, a) in args.iter().enumerate() {
             if i > 0 {
@@ -1748,6 +1864,7 @@ impl Printer {
                 self.args(args);
                 self.w(")");
             }
+            Expr::Macro(path, args) => self.macro_call(path, args),
             Expr::Method { recv, name, args_ty, args } => {
                 self.receiver(recv);
                 self.w(&format!(".{}", ident(name)));

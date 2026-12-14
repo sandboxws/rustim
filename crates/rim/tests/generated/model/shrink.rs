@@ -81,7 +81,13 @@ impl Edit {
                 Item::Alias(a) => unused(&a.name),
                 Item::Mod(m) => unused(&m.name),
                 Item::Extern(b) => b.items.iter().all(|d| unused(&d.name)),
-                Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } | Item::Test(_) => true,
+                Item::Use(_)
+                | Item::Inner(_)
+                | Item::ExternCrate { .. }
+                | Item::Test(_)
+                | Item::Raw(_)
+                | Item::MacroRules(..)
+                | Item::Macro(..) => true,
             };
             if removable {
                 let mut smaller = f.clone();
@@ -165,7 +171,13 @@ impl Edit {
                 Item::Mod(m) => self.mod_items(&mut m.items),
                 Item::Extern(b) => self.extern_block(b),
                 Item::Test(t) => self.test_def(t),
-                Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } | Item::Fixed { .. } => {}
+                Item::Macro(_, args) => self.macro_args(args),
+                Item::Use(_)
+                | Item::Inner(_)
+                | Item::ExternCrate { .. }
+                | Item::Fixed { .. }
+                | Item::Raw(_)
+                | Item::MacroRules(..) => {}
             }
             if self.made {
                 return;
@@ -418,6 +430,8 @@ impl Edit {
         match m {
             Member::Fn(f) => self.func(f),
             Member::Op(f) => self.func_in(f, true),
+            Member::Raw(_) => {}
+            Member::Macro(_, args) => self.macro_args(args),
             Member::Const { ty, value, .. } => {
                 self.ty(ty);
                 if let Some(e) = value {
@@ -563,7 +577,7 @@ impl Edit {
                 }
             }
             Stmt::Discard(e) => options.push(Stmt::Expr(e.clone())),
-            Stmt::Expr(_) | Stmt::Unit | Stmt::Item(_) => {}
+            Stmt::Expr(_) | Stmt::Unit | Stmt::Item(_) | Stmt::Raw(_) => {}
         }
         if let Some(t) = self.pick(options) {
             *s = t;
@@ -588,7 +602,26 @@ impl Edit {
                     self.func(f);
                 }
             }
-            Stmt::Unit => {}
+            Stmt::Unit | Stmt::Raw(_) => {}
+        }
+    }
+
+    /// The arguments of a macro: fewer of them, or each smaller.
+    fn macro_args(&mut self, args: &mut MacroArgs) {
+        match args {
+            MacroArgs::List { args, comma, .. } => {
+                if let Some(fewer) = self.pick(Self::smaller(args, 0)) {
+                    *comma &= !fewer.is_empty();
+                    *args = fewer;
+                    return;
+                }
+                args.iter_mut().for_each(|a| self.expr(a));
+            }
+            MacroArgs::Repeat(x, n) => {
+                self.expr(x);
+                self.expr(n);
+            }
+            MacroArgs::Braces(_) | MacroArgs::Block(_) => {}
         }
     }
 
@@ -617,6 +650,7 @@ impl Edit {
             | Expr::TupleField(x, _)
             | Expr::Shorthand(x)
             | Expr::Trailing { call: x, .. } => self.expr(x),
+            Expr::Macro(_, args) => self.macro_args(args),
             Expr::Cast(x, t) => {
                 self.expr(x);
                 self.ty(t);
@@ -1049,6 +1083,12 @@ fn replacements(e: &Expr) -> Vec<Expr> {
                 out.push(Expr::Method { recv: recv.clone(), name: name.clone(), args_ty: Vec::new(), args: args.clone() });
             }
         }
+        Expr::Macro(_, MacroArgs::List { args, .. }) => out.extend(args.iter().cloned()),
+        Expr::Macro(_, MacroArgs::Repeat(x, n)) => {
+            out.push((**x).clone());
+            out.push((**n).clone());
+        }
+        Expr::Macro(..) => {}
         Expr::Trailing { call, bare } => {
             out.push((**call).clone());
             if *bare {
@@ -1468,7 +1508,13 @@ fn without_attrs(item: &Item) -> Option<Item> {
         Item::Impl(i) => &mut i.attrs,
         Item::Type(t) => &mut t.docs,
         Item::Test(t) => &mut t.attrs,
-        Item::Extern(_) | Item::ExternCrate { .. } | Item::Inner(_) | Item::Fixed { .. } => return None,
+        Item::Extern(_)
+        | Item::ExternCrate { .. }
+        | Item::Inner(_)
+        | Item::Fixed { .. }
+        | Item::Raw(_)
+        | Item::MacroRules(..)
+        | Item::Macro(..) => return None,
     };
     if attrs.is_empty() {
         return None;
@@ -1537,7 +1583,11 @@ pub fn valid(file: &File) -> bool {
     if let Some(stmts) = &file.script {
         let stmts: Vec<Stmt> = stmts.iter().filter(|s| !matches!(s, Stmt::Item(_))).cloned().collect();
         let inner_among = file.script.iter().flatten().any(|s| matches!(s, Stmt::Item(i) if matches!(**i, Item::Inner(_))));
-        if stmts.is_empty() || inner_among {
+        // At the top of a program a macro call is a statement, and a `rust`
+        // block an item.
+        let macro_item = all.iter().any(|i| matches!(i, Item::Macro(..)));
+        let raw_stmt = stmts.iter().any(|s| matches!(s, Stmt::Raw(_)));
+        if stmts.is_empty() || inner_among || macro_item || raw_stmt {
             return false;
         }
         v.lifetimes.clear();
@@ -1656,7 +1706,8 @@ impl Validator {
                 v.block(&t.body);
                 v.scopes.pop();
             }
-            Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } | Item::Fixed { .. } => {}
+            Item::Macro(_, args) => v.macro_args(args),
+            Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } | Item::Fixed { .. } | Item::Raw(_) | Item::MacroRules(..) => {}
         }
     }
 
@@ -1899,6 +1950,8 @@ impl Validator {
     fn member(&mut self, m: &Member) {
         match m {
             Member::Fn(f) => self.func(f),
+            Member::Raw(_) => {}
+            Member::Macro(_, args) => self.macro_args(args),
             Member::Op(f) => {
                 if op_impl(f).is_none() {
                     self.ok = false;
@@ -2028,6 +2081,10 @@ impl Validator {
         if b.stmts.iter().all(inner) || (!fn_body && b.stmts.iter().any(inner)) {
             self.ok = false;
         }
+        // A `rust` block holds statements, none of them the block's value.
+        if matches!(b.stmts.last(), Some(Stmt::Raw(_))) {
+            self.ok = false;
+        }
         self.leading_inner(b.stmts.iter().map(inner));
         self.scopes.push(Vec::new());
         // A function a block imports takes a builtin's name in all of it.
@@ -2055,7 +2112,7 @@ impl Validator {
                     self.single(pat);
                 }
                 Stmt::Expr(e) | Stmt::Discard(e) => self.tail(e),
-                Stmt::Unit => {}
+                Stmt::Unit | Stmt::Raw(_) => {}
                 // An item in a block sees none of the locals, loops and
                 // lifetimes around it, only the items of the block.
                 Stmt::Item(item) => {
@@ -2306,6 +2363,7 @@ impl Validator {
                 self.scopes.pop();
             }
             Expr::Return(Some(v)) if block_form(v) => self.tail(v),
+            Expr::Macro(_, MacroArgs::Block(_)) => {}
             // The call, with something in the closure's place, and then the
             // closure, whose block ends the line.
             Expr::Trailing { call, .. } if block_form(e) => {
@@ -2332,6 +2390,25 @@ impl Validator {
     }
 
     /// An expression in the middle of a line.
+    /// The arguments of a macro: Rustim expressions in the middle of a
+    /// line, or raw tokens. A last comma follows an argument. `mid` refuses
+    /// an indented block in the middle of a line.
+    fn macro_args(&mut self, args: &MacroArgs) {
+        match args {
+            MacroArgs::List { args, comma, .. } => {
+                if *comma && args.is_empty() {
+                    self.ok = false;
+                }
+                self.arguments(args);
+            }
+            MacroArgs::Repeat(x, n) => {
+                self.mid(x);
+                self.mid(n);
+            }
+            MacroArgs::Braces(_) | MacroArgs::Block(_) => {}
+        }
+    }
+
     fn mid(&mut self, e: &Expr) {
         if block_form(e) {
             self.ok = false;
@@ -2399,6 +2476,7 @@ impl Validator {
                     self.builtin_argument(a);
                 }
             }
+            Expr::Macro(_, args) => self.macro_args(args),
             // A closure with a block was refused above, as a block form.
             Expr::Trailing { call, .. } => match trailing_closure(call) {
                 Some(_) => self.mid(call),
