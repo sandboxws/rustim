@@ -55,7 +55,7 @@ generated n="100000" seed="0":
     RIM_GENERATED={{ n }} RIM_GENERATED_SEED={{ seed }} cargo test --release -p rustim-cli --test generated -- --nocapture generated_programs
     RIM_GENERATED={{ n }} RIM_GENERATED_SEED={{ seed }} cargo test --release -p tree-sitter-rustim -- --nocapture generated_programs
 
-# The crates of tests/corpus/crates.tsv through `rim import`, downloaded to target/corpus/crates/ first; target/corpus/report.md says what stays Rust and why. `RIM_CORPUS=serde,syn` takes only those; they run on half the cores, or on `RIM_CORPUS_THREADS` threads.
+# The crates of tests/corpus/crates.tsv through `rim import`, downloaded to target/corpus/crates/ first; target/corpus/report.md says what stays Rust and why. Then those with a lock in tests/corpus/locks/ run their own tests as Rust and as Rustim. `RIM_CORPUS=serde,syn` takes only those; imports run on half the cores, or on `RIM_CORPUS_THREADS` threads.
 [group('dev')]
 corpus:
     #!/usr/bin/env bash
@@ -74,7 +74,7 @@ corpus:
         fi
         tar -xzf "$file" -C "$dir"
     done
-    cargo test --release -p rustim-cli --test corpus -- --ignored --nocapture
+    cargo test --release -p rustim-cli --test corpus -- --ignored --nocapture --test-threads=1
 
 # The playground: its compiler built for WebAssembly, and its tests.
 [group('dev')]

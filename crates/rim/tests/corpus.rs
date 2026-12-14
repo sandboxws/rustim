@@ -21,6 +21,11 @@
 //! importer's to-do list. A file that breaks a property is written to
 //! `target/corpus/cases/<crate>/`.
 //!
+//! The crates that `tests/corpus/locks/` holds a lock for ship their own
+//! tests: built from that lock, as Rust with `cargo test` and imported as
+//! Rustim with `rim test`, each test binary must pass the same tests. This
+//! needs their dependencies, which cargo downloads.
+//!
 //! `RIM_CORPUS=serde,syn` runs only those crates, and `RIM_CORPUS_THREADS`
 //! sets how many are imported at once (half the cores by default).
 
@@ -36,7 +41,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -129,29 +134,11 @@ fn import(krate: &Crate, scratch: &Path) -> Outcome {
         src.display()
     );
     let out = scratch.join(&krate.name);
-    let (stdout_file, stderr_file) = (scratch.join(format!("{}.out", krate.name)), scratch.join(format!("{}.err", krate.name)));
     let started = Instant::now();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rim"))
-        .args(["import", path_str(&src), "--out", path_str(&out)])
-        .env("NO_COLOR", "1")
-        .stdout(fs::File::create(&stdout_file).expect("a file for the output"))
-        .stderr(fs::File::create(&stderr_file).expect("a file for the errors"))
-        .spawn()
-        .expect("rim runs");
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("rim is running") {
-            break Some(status);
-        }
-        if started.elapsed() > limit() {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    let mut rim = Command::new(env!("CARGO_BIN_EXE_rim"));
+    rim.args(["import", path_str(&src), "--out", path_str(&out)]);
+    let (status, stdout, stderr) = run(rim, &scratch.join(format!("{}.log", krate.name)));
     let time = started.elapsed();
-    let stdout = fs::read_to_string(&stdout_file).unwrap_or_default();
-    let stderr = fs::read_to_string(&stderr_file).unwrap_or_default();
     let mut outcome = Outcome {
         name: krate.name.clone(),
         version: krate.version.clone(),
@@ -209,6 +196,46 @@ fn import(krate: &Crate, scratch: &Path) -> Outcome {
         }
     }
     outcome
+}
+
+/// Run a command for at most `limit()`, with its output in files next to
+/// `log`: no pipe fills up while it runs. No status when it took too long.
+fn run(mut command: Command, log: &Path) -> (Option<ExitStatus>, String, String) {
+    let (out_file, err_file) = (log.with_extension("out"), log.with_extension("err"));
+    let started = Instant::now();
+    let mut child = command
+        .env("NO_COLOR", "1")
+        .stdout(fs::File::create(&out_file).expect("a file for the output"))
+        .stderr(fs::File::create(&err_file).expect("a file for the errors"))
+        .spawn()
+        .expect("the command runs");
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the command is running") {
+            break Some(status);
+        }
+        if started.elapsed() > limit() {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    (status, fs::read_to_string(&out_file).unwrap_or_default(), fs::read_to_string(&err_file).unwrap_or_default())
+}
+
+/// A copy of `from` at `to`, but for what a build left there.
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("a directory for the copy");
+    for entry in fs::read_dir(from).expect("the crate's files").flatten() {
+        let (path, dest) = (entry.path(), to.join(entry.file_name()));
+        if path.is_dir() {
+            if entry.file_name() != "target" {
+                copy_tree(&path, &dest);
+            }
+        } else {
+            fs::copy(&path, &dest).expect("a copy of a file of the crate");
+        }
+    }
 }
 
 /// The `.rim` files under `dir`.
@@ -497,5 +524,82 @@ fn the_most_downloaded_crates_import_as_the_same_programs() {
             changes.join("\n  ")
         ));
     }
+    assert!(problems.is_empty(), "{}", problems.join("\n\n"));
+}
+
+/// What a test run says of each test binary, in order: its `test result:`
+/// line without the time it took. `Err` with the end of the output when no
+/// binary ran.
+fn test_results(command: Command, log: &Path) -> Result<Vec<String>, String> {
+    let (status, stdout, stderr) = run(command, log);
+    let results: Vec<String> = stdout
+        .lines()
+        .chain(stderr.lines())
+        .filter_map(|l| l.strip_prefix("test result: "))
+        .map(|l| l.split("; finished").next().unwrap_or(l).to_string())
+        .collect();
+    if results.is_empty() {
+        let all = format!("{stdout}{stderr}");
+        let tail: Vec<&str> = all.lines().rev().take(15).collect();
+        let how = status.map_or("took too long".to_string(), |s| s.to_string());
+        return Err(format!("no test ran ({how}):\n{}", tail.into_iter().rev().collect::<Vec<_>>().join("\n")));
+    }
+    Ok(results)
+}
+
+#[test]
+#[ignore = "needs the crates that `just corpus` downloads, and their dependencies"]
+fn the_crates_with_a_lock_pass_their_own_tests_as_rustim() {
+    let locks = root().join("tests/corpus/locks");
+    let scratch = std::env::temp_dir().join(format!("rim-corpus-tests-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    fs::create_dir_all(&scratch).expect("a scratch directory");
+    let mut problems = Vec::new();
+    for krate in crates() {
+        let lock = locks.join(format!("{}.lock", krate.name));
+        if !lock.is_file() {
+            continue;
+        }
+        let src = root().join("target/corpus/crates").join(format!("{}-{}", krate.name, krate.version));
+        assert!(src.join("Cargo.toml").is_file(), "{} is not there: `just corpus` downloads it", src.display());
+        let (rust, rim) = (scratch.join(format!("{}-rs", krate.name)), scratch.join(format!("{}-rim", krate.name)));
+        let started = Instant::now();
+        copy_tree(&src, &rust);
+        fs::copy(&lock, rust.join("Cargo.lock")).expect("the lock");
+        let mut cargo = Command::new("cargo");
+        cargo.args(["test", "--locked", "--no-fail-fast"]).current_dir(&rust);
+        let as_rust = test_results(cargo, &scratch.join(format!("{}-rs-test.log", krate.name)));
+        let mut import = Command::new(env!("CARGO_BIN_EXE_rim"));
+        import.args(["import", path_str(&src), "--out", path_str(&rim)]);
+        let (status, _, stderr) = run(import, &scratch.join(format!("{}-import.log", krate.name)));
+        assert!(status.is_some_and(|s| s.success()), "{} did not import: {stderr}", krate.name);
+        fs::copy(&lock, rim.join("Cargo.lock")).expect("the lock");
+        let mut rim_test = Command::new(env!("CARGO_BIN_EXE_rim"));
+        rim_test.args(["test", "--locked", "--no-fail-fast"]).current_dir(&rim);
+        let as_rim = test_results(rim_test, &scratch.join(format!("{}-rim-test.log", krate.name)));
+        let tests = |r: &Result<Vec<String>, String>| r.as_ref().map_or(0, |lines| {
+            lines.iter().filter_map(|l| l.split(" passed").next()?.rsplit(' ').next()?.parse::<usize>().ok()).sum()
+        });
+        eprintln!(
+            "{} {}: {} tests pass as Rust, {} as Rustim ({:.0}s)",
+            krate.name,
+            krate.version,
+            tests(&as_rust),
+            tests(&as_rim),
+            started.elapsed().as_secs_f64()
+        );
+        match (as_rust, as_rim) {
+            (Ok(a), Ok(b)) if a == b => {}
+            (Ok(a), Ok(b)) => problems.push(format!(
+                "{}: the test binaries say, as Rust:\n    {}\n  and as Rustim:\n    {}",
+                krate.name,
+                a.join("\n    "),
+                b.join("\n    ")
+            )),
+            (Err(why), _) => problems.push(format!("{}, as Rust: {why}", krate.name)),
+            (_, Err(why)) => problems.push(format!("{}, as Rustim: {why}", krate.name)),
+        }
+    }
+    let _ = fs::remove_dir_all(&scratch);
     assert!(problems.is_empty(), "{}", problems.join("\n\n"));
 }
