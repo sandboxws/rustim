@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 19 | 19 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 43 | 43 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 25 | 25 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 26 | 26 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 26 | 24 | 2 |
-| **All** | **177** | **173** | **4** |
+| **All** | **178** | **174** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1428,6 +1428,26 @@ range (E0586). The end is now read after `..=` whatever follows, and its
 absence is an error; the tree-sitter grammar gives a range pattern with
 `..=` its end too. Test: `tests/generated/R25.rim`, and two errors in
 `golden.rs`.
+
+### R26. A comprehension's clauses reach into the brackets inside them
+
+- [x] fixed: *Keep a comprehension's clauses out of the brackets inside it*
+
+*(Found in the fifth round, by hand, while the model was taught where a clause ends, 2026-12-13.)*
+
+```
+vec(x for x in xs if below(x, ..if strict then 10 else 20))   // expected `)`, found `if`
+vec(row[0] for row in rows if row[..if all then row.len() else 1].iter().all(...))
+```
+
+Spec 7 makes `for` and `if` after a complete expression the next clause
+in a comprehension's own brackets. The parser knew it was in a clause
+from a flag that only the first item in parentheses and the first
+argument of a call cleared. In a call's later arguments, a tuple's later
+items, an index, an array, a struct literal and `matches(...)`, the flag
+stayed set, so `..`, `return` and `break` stopped before an `if` that
+was their operand, and the program was refused. Every bracket now clears
+the flag for what it holds. Test: `tests/generated/R26.rim`.
 
 ## B: robustness
 

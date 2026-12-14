@@ -245,6 +245,18 @@ impl Parser {
         Ok(Expr { kind, span: whole })
     }
 
+    /// Parse what stands inside brackets that are not a comprehension's
+    /// own: its clauses do not reach in there, so `for` and `if` are no
+    /// clauses: `vec(x for x in xs if f(1, ..if a then 2 else 3))`.
+    fn bracketed<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        let clause = std::mem::replace(&mut self.in_clause, false);
+        let element = std::mem::replace(&mut self.in_element, false);
+        let result = f(self);
+        self.in_clause = clause;
+        self.in_element = element;
+        result
+    }
+
     /// Whether a comprehension's next clause starts here, after a complete
     /// expression: `for` after its element, `for` or `if` after a clause
     /// (spec 7).
@@ -485,14 +497,13 @@ impl Parser {
                     let mut args = Vec::new();
                     let mut semi = false;
                     let outer_header = std::mem::replace(&mut self.in_header, false);
-                    let outer = std::mem::replace(&mut self.in_clause, false);
+                    let outer = (std::mem::replace(&mut self.in_clause, false), std::mem::replace(&mut self.in_element, false));
                     let arg_start = self.span();
                     let moves = self.eat_comprehension_move();
                     if moves || !self.at(")") {
-                        let outer_element = std::mem::replace(&mut self.in_element, true);
+                        self.in_element = true;
                         let first = self.call_arg();
-                        self.in_element = outer_element;
-                        self.in_clause = outer;
+                        self.in_element = false;
                         let first = first?;
                         if self.at_kw("for") && matches!(first.kind, ExprKind::DotClosure(_)) {
                             return Err(Diag::new(
@@ -526,7 +537,6 @@ impl Parser {
                             }
                         }
                     }
-                    self.in_clause = outer;
                     while !self.at(")") {
                         args.push(self.call_arg()?);
                         if self.eat(";") {
@@ -538,6 +548,7 @@ impl Parser {
                         }
                     }
                     self.expect(")")?;
+                    (self.in_clause, self.in_element) = outer;
                     self.in_header = outer_header;
                     e = self.mk(ExprKind::Call { callee: Box::new(e), args, semi }, start);
                 }
@@ -547,7 +558,7 @@ impl Parser {
                         continue;
                     }
                     self.bump();
-                    let index = self.expr()?;
+                    let index = self.bracketed(|p| p.expr())?;
                     self.expect("]")?;
                     e = self.mk(ExprKind::Index { base: Box::new(e), index: Box::new(index) }, start);
                 }
@@ -627,6 +638,10 @@ impl Parser {
     }
 
     fn struct_literal(&mut self, path: Expr, start: Span) -> PResult<Expr> {
+        self.bracketed(|p| p.struct_literal_fields(path, start))
+    }
+
+    fn struct_literal_fields(&mut self, path: Expr, start: Span) -> PResult<Expr> {
         self.expect("{")?;
         let mut fields = Vec::new();
         let mut base = None;
@@ -816,15 +831,14 @@ impl Parser {
                 if self.eat(")") {
                     return Ok(self.mk(ExprKind::Tuple(Vec::new()), start));
                 }
-                let outer = std::mem::replace(&mut self.in_clause, false);
                 let outer_header = std::mem::replace(&mut self.in_header, false);
-                let moves = self.eat_comprehension_move();
-                let outer_element = std::mem::replace(&mut self.in_element, true);
-                let first = self.expr();
-                self.in_element = outer_element;
-                self.in_clause = outer;
-                let first = first?;
-                let rest = self.paren_rest(first, moves, start);
+                let rest = self.bracketed(|p| {
+                    let moves = p.eat_comprehension_move();
+                    p.in_element = true;
+                    let first = p.expr();
+                    p.in_element = false;
+                    p.paren_rest(first?, moves, start)
+                });
                 self.in_header = outer_header;
                 rest
             }
@@ -833,21 +847,23 @@ impl Parser {
                 if self.eat("]") {
                     return Ok(self.mk(ExprKind::Array(Vec::new()), start));
                 }
-                let first = self.expr()?;
-                if self.eat(";") {
-                    let len = self.expr()?;
-                    self.expect("]")?;
-                    return Ok(self.mk(ExprKind::ArrayRepeat(Box::new(first), Box::new(len)), start));
-                }
-                let mut items = vec![first];
-                while self.eat(",") {
-                    if self.at("]") {
-                        break;
+                self.bracketed(|p| {
+                    let first = p.expr()?;
+                    if p.eat(";") {
+                        let len = p.expr()?;
+                        p.expect("]")?;
+                        return Ok(p.mk(ExprKind::ArrayRepeat(Box::new(first), Box::new(len)), start));
                     }
-                    items.push(self.expr()?);
-                }
-                self.expect("]")?;
-                Ok(self.mk(ExprKind::Array(items), start))
+                    let mut items = vec![first];
+                    while p.eat(",") {
+                        if p.at("]") {
+                            break;
+                        }
+                        items.push(p.expr()?);
+                    }
+                    p.expect("]")?;
+                    Ok(p.mk(ExprKind::Array(items), start))
+                })
             }
             // `outer: loop` used as a value, as in `let found = outer: loop`.
             Tok::Ident(label)
@@ -1061,13 +1077,15 @@ impl Parser {
             "matches" if self.at_n(1, "(") => {
                 self.bump();
                 self.bump();
-                let expr = self.expr()?;
-                self.expect(",")?;
-                let pat = self.pattern()?;
-                let guard = if self.eat_kw("if") { Some(Box::new(self.expr()?)) } else { None };
-                self.eat(",");
-                self.expect(")")?;
-                Ok(self.mk(ExprKind::Matches { expr: Box::new(expr), pat, guard }, start))
+                self.bracketed(|p| {
+                    let expr = p.expr()?;
+                    p.expect(",")?;
+                    let pat = p.pattern()?;
+                    let guard = if p.eat_kw("if") { Some(Box::new(p.expr()?)) } else { None };
+                    p.eat(",");
+                    p.expect(")")?;
+                    Ok(p.mk(ExprKind::Matches { expr: Box::new(expr), pat, guard }, start))
+                })
             }
             _ if self.at_n(1, "=>") => self.closure(String::new()),
             "self" | "Self" | "crate" | "super" => {
