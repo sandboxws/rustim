@@ -218,8 +218,9 @@ impl Parser {
 
     /// Whether an expression follows `..`. In a comprehension clause, `for`
     /// and `if` start the next clause instead: `(x for x in 1.. if odd(x))`.
+    /// Nor does `|>` start one: `x.. |> f` is `f(x..)`.
     fn range_has_end(&self) -> bool {
-        self.can_start_expr() && !(self.in_clause && (self.at_kw("for") || self.at_kw("if")))
+        self.can_start_expr() && !self.at("|>") && !(self.in_clause && (self.at_kw("for") || self.at_kw("if")))
     }
 
     /// Whether a comprehension starts with `move`, which would otherwise

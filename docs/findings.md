@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 38 | 38 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 18 | 18 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 19 | 19 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 22 | 20 | 2 |
-| **All** | **159** | **155** | **4** |
+| **All** | **160** | **156** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1176,6 +1176,21 @@ not one of those keywords: a test was read as an item only when it began
 its line, so one with an attribute or a doc comment above it was read as a
 statement. Now `test` followed by a string begins an item, in a program
 and in a block, where it is the error of S18.
+
+### R19. A range with no end is refused before `|>`
+
+- [x] fixed: *Let a range with no end stand before a pipe*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+fn f(x: i32) -> i32 = x.. |> first    // expected an expression, found `|>`
+```
+
+`|>` binds looser than every other operator, ranges included, so
+`x.. |> first` is `first(x..)`. After `..` the compiler read an end
+whenever the next token could start an expression, and took `|>` for one.
+Now `|>` ends the range, also when it starts the next line.
 
 ## B: robustness
 
