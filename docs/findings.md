@@ -24,10 +24,10 @@ order of importance.
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
-| [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 9 | 9 | 0 |
+| [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 32 | 30 | 2 |
-| **All** | **194** | **190** | **4** |
+| **All** | **195** | **191** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2272,7 +2272,19 @@ E0583's note, "import it with `use crate::...` instead", is respelled
 "`use crate....`", which reads as four dots. The `...` there stands for the
 rest of the path.
 
-#### P9. `&&Result<A, B>` becomes `&&A ! B`
+##### P10. `&'a &&T` becomes `&a andT`
+
+- [x] fixed: *Read two ampersands after a lifetime as references in respelled types*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+The respeller writes `&&` as `and` after an operand, and it took a
+lifetime for one: `&'a &&T` became `&a andT`, and `&'a &&mut T` became
+`&a andmut T`, which is no Rustim. A lifetime or a label ends no operand,
+so after one `&&` is two references, and `||` and `!` are not operators
+either.
+
+## P9. `&&Result<A, B>` becomes `&&A ! B`
 
 - [x] fixed: *Keep the parentheses of a respelled Option or Result after two ampersands*
 

@@ -305,7 +305,8 @@ fn std_prefix(seq: &[Tok], i: usize, module: &str, name: &str) -> bool {
 fn is_operand(tok: Option<&Tok>) -> bool {
     match tok {
         Some(Ident(name)) => !matches!(name.as_str(), "return" | "move" | "in" | "if" | "match" | "else" | "mut" | "while" | "let"),
-        Some(Lit(_) | Group(..) | Lifetime(_)) => true,
+        // A lifetime ends no operand: after one, `&&` is two references.
+        Some(Lit(_) | Group(..)) => true,
         Some(Punct(p)) => p == "?",
         _ => false,
     }
@@ -869,6 +870,8 @@ mod tests {
             ("&Result<A, B>", "&(A ! B)"),
             ("&&Result<A, B>", "&&(A ! B)"),
             ("&&Option<u8>", "&&(u8?)"),
+            ("&'a &&T", "&a &&T"),
+            ("&'a &&mut T", "&a &&mut T"),
             ("Vec<Result<A, B>>", "Vec[A ! B]"),
             ("Option<Box<dyn Fn(u8) -> u8 + Send + 'static>>", "Box[dyn Fn(u8) -> u8 + Send + static]?"),
             ("Option<impl Iterator<Item = u8> + 'a>", "(impl Iterator[Item = u8] + a)?"),
