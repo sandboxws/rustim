@@ -87,7 +87,8 @@ let ready = total > 3
 
 A line that starts with `*`, `-` or `&` never continues the previous line,
 because those are also prefix operators. To split at such an operator, put it
-at the end of the first line.
+at the end of the first line. What a line starts with is its first code,
+after any comments: `/* all */ .count()` starts with `.`.
 
 ### Blocks inside brackets
 

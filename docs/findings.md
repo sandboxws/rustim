@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 24 | 24 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 52 | 52 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 36 | 36 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 37 | 37 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 45 | 44 | 1 |
-| **All** | **227** | **224** | **3** |
+| **All** | **228** | **225** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -1969,6 +1969,29 @@ goes on as far as it can. A head that cannot be read with the literal is
 now read again with each `{}` of its line as the block, until one ends the
 head with no arms under it (`expr.rs` around line 1225). Test:
 `tests/generated/R36.rim`.
+
+### R37. A continuation line that starts with a block comment is refused
+
+- [x] fixed: *Read what a line starts with after the comments at its start*
+
+*(Found in the fifth round, while tree-sitter was given the generated programs, 2026-12-14.)*
+
+```
+fn count(xs: Vec[i32]) -> usize
+  xs.iter()
+    /* all */ .count()
+```
+
+A line that starts with `.`, `and`, `or`, `where` or `|>` continues the line
+above (spec 2). The lexer looked at the first characters of the line,
+comments included, so this line started with `/*`, and being deeper than
+the statement, it was read as a block that nothing opened: RIM0002,
+"unexpected indentation". Tree-sitter, whose scanner skips the comments
+first, read it as one statement. The lexer now looks past the block
+comments that start a line (`lexer.rs` around line 782), and spec 2 says
+that what a line starts with is its first code, after any comments. The
+generated programs now put a comment at the start of a continuation line
+now and then. Test: `tests/generated/R37.rim`.
 
 ## B: robustness
 

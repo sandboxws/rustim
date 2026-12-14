@@ -433,6 +433,22 @@ fn block_comment_end(b: &[u8], p: usize) -> Option<usize> {
     None
 }
 
+/// Where the code of a line starts in `b`, the line from its first
+/// character on: after the block comments that start it, and the spaces
+/// after them. A comment that the line does not close is code here.
+fn code_after_comments(b: &[u8]) -> usize {
+    let mut p = 0;
+    while b[p..].starts_with(b"/*")
+        && let Some(end) = block_comment_end(b, p)
+    {
+        p = end;
+        while matches!(b.get(p), Some(b' ' | b'\t')) {
+            p += 1;
+        }
+    }
+    p
+}
+
 /// The comments that are all there is in `text`, the rest of a line, and
 /// where each starts and ends in it. `None` when it has code, or a block
 /// comment that the line does not close.
@@ -761,6 +777,11 @@ impl<'a> Lexer<'a> {
     }
 
     fn layout(&mut self, indent: usize, rest: &str, at: usize) -> Result<(), Diag> {
+        // The comments before the code of the line are none of it:
+        // `/* all */ .count()` starts with `.` (spec 2).
+        let skipped = code_after_comments(rest.as_bytes());
+        let rest = &rest[skipped..];
+        let at_code = at + skipped;
         match *self.ctx.last().unwrap() {
             Ctx::Bracket { opener, .. } => {
                 let closure = matches!(self.last_tok(), Some(Tok::Punct("=>")));
@@ -802,7 +823,7 @@ impl<'a> Lexer<'a> {
                         } else {
                             "the line above is unfinished, but this line is outside its block"
                         };
-                        return Err(Diag::new(message, Span::new(at, at + end.max(1))).with_help(
+                        return Err(Diag::new(message, Span::new(at_code, at_code + end.max(1))).with_help(
                             "to continue the whole expression, wrap it in parentheses or name it with `let` first",
                         ));
                     }

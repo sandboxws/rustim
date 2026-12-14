@@ -514,6 +514,13 @@ impl Printer {
         }
         self.eol();
         self.indent(indent + 4);
+        // Now and then a comment starts the line, which goes on all the
+        // same: `/* k3 */ .len()` starts with `.` (spec 2).
+        if self.chance(40 + what, 5) {
+            let c = self.comment(false);
+            self.raw(&c);
+            self.raw(" ");
+        }
         true
     }
 
