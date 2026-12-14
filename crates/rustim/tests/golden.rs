@@ -576,6 +576,9 @@ fn comprehensions_say_what_is_not_allowed() {
         ("let v = (x.await for x in xs)", "`.await` cannot be used in a lazy comprehension"),
         ("let v = (if x > 1 then return else x for x in xs)", "`return` cannot be used in a lazy comprehension"),
         ("let v = (x for x in xs for y in ys)", "a lazy comprehension has one `for`"),
+        // An eager form in a lazy one is part of its closure.
+        ("let v = (vec(x.checked_add(y)? for x in xs) for y in ys)", "`?` cannot be used in a lazy comprehension"),
+        ("let v = (vec(if x > y then return else x for x in xs) for y in ys)", "`return` cannot be used in a lazy comprehension"),
         ("let v = vec(if x > 2 then break else x for x in xs)", "`break` cannot be used in a comprehension"),
         ("let v = vec(if x > 2 then continue else x for x in xs)", "`continue` cannot be used in a comprehension"),
         ("let v = g(x for x in xs, 2)", "the only argument of its call"),

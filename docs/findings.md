@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 43 | 43 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 44 | 44 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 26 | 26 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 26 | 24 | 2 |
-| **All** | **179** | **175** | **4** |
+| **All** | **180** | **176** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1064,6 +1064,24 @@ over `0..` with `{ 3 }` for its body, and with `..=` the range has no end
 (E0586). The eager form is a block in Rust, so where it began the end of
 a range in a head, the head broke. It now goes in parentheses there, as
 at the start of a statement (C40). Test: `tests/generated/C43.rim`.
+
+### C44. `?` and `return` in `vec(... for ...)` inside a lazy comprehension are left to rustc
+
+- [x] fixed: *Refuse ? and return in vec(... for ...) inside a lazy comprehension*
+
+*(Found in the fifth round, by hand, while the model was taught where a clause ends, 2026-12-13.)*
+
+```
+let v = (vec(x.checked_add(y)? for x in xs) for y in ys)    // rustc: E0277
+```
+
+The eager form is a loop, where `?` and `return` belong to the enclosing
+function. In a lazy comprehension, though, it runs in the lazy form's
+closure, and spec 7 says it is part of it (E25). `rim` cleared what it
+knew of the lazy form when it wrote the eager one, so `?` and `return`
+there were taken and left to rustc, which refused them in the closure. It
+now keeps that, and refuses them as in the lazy form itself. Test:
+`comprehensions_say_what_is_not_allowed` in `golden.rs`.
 
 ## R: valid Rustim, rejected
 

@@ -1476,9 +1476,10 @@ impl Emitter {
             self.w("(");
         }
         let out = self.fresh("out");
-        let lazy = std::mem::take(&mut self.in_lazy);
-        // The first iterable runs where the comprehension stands (spec 7),
-        // and what follows it runs in a loop that is not the author's.
+        // In a lazy comprehension it is part of the closure, where `?` and
+        // `return` stay refused (spec 7). The first iterable runs where the
+        // comprehension stands, and what follows it in a loop that is not
+        // the author's.
         let mut outside = None;
         self.w("{");
         self.indent += 1;
@@ -1553,7 +1554,6 @@ impl Emitter {
         if wrap {
             self.w(")");
         }
-        self.in_lazy = lazy;
         if let Some((hidden, targets)) = outside {
             self.in_hidden_loop = hidden;
             self.inner_targets = targets;
