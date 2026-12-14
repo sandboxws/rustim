@@ -1030,7 +1030,9 @@ impl Wrapper
 ## 10. Raw Rust
 
 A `rust` block passes its contents to the output unchanged. It works at the
-top level, among the members of an `impl`, and inside function bodies.
+top level, among the members of a type, an `impl` or a `trait`, and inside
+function bodies. Among a type's members it goes to the type's `impl`, as
+they do.
 
 ```
 rust

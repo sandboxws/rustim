@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 33 | 31 | 2 |
-| **All** | **200** | **196** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 34 | 32 | 2 |
+| **All** | **201** | **197** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -3049,3 +3049,24 @@ of a string, and all of a line's spaces when it has fewer, so that the
 string here is `"p\n  q\nr"` wherever the block stands. The spec now says
 so, and where the edge is: where the least indented line outside a string
 starts.
+
+### E34. The spec leaves out `rust` blocks among the members of a type or a trait
+
+- [x] fixed: *Say that a rust block may stand among the members of a type or a trait*
+
+*(Found in the fifth round, while the model was taught raw Rust, 2026-12-13.)*
+
+```
+struct Handle
+  fd: i32
+
+  rust
+    fn raw_fd(&self) -> i32 { self.fd }
+```
+
+Spec 10 said that a `rust` block works at the top level, among the
+members of an `impl` and in function bodies. Appendix A lets one stand
+among the members of a type too, where a `type_member` may be an `item`,
+and in a trait, whose body is a `block`; `rim` takes it in both, and
+writes the block of a type in the type's `impl`, with its other members.
+The spec now says so.
