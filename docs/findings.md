@@ -967,7 +967,8 @@ of it.
 
 ### C40. `vec(... for ...)` at the start of a statement or a match arm is a statement of its own in Rust
 
-- [x] fixed: *Put vec(... for ...) in parentheses where Rust would take it for a statement*
+- [x] fixed: *Put vec(... for ...) in parentheses where Rust would take it for a statement*,
+  and *... at the start of a closure's block too*
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 
@@ -981,8 +982,10 @@ match arm Rust takes a block for all of it. `{ ... } == ys` was a block,
 then `== ys`, which does not parse; `{ ... }[0]` a block, then the array
 `[0]`; `{ ... } - 1` a block, then `-1`; and `{ ... } || 1` a block, then
 a closure. Only a method call after it, `{ ... }.len()`, came out right.
-It now goes in parentheses there, unless it is all of the statement.
-Test: `tests/generated/C40.rim`.
+It now goes in parentheses there, unless it is all of the statement. The
+block that a closure with a return type is given, `|| -> i32 { ... }`, is
+such a place too, which the first fix missed. Test:
+`tests/generated/C40.rim`.
 
 ### C41. A keyword in the braces of a format string stays in the string, as a name
 

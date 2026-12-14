@@ -38,9 +38,9 @@ struct Emitter {
     /// Set inside a lazy comprehension, which is a closure: `?`, `.await`
     /// and `return` there would not mean what they say.
     in_lazy: bool,
-    /// Where the expression of a statement or of a match arm starts, when
-    /// it is more than `vec(... for ...)`: a block written there would be
-    /// the whole statement or arm to Rust.
+    /// Where an expression starts that Rust reads as a statement, or as a
+    /// match arm, when it is more than `vec(... for ...)`: a block written
+    /// there would be all of it to Rust. Set by `at_block_start`.
     block_start: Option<usize>,
     /// Set in the statements of a single-file program, outside closures,
     /// async blocks and items: a bare `return` there leaves `main`, which
@@ -1549,6 +1549,12 @@ impl Emitter {
         self.in_hidden_loop = hidden;
     }
 
+    /// Say that `e` is written next where Rust reads a statement or a match
+    /// arm: at the start of a block, or after `=>`.
+    fn at_block_start(&mut self, e: &Expr) {
+        self.block_start = (!self.eager(e)).then_some(self.out.len());
+    }
+
     /// Whether an expression is `vec(... for ...)`, whose Rust is a block.
     fn eager(&self, e: &Expr) -> bool {
         let ExprKind::Call { callee, args, .. } = &e.kind else { return false };
@@ -1984,6 +1990,7 @@ impl Emitter {
             self.expr(e, Ctx::Value);
         } else {
             self.w("{ ");
+            self.at_block_start(e);
             self.expr(e, Ctx::Value);
             self.w(" }");
         }
@@ -2518,7 +2525,7 @@ impl Emitter {
                 self.scopes.declare_pattern(pat);
             }
             StmtKind::Expr(e) => {
-                self.block_start = (!self.eager(e)).then_some(self.out.len());
+                self.at_block_start(e);
                 if tail_value {
                     self.expr(e, Ctx::Value);
                 } else {
@@ -2987,12 +2994,12 @@ impl Emitter {
                         ExprKind::Block { prefix: "", block } => self.block(block, ctx),
                         _ if ctx == Ctx::Unit && !block_like(&arm.body) => {
                             self.w("{ ");
-                            self.block_start = (!self.eager(&arm.body)).then_some(self.out.len());
+                            self.at_block_start(&arm.body);
                             self.expr(&arm.body, Ctx::Unit);
                             self.w("; }");
                         }
                         _ => {
-                            self.block_start = (!self.eager(&arm.body)).then_some(self.out.len());
+                            self.at_block_start(&arm.body);
                             self.expr(&arm.body, ctx);
                             self.w(",");
                         }
@@ -3091,6 +3098,7 @@ impl Emitter {
                 // A body that is no block is part of a condition the closure
                 // stands in: `if || (Point { x: 1 }) == p`.
                 if needs_block {
+                    self.at_block_start(body);
                     self.no_cond(|s| s.expr(body, Ctx::Value));
                 } else {
                     self.expr(body, Ctx::Value);
