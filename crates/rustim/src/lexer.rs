@@ -408,6 +408,31 @@ fn block_comment_end(b: &[u8], p: usize) -> Option<usize> {
     None
 }
 
+/// The comments that are all there is in `text`, the rest of a line, and
+/// where each starts and ends in it. `None` when it has code, or a block
+/// comment that the line does not close.
+fn only_comments(text: &str) -> Option<Vec<(usize, usize)>> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut p = 0;
+    while p < b.len() {
+        match b[p] {
+            c if c.is_ascii_whitespace() => p += 1,
+            b'/' if b.get(p + 1) == Some(&b'/') => {
+                out.push((p, text.trim_end().len()));
+                break;
+            }
+            b'/' if b.get(p + 1) == Some(&b'*') => {
+                let end = block_comment_end(b, p)?;
+                out.push((p, end));
+                p = end;
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
 /// Where the string with a prefix at `p` ends: `f"..."`, `b"..."`,
 /// `c"..."`, `r"..."`, `r#"..."#`, `br"..."` or `cr"..."`. `None` when no
 /// such string starts there.
@@ -617,20 +642,17 @@ impl<'a> Lexer<'a> {
             self.pos = p;
             self.line_indent = indent;
             self.layout(indent, rest, p)?;
-            // `rust`, maybe with a comment after it, opens a raw block of the
+            // `rust`, maybe with comments after it, opens a raw block of the
             // lines deeper than it. With no such lines it is the name `rust`.
-            let line = self.src[p..eol].trim_end();
-            let comment = line.strip_prefix("rust").and_then(|after| {
-                let text = after.trim_start_matches(' ');
-                (text.len() < after.len() && text.starts_with("//")).then(|| p + 4 + (after.len() - text.len()))
-            });
-            if line == "rust" || comment.is_some() {
+            let comments =
+                self.src[p..eol].strip_prefix("rust").filter(|after| !after.starts_with(is_ident_char)).and_then(only_comments);
+            if let Some(comments) = comments {
                 let (text, next) = self.capture_indented(eol, indent);
                 if !text.is_empty() {
                     self.raw_blocks.push(((eol + 1).min(self.src.len()), next));
                     self.push(Tok::RawRust(text), p, p + 4);
-                    if let Some(at) = comment {
-                        self.comment(at, eol);
+                    for (start, end) in comments {
+                        self.comment(p + 4 + start, p + 4 + end);
                     }
                     self.pos = next;
                     continue;
@@ -1415,15 +1437,14 @@ impl<'a> Lexer<'a> {
                 self.pos = end;
                 return Ok(true);
             }
-            let comment = tail.trim_start().starts_with("//").then(|| name_end + (tail.len() - tail.trim_start().len()));
-            if !name.is_empty() && (tail.trim().is_empty() || comment.is_some()) {
+            if let Some(comments) = only_comments(tail).filter(|_| !name.is_empty()) {
                 let (text, next) = self.capture_indented(eol, self.line_indent);
                 if !text.is_empty() {
                     self.raw_blocks.push(((eol + 1).min(self.src.len()), next));
                     self.push(Tok::MacroBang, start, start + 1);
                     self.push(Tok::RawGroup(format!("{name} {{\n{text}\n}}")), start + 1 + gap, next);
-                    if let Some(at) = comment {
-                        self.comment(at, eol);
+                    for (from, to) in comments {
+                        self.comment(name_end + from, name_end + to);
                     }
                     self.pos = next.saturating_sub(1).max(eol);
                     if self.b.get(self.pos) != Some(&b'\n') {
@@ -1433,16 +1454,15 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
-        let rest_is_empty = trimmed.trim().is_empty() || trimmed.starts_with("//");
-        if rest_is_empty {
+        if let Some(comments) = only_comments(after) {
             let (text, next) = self.capture_indented(eol, self.line_indent);
             if !text.is_empty() {
                 self.raw_blocks.push(((eol + 1).min(self.src.len()), next));
                 self.push(Tok::MacroBang, start, start + 1);
                 self.push(Tok::RawGroup(format!("{{\n{text}\n}}")), start + 1, next);
                 // A comment after the `!` is kept, as anywhere else.
-                if trimmed.starts_with("//") {
-                    self.comment(start + 1 + gap, eol);
+                for (from, to) in comments {
+                    self.comment(start + 1 + from, start + 1 + to);
                 }
                 // Leave the position at the end of the captured text so the main
                 // loop sees the newline and handles layout for the next line.

@@ -1,0 +1,15 @@
+// R32: a block comment may follow `rust`, the `!` of a macro whose body is
+// an indented block, or the name in `macro_rules!`, as a line comment may:
+// the block was not taken as raw Rust there.
+macro_rules! square /* the rules */
+  ($x:expr) => { $x * $x };
+
+fn four() -> i32
+  rust /* in Rust */  // twice
+    let two = 2;
+  square!(2)
+
+fn checked(n: i32) -> i32
+  log.debug! /* noisy */
+    "n = {}", n
+  n

@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 51 | 51 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 31 | 31 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 32 | 32 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 34 | 32 | 2 |
-| **All** | **202** | **198** | **4** |
+| **All** | **203** | **199** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1746,6 +1746,27 @@ comments, so a `}` in one closed the braces: "unclosed delimiter", or
 "unterminated block comment" for `{x /* } */}`. A comment there is now
 read whole, and a `:` in it starts no format spec. Test:
 `tests/generated/R31.rim`.
+
+### R32. A block comment after `rust` or a macro's `!` loses the block
+
+- [x] fixed: *Read a block comment after rust and after a macro's !*
+
+*(Found in the fifth round, while the model was taught comments, 2026-12-14.)*
+
+```
+fn four() -> i32
+  rust /* in Rust */
+    let two = 2;
+  2 * 2
+```
+
+A comment may stand between any two tokens (A.1), and so before the end
+of the line that opens a `rust` block, a macro body written as an indented
+block, or `macro_rules!` with its rules below. A line comment there was
+read, and a block comment was not: the lines below were taken for Rustim,
+which gave "expected an item" or "unexpected indentation". Any comments
+that close on the line may now follow, of either kind. Test:
+`tests/generated/R32.rim`.
 
 ## B: robustness
 
