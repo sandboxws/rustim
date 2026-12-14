@@ -1477,7 +1477,9 @@ impl Emitter {
         }
         let out = self.fresh("out");
         let lazy = std::mem::take(&mut self.in_lazy);
-        let hidden = std::mem::replace(&mut self.in_hidden_loop, true);
+        // The first iterable runs where the comprehension stands (spec 7),
+        // and what follows it runs in a loop that is not the author's.
+        let mut outside = None;
         self.w("{");
         self.indent += 1;
         self.nl();
@@ -1488,6 +1490,7 @@ impl Emitter {
                 let name = self.fresh("iter");
                 self.w(&format!("let {name} = IntoIterator::into_iter("));
                 self.no_cond(|s| s.expr(iter, Ctx::Value));
+                outside = Some(self.enter_hidden_loop());
                 self.w(");");
                 self.nl();
                 self.w(&format!("let mut {out} = Vec::with_capacity({name}.size_hint().0);"));
@@ -1511,6 +1514,9 @@ impl Emitter {
                     match &sized {
                         Some(name) => self.w(name),
                         None => self.cond(iter),
+                    }
+                    if outside.is_none() {
+                        outside = Some(self.enter_hidden_loop());
                     }
                     self.scopes.declare_pattern(pat);
                     i += 1;
@@ -1548,7 +1554,18 @@ impl Emitter {
             self.w(")");
         }
         self.in_lazy = lazy;
-        self.in_hidden_loop = hidden;
+        if let Some((hidden, targets)) = outside {
+            self.in_hidden_loop = hidden;
+            self.inner_targets = targets;
+        }
+    }
+
+    /// From here on the code runs in the loop of `vec(... for ...)`, which
+    /// `break` and `continue` without a label would leave: it is not the
+    /// author's. The loops around it are reached by their labels only.
+    /// Returns what to restore after it.
+    fn enter_hidden_loop(&mut self) -> (bool, Vec<(Option<String>, bool)>) {
+        (std::mem::replace(&mut self.in_hidden_loop, true), std::mem::take(&mut self.inner_targets))
     }
 
     /// Say that `e` is written next where Rust reads a statement or a match

@@ -585,6 +585,27 @@ fn comprehensions_say_what_is_not_allowed() {
         assert!(msg.contains(want), "{line}: {msg}");
         assert_eq!(line_no, 2, "{line}");
     }
+    // In a loop of the author's too: the loop a `break` would leave is the
+    // comprehension's. The first iterable runs before it, where the loop
+    // is theirs.
+    let in_loop = |line: &str| format!("fn f(rows: Vec[Vec[u8]], ok: bool)\n  for xs in rows\n    {line}\n");
+    for (line, want) in [
+        ("let v = vec(if x > 2 then break else x for x in xs)", "`break` cannot be used in a comprehension"),
+        ("let v = vec(x for x in xs if x > 2 or continue)", "`continue` cannot be used in a comprehension"),
+        ("let v = vec(x for x in xs for y in if ok then xs.clone() else break)", "`break` cannot be used in a comprehension"),
+    ] {
+        let (msg, line_no, _) = error(&in_loop(line));
+        assert!(msg.contains(want), "{line}: {msg}");
+        assert_eq!(line_no, 3, "{line}");
+    }
+    for line in [
+        "let v = vec(x for x in if ok then xs else break)",
+        "let v = vec(x for x in if ok then xs else continue if x > 2)",
+        "let v = vec(if x > 2 then break outer else x for x in xs)",
+    ] {
+        let program = in_loop(line).replace("  for xs in rows", "  outer: for xs in rows");
+        rustim::compile(&program).unwrap_or_else(|d| panic!("{line}: {}", d.message));
+    }
     // What a loop allows, the eager form allows.
     for line in [
         "let v = vec(x.checked_add(1)? for x in xs)",

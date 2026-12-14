@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 19 | 19 | 0 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 43 | 43 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 26 | 26 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 26 | 24 | 2 |
-| **All** | **178** | **174** | **4** |
+| **All** | **179** | **175** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -348,6 +348,27 @@ node of both, so `vec` with a lazy comprehension in parentheses built the
 Rust compiled and gave another answer. The node now records whether the
 comprehension has parentheses of its own, and only a bare one is the
 eager form. Test: `tests/generated/S19.rim`.
+
+### S20. `break` without a label in `vec(... for ...)` inside a loop leaves the comprehension's loop
+
+- [x] fixed: *Refuse break and continue without a label in vec(... for ...) inside a loop*
+
+*(Found in the fifth round, by hand, while the model was taught where a clause ends, 2026-12-13.)*
+
+```
+for xs in rows
+  let ys = vec(if x > 1 then break else x for x in xs)    // leaves the hidden loop
+```
+
+Spec 7: `break` and `continue` without a label work in neither form of a
+comprehension, since the loop is not the author's to leave. `rim` refused
+them only outside loops. Inside one, it took the `break` for the loop
+around the comprehension and wrote it as it was, in the loop of the eager
+form, which it then left: the `Vec` came out short, and the author's loop
+went on. They are now refused there too, except in the first iterable,
+which runs where the comprehension stands (E25). A label still reaches a
+loop of the author's. Test: `comprehensions_say_what_is_not_allowed` in
+`golden.rs`.
 
 ## C: valid Rustim, Rust that does not compile
 
