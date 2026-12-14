@@ -723,6 +723,20 @@ impl Emitter {
         self.segments.push(Segment { start, end: self.out.len(), span });
     }
 
+    /// Put text into what is written, at `at`, and move what the source
+    /// map says is after it.
+    fn insert(&mut self, at: usize, text: &str) {
+        self.out.insert_str(at, text);
+        for s in &mut self.segments {
+            if s.start >= at {
+                s.start += text.len();
+            }
+            if s.end >= at {
+                s.end += text.len();
+            }
+        }
+    }
+
     /// Write raw Rust, indenting each line to the current level. A line that
     /// begins inside a string literal is copied as is, since indenting it
     /// would change the string.
@@ -2434,11 +2448,23 @@ impl Emitter {
             let last = i == n - 1;
             let is_value = ctx == Ctx::Value
                 && ((last && !closed) || (!last && i >= first_last && matches!(&s.kind, StmtKind::Expr(e) if block_like(e))));
+            let written = self.out.len();
             self.stmt(s, is_value);
-            // What ends in a block needs its `;` here, or Rust would read
-            // it as the value: `{ unsafe { free() }; }`.
-            if closed && last && matches!(&s.kind, StmtKind::Expr(e) if block_like(e)) {
-                self.w(";");
+            if closed && last {
+                match &s.kind {
+                    // What ends in a block needs its `;` here, or Rust would
+                    // read it as the value: `{ unsafe { free() }; }`.
+                    StmtKind::Expr(e) if block_like(e) => self.w(";"),
+                    // So does a `rust` block that ends in an expression, before
+                    // any comment after it. After an item or a `;`, Rust would
+                    // warn of one `;` too many.
+                    StmtKind::Item(item) if matches!(item.kind, ItemKind::RawRust(_)) => {
+                        if let Some(end) = crate::rust_text::open_expression_end(&self.out[written..]) {
+                            self.insert(written + end, ";");
+                        }
+                    }
+                    _ => {}
+                }
             }
             self.trailing_comment(s.span.end);
         }

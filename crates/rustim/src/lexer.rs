@@ -263,7 +263,7 @@ pub(crate) fn char_literal_end(s: &str, at: usize) -> Option<usize> {
 /// Where the string at `quote`, its opening quote, ends when read plainly:
 /// a backslash escapes what follows unless the string is raw, and a raw
 /// string ends at a quote followed by its `hashes`.
-fn plain_string_end(b: &[u8], quote: usize, raw: bool, hashes: usize) -> Option<usize> {
+pub(crate) fn plain_string_end(b: &[u8], quote: usize, raw: bool, hashes: usize) -> Option<usize> {
     let mut p = quote + 1;
     while p < b.len() {
         match b[p] {

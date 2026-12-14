@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 50 | 50 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 51 | 51 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 31 | 31 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 34 | 32 | 2 |
-| **All** | **201** | **197** | **4** |
+| **All** | **202** | **198** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1218,6 +1218,29 @@ The example of spec 9 did not compile as a single-file program:
 `main`, where `nine` could not see the macro. A `macro_definition` is an
 item (A.4), and the items of a program come first in the Rust, in the
 order written; it now does too. Test: `tests/generated/scripts/C50.rim`.
+
+### C51. A `rust` block before a last `()` gave its block a value
+
+- [x] fixed: *End a rust block's last expression before a last line ()*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-14.)*
+
+```
+let unit = match flag
+  true ->
+    rust
+      unsafe { count() }
+    ()
+  false -> ()
+```
+
+A last line `()` makes everything before it a statement (spec 7), and
+nothing is written for it. A `rust` block before it was written as it is,
+so an expression at its end, `unsafe { count() }`, was the value of the
+arm in Rust, which did not compile here: one arm was `i32` and the other
+`()`. The expression now gets the `;` that makes it a statement, before any
+comment after it. A block that ends in a `;` or an item gets none, since
+Rust would warn of one `;` too many. Test: `tests/generated/C51.rim`.
 
 ## R: valid Rustim, rejected
 

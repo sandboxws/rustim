@@ -13,6 +13,7 @@ pub mod lexer;
 pub mod parser;
 pub mod resolve;
 pub mod respell;
+mod rust_text;
 pub mod sourcemap;
 mod wrap;
 pub mod span;
