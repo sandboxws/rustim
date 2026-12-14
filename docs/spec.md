@@ -916,6 +916,13 @@ A struct literal at the head of `if`, `while`, `match` or `for` is wrapped in
 parentheses for you, wherever it stands there: in the body of a closure,
 after `not`, or in the value of a `return` or `break` too.
 
+After a path, `{}` is a struct literal in a head too, except where it ends
+the head of a `match` and no arms follow: there it is the `match`'s own
+block, with no arms. `match never {}` matches on `never`, and `match Marker
+{}` with arms under it on a `Marker {}`. The head goes on as far as it can,
+so `match never {} + 1` reads `never {} + 1` as the head: write
+`(match never {}) + 1`.
+
 ## 8. Patterns
 
 Patterns are Rust's, with `.` in paths:

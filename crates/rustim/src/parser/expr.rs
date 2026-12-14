@@ -1175,6 +1175,29 @@ impl Parser {
         Ok(self.mk(ExprKind::If { cond: Box::new(cond), then, else_ }, start))
     }
 
+    /// The `{` of each `{}` after the first token of a `match` head at
+    /// `from`, outside brackets, up to the end of the line or a bracket the
+    /// head did not open.
+    fn empty_braces(&self, from: usize) -> Vec<usize> {
+        let mut found = Vec::new();
+        let mut depth = 0usize;
+        let mut i = from;
+        while let Some(t) = self.toks.get(i) {
+            match &t.tok {
+                Tok::Punct("{") if depth == 0 && i > from && matches!(self.toks.get(i + 1).map(|t| &t.tok), Some(Tok::Punct("}"))) => {
+                    found.push(i);
+                    i += 1;
+                }
+                Tok::Punct("(" | "[" | "{") => depth += 1,
+                Tok::Punct(")" | "]" | "}") if depth > 0 => depth -= 1,
+                Tok::Punct(")" | "]" | "}") | Tok::Newline | Tok::Indent | Tok::Dedent | Tok::Eof => break,
+                _ => {}
+            }
+            i += 1;
+        }
+        found
+    }
+
     fn match_expr(&mut self) -> PResult<Expr> {
         let start = self.span();
         self.expect_kw("match")?;
@@ -1197,6 +1220,29 @@ impl Parser {
             self.pos = head;
             scrutinee = self.range().and_then(|e| self.pipes(e, scrutinee_start));
             self.empty_match_at = outer_empty;
+        } else if scrutinee.is_err() {
+            // A head that cannot be read with it as a struct literal, as in
+            // `match x |> f {}`, is read again with each `{}` of its line as
+            // the block, until one ends the head with no arms after it.
+            let failed_at = self.pos;
+            for at in self.empty_braces(head) {
+                let outer_empty = self.empty_match_at.replace(at);
+                self.pos = head;
+                let again = self.range().and_then(|e| self.pipes(e, scrutinee_start));
+                self.empty_match_at = outer_empty;
+                let arms = match self.toks.get(at + 2).map(|t| &t.tok) {
+                    Some(Tok::Indent) => true,
+                    Some(Tok::Newline) => matches!(self.toks.get(at + 3).map(|t| &t.tok), Some(Tok::Indent)),
+                    _ => false,
+                };
+                if again.is_ok() && self.pos == at && !arms {
+                    scrutinee = again;
+                    break;
+                }
+            }
+            if scrutinee.is_err() {
+                self.pos = failed_at;
+            }
         }
         self.in_header = outer_header;
         let scrutinee = scrutinee?;

@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 21 | 21 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 51 | 51 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 35 | 35 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 36 | 36 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 35 | 33 | 2 |
-| **All** | **212** | **208** | **4** |
+| **All** | **213** | **209** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1853,6 +1853,31 @@ only comments, a block comment over several lines included, is now no line
 of code (`lexer.rs` around line 680), and spec 2 says so. Test:
 `a_line_of_only_block_comments_is_ignored_too` in
 `crates/rustim/src/lexer.rs`.
+
+### R36. `match x |> f {}` is refused
+
+- [x] fixed: *Read the {} that ends a match head as its block after a pipe too*
+
+*(Found in the fifth round, while the model was taught `match` with no arms, 2026-12-14.)*
+
+```
+pub fn into_ok(r: Result[i32, Never]) -> i32
+  match r
+    Ok(n) -> n
+    Err(e) -> match e |> absurd {}
+```
+
+"the right side of `|>` is a function name or a call of one". After a path,
+`{}` is a struct literal, in the head of a `match` too, and `rim` took a
+`{}` that ends the head, with no arms after it, for the `match`'s own block
+only when the head could be read with the literal in it, as in `match never
+{}`. Here the literal was `absurd {}`, which no pipe can call. The spec said
+nothing of this `{}`. It now says that a `{}` that ends the head of a
+`match`, with no arms after it, is the `match`'s block, and that the head
+goes on as far as it can. A head that cannot be read with the literal is
+now read again with each `{}` of its line as the block, until one ends the
+head with no arms under it (`expr.rs` around line 1225). Test:
+`tests/generated/R36.rim`.
 
 ## B: robustness
 
