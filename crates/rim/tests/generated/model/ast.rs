@@ -6,6 +6,24 @@
 #[derive(Clone, Debug)]
 pub struct File {
     pub items: Vec<Item>,
+    /// A single-file program's statements (spec 12), in the order written,
+    /// with any items among them: the statements are the body of `main`.
+    pub script: Option<Vec<Stmt>>,
+}
+
+impl File {
+    /// The items of the file, those among a program's statements too, in
+    /// the order written.
+    pub fn all_items(&self) -> Vec<Item> {
+        let mut items = self.items.clone();
+        if let Some(stmts) = &self.script {
+            items.extend(stmts.iter().filter_map(|s| match s {
+                Stmt::Item(i) => Some((**i).clone()),
+                _ => None,
+            }));
+        }
+        items
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -191,8 +191,8 @@ pub struct Printed {
 }
 
 pub fn file(f: &File) -> Printed {
-    let types = f
-        .items
+    let all = f.all_items();
+    let types = all
         .iter()
         .filter_map(|item| match item {
             Item::Type(t) => Some(t.name.clone()),
@@ -201,13 +201,22 @@ pub fn file(f: &File) -> Printed {
         })
         .collect();
     let mut values = Vec::new();
-    declared_values(&f.items, &mut values);
+    declared_values(&all, &mut values);
     let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, types, values };
     for (i, item) in f.items.iter().enumerate() {
         if i > 0 {
             p.w("\n");
         }
         p.item(item);
+    }
+    // A single-file program's statements, with items among them.
+    if let Some(stmts) = &f.script {
+        if !f.items.is_empty() {
+            p.w("\n");
+        }
+        for s in stmts {
+            p.stmt(s, 0);
+        }
     }
     Printed { text: p.out, names: p.names }
 }

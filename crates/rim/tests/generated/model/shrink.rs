@@ -70,7 +70,7 @@ impl Edit {
             let unused = |name: &str| {
                 let others: Vec<Item> =
                     f.items.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, item)| item.clone()).collect();
-                !mentions(&super::rim::file(&File { items: others }).text, name)
+                !mentions(&super::rim::file(&File { items: others, script: f.script.clone() }).text, name)
             };
             let removable = match &f.items[i] {
                 Item::Fn(_) | Item::Impl(_) => true,
@@ -108,7 +108,7 @@ impl Edit {
         }
         // An item of a module, at any depth, on the same terms.
         for (items, taken) in mod_removals(&f.items) {
-            let smaller = File { items };
+            let smaller = File { items, script: f.script.clone() };
             let unused = |name: &str| !mentions(&super::rim::file(&smaller).text, name);
             let removable = match &taken {
                 Item::Value(v) => v.name == "_" || unused(&v.name),
@@ -120,9 +120,30 @@ impl Edit {
                 options.push(smaller);
             }
         }
+        // A single-file program: an item among its statements goes back up
+        // with the others, where it is taken out only if nothing uses it;
+        // a statement is left out.
+        if let Some(stmts) = &f.script {
+            for i in 0..stmts.len() {
+                let mut smaller = f.clone();
+                let script = smaller.script.as_mut().expect("a program");
+                if let Stmt::Item(item) = script.remove(i) {
+                    smaller.items.push(*item);
+                }
+                options.push(smaller);
+            }
+        }
         if let Some(smaller) = self.pick(options) {
             *f = smaller;
             return;
+        }
+        if let Some(stmts) = &mut f.script {
+            for s in stmts.iter_mut().filter(|s| !matches!(s, Stmt::Item(_))) {
+                self.stmt(s);
+                if self.made {
+                    return;
+                }
+            }
         }
         for item in &mut f.items {
             match item {
@@ -1375,8 +1396,8 @@ fn mod_removals(items: &[Item]) -> Vec<(Vec<Item>, Item)> {
 /// `::`, every `break` and `continue` inside what it leaves, a block only
 /// where a line can end, and every lifetime declared around it.
 pub fn valid(file: &File) -> bool {
-    let types = file
-        .items
+    let all = file.all_items();
+    let types = all
         .iter()
         .filter_map(|item| match item {
             Item::Type(t) => Some(t.name.clone()),
@@ -1385,7 +1406,7 @@ pub fn valid(file: &File) -> bool {
         })
         .collect();
     let mut imports = Vec::new();
-    taken_over(&file.items, &mut imports);
+    taken_over(&all, &mut imports);
     let mut v = Validator {
         scopes: Vec::new(),
         breakables: Vec::new(),
@@ -1396,9 +1417,20 @@ pub fn valid(file: &File) -> bool {
         ok: true,
     };
     v.leading_inner(file.items.iter().map(|i| matches!(i, Item::Inner(_))));
-    for item in &file.items {
+    for item in &all {
         v.lifetimes.clear();
         v.item(item);
+    }
+    // A single-file program: some statements, and no inner attribute among
+    // them; its items are the file's, wherever they stand.
+    if let Some(stmts) = &file.script {
+        let stmts: Vec<Stmt> = stmts.iter().filter(|s| !matches!(s, Stmt::Item(_))).cloned().collect();
+        let inner_among = file.script.iter().flatten().any(|s| matches!(s, Stmt::Item(i) if matches!(**i, Item::Inner(_))));
+        if stmts.is_empty() || inner_among {
+            return false;
+        }
+        v.lifetimes.clear();
+        v.block(&Block { stmts });
     }
     v.ok
 }

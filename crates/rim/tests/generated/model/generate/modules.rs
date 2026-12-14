@@ -11,7 +11,7 @@ const TARGETS: &[(&[&str], usize)] = &[(&["m0", "f0"], 1), (&["m0", "inner", "f1
 /// Visibility that names a module: `pub(in crate.m1)`, for the first few.
 const IN_MODULE: &[&str] = &["pub(in crate.m1)", "pub(in crate.m2)", "pub(in crate.m3)"];
 
-fn path_of(segs: &[&str]) -> Vec<String> {
+pub(super) fn path_of(segs: &[&str]) -> Vec<String> {
     segs.iter().map(|s| s.to_string()).collect()
 }
 

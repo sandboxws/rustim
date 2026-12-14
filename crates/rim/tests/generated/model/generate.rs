@@ -11,6 +11,7 @@ mod attrs;
 mod externs;
 mod items;
 mod modules;
+mod scripts;
 mod tests;
 mod types;
 
@@ -177,7 +178,8 @@ pub fn file(seed: u64) -> File {
         items.push(Item::Fn(Box::new(g.func())));
     }
     g.tests(&mut items);
-    File { items }
+    let script = g.r.one_in(6).then(|| g.script(&mut items));
+    File { items, script }
 }
 
 impl Gen {

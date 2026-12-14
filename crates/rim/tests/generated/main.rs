@@ -425,7 +425,7 @@ impl<'a> Probe<'a> {
         }
         params.extend(f.params.iter().map(|p| &p.ty));
         let lets = match &f.body {
-            Body::Block(b) => lets(b),
+            Body::Block(b) => lets(&b.stmts),
             _ => Vec::new(),
         };
         Probe { generics: merged(generics, &f.generics), preds: [preds, &f.preds].concat(), params, ret: f.ret.as_ref(), lets }
@@ -436,9 +436,9 @@ impl<'a> Probe<'a> {
     }
 }
 
-/// The types that the `let`s of a block give.
-fn lets(b: &model::ast::Block) -> Vec<&model::ast::Type> {
-    b.stmts
+/// The types that the `let`s of a block, or of a program, give.
+fn lets(stmts: &[model::ast::Stmt]) -> Vec<&model::ast::Type> {
+    stmts
         .iter()
         .filter_map(|s| match s {
             model::ast::Stmt::Let { ty: Some(t), .. } => Some(t),
@@ -484,10 +484,14 @@ fn member_probes<'a>(
     out.push(Probe::new(generics.to_vec(), preds.to_vec(), types));
 }
 
-/// Every place of the file with types in it.
-fn probes(file: &model::ast::File) -> Vec<Probe<'_>> {
+/// Every place of the file with types in it: those of its items, wherever
+/// they stand, and of a program's `let`s.
+fn probes<'a>(items: &'a [model::ast::Item], script: Option<&'a [model::ast::Stmt]>) -> Vec<Probe<'a>> {
     let mut out = Vec::new();
-    item_probes(&file.items, &mut out);
+    item_probes(items, &mut out);
+    if let Some(stmts) = script {
+        out.push(Probe { lets: lets(stmts), ..Probe::new(Vec::new(), Vec::new(), Vec::new()) });
+    }
     out.retain(|p| !p.is_empty());
     out
 }
@@ -543,7 +547,7 @@ fn item_probes<'a>(items: &'a [model::ast::Item], out: &mut Vec<Probe<'a>>) {
             }
             Item::Test(t) => {
                 let mut probe = Probe::new(Vec::new(), Vec::new(), Vec::new());
-                probe.lets = lets(&t.body);
+                probe.lets = lets(&t.body.stmts);
                 out.push(probe);
             }
             Item::Use(_) | Item::Inner(_) | Item::ExternCrate { .. } | Item::Fixed { .. } => {}
@@ -564,7 +568,8 @@ fn respelled(file: &model::ast::File) -> Result<(), Failure> {
         pairs.push(format!("  {}  is  {quoted}  respelled  {back}", model::rim::ty_text(t)));
         Ok((back, quoted))
     };
-    for (k, probe) in probes(file).iter().enumerate() {
+    let items = file.all_items();
+    for (k, probe) in probes(&items, file.script.as_deref()).iter().enumerate() {
         let (rim_generics, rim_where) = model::rim::generics_text(&probe.generics, &probe.preds);
         let (rust_generics, rust_where) = model::rust::generics_text(&probe.generics, &probe.preds);
         let (mut rim_params, mut rust_params) = (Vec::new(), Vec::new());
@@ -606,7 +611,7 @@ fn check_case(case: &Case) -> Result<(), Failure> {
     if !model::shrink::valid(&case.file) {
         return Err(failure("the generator made a program it calls invalid (a bug of the model)", String::new()));
     }
-    check(&case.rim.text, &case.rust, &case.rim.names, false)?;
+    check(&case.rim.text, &case.rust, &case.rim.names, case.file.script.is_some())?;
     respelled(&case.file)
 }
 
@@ -631,7 +636,9 @@ fn report(n: u64, seed: u64, case: Case, first: Failure) -> String {
     );
     let small = Case::new(small);
     let broken = check_case(&small).err().unwrap_or(first);
-    let emitted = match quietly("", || rustim::compile(&small.rim.text)) {
+    let script = small.file.script.is_some();
+    let compile = |src: &str| if script { rustim::compile_script(src) } else { rustim::compile(src) };
+    let emitted = match quietly("", || compile(&small.rim.text)) {
         Ok(Ok(out)) => pretty(&out.rust),
         Ok(Err(d)) => format!("// {}\n", d.message),
         Err(f) => format!("// the compiler panicked: {}\n", f.detail),
@@ -642,7 +649,8 @@ fn report(n: u64, seed: u64, case: Case, first: Failure) -> String {
     let _ = fs::write(dir.join("case.rim"), &small.rim.text);
     let _ = fs::write(dir.join("model.rs"), pretty(&small.rust));
     let _ = fs::write(dir.join("emitted.rs"), &emitted);
-    let _ = fs::write(dir.join("why.txt"), format!("{}\n\n{}\n", broken.what, broken.detail));
+    let program = if script { "\n\na single-file program: keep it in tests/generated/scripts" } else { "" };
+    let _ = fs::write(dir.join("why.txt"), format!("{}\n\n{}{program}\n", broken.what, broken.detail));
     format!(
         "case {n} (seed {seed}): {}\n{}\n\nRustim:\n{}\nthe model's Rust:\n{}\nthe compiler's Rust:\n{}\n(in target/generated/case-{n})",
         broken.what,

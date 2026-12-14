@@ -15,6 +15,8 @@ const WORDS: &[&str] = &[
     // test named like one of them gets `_test`.
     "f0", "f1", "f2", "helper", "m0", "m1", "inner", "lim1", "lim2", "dbg", "todo", "swap", "io", "mem", "fmt",
     "alloc", "core", "kern", "me", "drop", "size of", "align of val", "rim tests",
+    // The `main` of a single-file program.
+    "main",
 ];
 
 /// What may come between the words, or before or after them: no letter

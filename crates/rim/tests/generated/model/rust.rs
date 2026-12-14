@@ -98,20 +98,111 @@ fn imported(tree: &UseTree, list: Option<&String>, out: &mut Vec<String>) {
 }
 
 pub fn file(f: &File) -> String {
-    let mut p = Printer { out: String::new(), in_test: false };
-    p.items(&f.items, "\n");
+    let mut p = Printer::new();
+    let items = f.all_items();
+    p.program_items = f.script.is_some();
+    p.items(&items, "\n");
+    // A single-file program (spec 12): its items first, its tests, then
+    // `main`, whose body is its statements.
+    if let Some(stmts) = &f.script {
+        let stmts: Vec<Stmt> = stmts.iter().filter(|s| !matches!(s, Stmt::Item(_))).cloned().collect();
+        let tail = (!never_ends(&stmts, &items)).then_some("Ok(()) ");
+        p.w("fn main() -> Result<(), Box<dyn std::error::Error>> ");
+        p.script_main = true;
+        p.block_then(&Block { stmts }, false, tail);
+        p.script_main = false;
+        p.w("\n");
+    }
     p.out
+}
+
+/// Whether the last of a program's statements never ends, so that no
+/// `Ok(())` follows it (spec 12). The locals are those of the statements
+/// before it.
+fn never_ends(stmts: &[Stmt], items: &[Item]) -> bool {
+    let Some((Stmt::Expr(last), before)) = stmts.split_last() else { return false };
+    let locals: Vec<String> = before
+        .iter()
+        .flat_map(|s| match s {
+            Stmt::Let { pat, .. } => pat.names(),
+            _ => Vec::new(),
+        })
+        .collect();
+    expr_never_ends(last, items, &locals)
+}
+
+/// A `return`; a call of the builtin `panic`, `todo`, `unimplemented` or
+/// `unreachable`; of `std.process.exit` or `abort`, or of `process.exit`
+/// or `abort` where the file imports `std.process` under its own name and
+/// no local is named `process`; of a function defined at the top of the
+/// file that returns `!`, with generic arguments or without; a `loop` with
+/// no `break` in it; any of them in parentheses.
+fn expr_never_ends(e: &Expr, items: &[Item], locals: &[String]) -> bool {
+    let local = |name: &str| locals.iter().any(|l| l == name);
+    match e {
+        Expr::Paren(inner) => expr_never_ends(inner, items, locals),
+        Expr::Return(_) | Expr::FormatCall(FormatMacro::Panic, _) => true,
+        Expr::Builtin(name, _) => matches!(*name, "todo" | "unimplemented" | "unreachable"),
+        Expr::Call(callee, _) => {
+            let Expr::Path(segs) = &**callee else { return false };
+            match segs.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().as_slice() {
+                ["std", "process", "exit" | "abort"] => !local("std"),
+                ["", "std", "process", "exit" | "abort"] => true,
+                ["process", "exit" | "abort"] => imports_std_process(items) && !local("process"),
+                [name] => {
+                    !local(name)
+                        && items.iter().any(|i| matches!(i, Item::Fn(f) if f.name == *name && matches!(f.ret, Some(Type::Never))))
+                }
+                _ => false,
+            }
+        }
+        // A `break` anywhere in it, also one of a loop inside it.
+        Expr::Loop { body, .. } => !format!("{body:?}").contains("Break {"),
+        _ => false,
+    }
+}
+
+/// Whether a `use` of these items brings in `std.process` as `process`.
+fn imports_std_process(items: &[Item]) -> bool {
+    fn brings(tree: &UseTree, prefix: &[String]) -> bool {
+        match tree {
+            UseTree::Name(path, rename) => {
+                let full: Vec<&str> = prefix.iter().chain(path).map(String::as_str).collect();
+                let full = full.strip_suffix(&["self"][..]).unwrap_or(&full);
+                let full = full.strip_prefix(&[""][..]).unwrap_or(full);
+                full == ["std", "process"] && rename.as_deref().is_none_or(|r| r == "process")
+            }
+            UseTree::Glob(_) => false,
+            UseTree::List(path, trees) => {
+                let prefix: Vec<String> = prefix.iter().chain(path).cloned().collect();
+                trees.iter().any(|t| brings(t, &prefix))
+            }
+        }
+    }
+    items.iter().any(|i| matches!(i, Item::Use(u) if brings(&u.tree, &[])))
 }
 
 struct Printer {
     out: String,
     /// In a test's body, which sits in `rim_tests`.
     in_test: bool,
+    /// In the statements of a single-file program, outside closures and
+    /// items: a bare `return` returns `Ok(())` from `main`.
+    script_main: bool,
+    /// About to print a single-file program's items, whose module has the
+    /// `main` written for it.
+    program_items: bool,
+}
+
+impl Printer {
+    fn new() -> Printer {
+        Printer { out: String::new(), in_test: false, script_main: false, program_items: false }
+    }
 }
 
 /// A type alone, as Rust.
 pub fn ty_text(t: &Type) -> String {
-    let mut p = Printer { out: String::new(), in_test: false };
+    let mut p = Printer::new();
     p.ty(t);
     p.out
 }
@@ -119,7 +210,7 @@ pub fn ty_text(t: &Type) -> String {
 /// The generic parameters of a function (`<'a, T: Clone>`) and its
 /// `where` clause, as Rust.
 pub fn generics_text(ps: &[GenericParam], preds: &[Pred]) -> (String, String) {
-    let mut p = Printer { out: String::new(), in_test: false };
+    let mut p = Printer::new();
     p.generics(ps);
     let generics = std::mem::take(&mut p.out);
     p.preds(preds);
@@ -178,6 +269,8 @@ impl Printer {
     /// The items of a file or a module, then its tests, in order, in a
     /// module of their own at its end (spec 6, "Tests").
     fn items(&mut self, items: &[Item], sep: &str) {
+        // Those of a program's top, not of a module in it.
+        let program = std::mem::take(&mut self.program_items);
         for item in items.iter().filter(|i| !matches!(i, Item::Test(_))) {
             self.item(item);
             self.w(sep);
@@ -194,6 +287,10 @@ impl Printer {
         }
         let mut taken = module_names(items);
         taken.extend(PRELUDE_FNS.iter().map(|f| f.to_string()));
+        // A program's `main` (spec 6).
+        if program {
+            taken.push("main".to_string());
+        }
         let mut used: Vec<String> = Vec::new();
         self.w("#[cfg(test)] mod rim_tests { #[allow(unused_imports)] use super::*; ");
         for t in tests {
@@ -1006,6 +1103,11 @@ impl Printer {
 
     /// A block: `value` says whether its value is used.
     fn block(&mut self, b: &Block, value: bool) {
+        self.block_then(b, value, None);
+    }
+
+    /// A block, with `tail` before its `}`.
+    fn block_then(&mut self, b: &Block, value: bool, tail: Option<&str>) {
         self.w("{ ");
         let n = b.stmts.len();
         for (i, s) in b.stmts.iter().enumerate() {
@@ -1048,10 +1150,15 @@ impl Printer {
                 }
                 Stmt::Unit => {}
                 Stmt::Item(item) => {
+                    let script_main = std::mem::take(&mut self.script_main);
                     self.item(item);
+                    self.script_main = script_main;
                     self.w(" ");
                 }
             }
+        }
+        if let Some(tail) = tail {
+            self.w(tail);
         }
         self.w("}");
     }
@@ -1399,7 +1506,9 @@ impl Printer {
                 self.sub(x);
                 self.w("?");
             }
+            // A `return` in a closure is the closure's.
             Expr::Closure { moves, params, ret, body } => {
+                let script_main = std::mem::take(&mut self.script_main);
                 self.closure_head(*moves, params);
                 if let Some(r) = ret {
                     self.w("-> ");
@@ -1410,8 +1519,10 @@ impl Printer {
                 } else {
                     self.sub(body);
                 }
+                self.script_main = script_main;
             }
             Expr::ClosureBlock { moves, params, ret, body } => {
+                let script_main = std::mem::take(&mut self.script_main);
                 self.closure_head(*moves, params);
                 if let Some(r) = ret {
                     self.w("-> ");
@@ -1419,6 +1530,7 @@ impl Printer {
                     self.w(" ");
                 }
                 self.block(body, true);
+                self.script_main = script_main;
             }
             Expr::If(..) | Expr::IfThen(..) | Expr::Match(..) | Expr::Do { .. } | Expr::Unsafe(_) => self.value(e, true),
             Expr::While { label, cond, body } => {
@@ -1460,9 +1572,14 @@ impl Printer {
             }
             Expr::Return(v) => {
                 self.w("return");
-                if let Some(v) = v {
-                    self.w(" ");
-                    self.sub(v);
+                match v {
+                    Some(v) => {
+                        self.w(" ");
+                        self.sub(v);
+                    }
+                    // Out of a program's `main` (spec 12).
+                    None if self.script_main => self.w(" Ok(())"),
+                    None => {}
                 }
             }
             Expr::Struct { path, fields, base } => {
