@@ -707,6 +707,20 @@ fn operator_functions_are_checked() {
 
     let (msg, _, _) = error("struct A\n  fn +(self, o: &A) -> Self = todo()\n");
     assert!(msg.contains("`Self` cannot be used"), "{msg}");
+    // In the body too, as a value or in a pattern, where Rust would read
+    // it as the reference.
+    for (src, at) in [
+        ("struct A\n  x: u8\n\n  fn +(self, o: &A) -> A = Self { x: o.x }\n", (4, 28)),
+        ("struct A\n  x: u8\n\n  fn -(self) -> A = A { x: Self.ZERO.x }\n  const ZERO: A = A { x: 0 }\n", (4, 28)),
+        ("enum K\n  A\n\n  fn not(self) -> K\n    match self\n      Self.A -> K.A\n", (6, 7)),
+    ] {
+        let (msg, line, col) = error(src);
+        assert!(msg.contains("`Self` cannot be used"), "{msg}");
+        assert_eq!((line, col), at, "{src}");
+    }
+    // Where the operator is implemented for the type, `Self` is the type.
+    assert!(rustim::compile("enum K\n  A\n\n  fn not(own self) -> K\n    match self\n      Self.A -> Self.A\n").is_ok());
+    assert!(rustim::compile("struct A\n  x: u8\n\n  fn [](self, i: usize) -> &u8 = &Self.X\n  const X: u8 = 0\n").is_ok());
 
     let (msg, _, _) = error("struct A\n  fn +=(own self, o: A)\n    todo()\n");
     assert!(msg.contains("takes `mut self`"), "{msg}");

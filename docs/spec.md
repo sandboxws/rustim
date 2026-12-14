@@ -436,8 +436,10 @@ type and the method name read off the signature:
 - In a top-level `impl Type` block, each operator function becomes an impl
   of its own, which has the attributes of the block. A `@cfg` on an
   operator function is its impl's; its other attributes stay on it.
-- In an operator that takes `self`, write the type's name instead of
-  `Self`, which there would mean the reference.
+- In an operator that takes `self` and is implemented for a reference,
+  write the type's name instead of `Self`, in the signature and in the
+  body: there `Self` would mean the reference. Indexing and `==` are
+  implemented for the type itself, where `Self` is the type.
 - `==` also gives `!=`. Ordering (`<`, `<=`, ...) is not one function:
   derive or implement `PartialOrd`.
 - An operator whose left side is another type (`2.0 * v`) is an ordinary

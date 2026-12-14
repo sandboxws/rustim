@@ -2112,7 +2112,10 @@ impl Emitter {
     }
 
     /// The path of a pattern: `Kind::A`.
-    fn pat_path(&mut self, segments: &[String]) {
+    fn pat_path(&mut self, segments: &[String], span: Span) {
+        if let Some(first) = segments.first() {
+            self.check_self(first, span);
+        }
         for (i, s) in segments.iter().enumerate() {
             if i > 0 {
                 self.w("::");
@@ -2311,15 +2314,15 @@ impl Emitter {
                     self.pat(hi);
                 }
             }
-            PatKind::Path(segments) => self.pat_path(segments),
+            PatKind::Path(segments) => self.pat_path(segments, p.span),
             PatKind::TupleStruct { path, pats } => {
-                self.pat_path(path);
+                self.pat_path(path, p.span);
                 self.w("(");
                 self.pat_list(pats);
                 self.w(")");
             }
             PatKind::Struct { path, fields, rest } => {
-                self.pat_path(path);
+                self.pat_path(path, p.span);
                 self.w(" { ");
                 for (i, (meta, name, sub)) in fields.iter().enumerate() {
                     if i > 0 {
@@ -2644,7 +2647,10 @@ impl Emitter {
                 }
                 _ => self.w(raw),
             },
-            ExprKind::Ident(name) => self.w(self.path_name(None, name)),
+            ExprKind::Ident(name) => {
+                self.check_self(name, e.span);
+                self.w(self.path_name(None, name))
+            }
             ExprKind::Field { base, name } => {
                 // `(T as Trait).name` is Rust's `<T as Trait>::name`.
                 if let ExprKind::Paren(inner) = &base.kind

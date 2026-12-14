@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 47 | 47 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 48 | 48 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 29 | 29 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 28 | 26 | 2 |
-| **All** | **188** | **184** | **4** |
+| **All** | **189** | **185** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1151,6 +1151,32 @@ and rustc refused `main` with E0308, since a loop that can end has the
 type `()`. The spec needed no change: the braces hold ordinary code.
 `rim` now counts the `break`s it writes, those in the braces too, and
 asks of the loop once it is written. Test: `tests/generated/scripts/C47.rim`.
+
+### C48. `Self` in the body of an operator on a reference reaches rustc
+
+- [x] fixed: *Refuse Self in the body of an operator on a reference, as in its signature*
+
+*(Found in the fifth round, by hand, while the model was taught operator functions, 2026-12-13.)*
+
+```
+struct V
+  x: i32
+
+  fn +(self, o: &V) -> V = Self { x: self.x + o.x }   // E0071 from rustc
+  fn not(self) -> V
+    match *self
+      Self { x } -> V { x: -x }                         // E0071 from rustc
+```
+
+An operator function that takes `self` is implemented for a reference to
+the type, `impl Add<&V> for &V`, where `Self` is the reference, so the
+spec says to write the type's name there. `rim` refused `Self` in the
+signature (RIM0011), but let it through in the body, as a value or in a
+pattern: `Self { ... }`, `Self.ZERO` and `Self.A` reached rustc, which
+refused them. `rim` now refuses them in the body too. The spec and the
+page of RIM0011 now say so, and that indexing and `==`, which are
+implemented for the type itself, may use `Self`. Test: three errors in
+`golden.rs`, and an example on the page of RIM0011.
 
 ## R: valid Rustim, rejected
 
