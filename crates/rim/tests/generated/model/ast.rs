@@ -731,6 +731,20 @@ pub enum Expr {
     /// An attribute before an element of a list or a tuple, or before an
     /// argument of a call: `@cfg(unix) a + b`. It belongs to all of it.
     Attributed(Attr, Box<Expr>),
+    /// A comprehension (spec 7): lazy, `(e for p in it if c)`, or eager,
+    /// `vec(e for p in it for q in it2)`. Its first clause is a `for`. A
+    /// lazy one that is `bare` is the only argument of a call and has no
+    /// parentheses of its own.
+    Comprehension { eager: bool, moves: bool, bare: bool, element: Box<Expr>, clauses: Vec<Clause> },
+}
+
+/// A clause of a comprehension, after its element.
+#[derive(Clone, Debug)]
+pub enum Clause {
+    /// `for p in it`.
+    For(Pat, Expr),
+    /// `if c`: a condition, a `let`, or a chain of them.
+    If(Cond),
 }
 
 /// A field of a struct literal: `x: 1`, or `x` for the local `x`.

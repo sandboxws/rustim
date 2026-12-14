@@ -57,7 +57,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
 /// and a function of the prelude, and names the translator uses for itself.
 const TRICKY: &[&str] = &[
     "then", "and", "or", "not", "do", "gen", "try", "yield", "box", "final", "macro", "priv", "own", "test", "rust",
-    "union", "safe", "raw", "m0", "helper", "it", "out", "dbg", "todo", "matches",
+    "union", "safe", "raw", "m0", "helper", "it", "out", "iter", "dbg", "todo", "matches",
 ];
 
 const INTEGERS: &[&str] =
@@ -79,6 +79,8 @@ const STRINGS: &[&str] = &[
     "c\"cstr\"",
     "\"é名😀\"",
     "\"// not a comment\"",
+    // Words the translation would take for names of its own (spec 7).
+    "\"out, out2 and iter\"",
     "\"a\\u{1F600}b\"",
 ];
 const SPECS: &[&str] = &["", "", "", "?", ">5", "<3", "^7", "#?", "x", "08.3", "+", "e"];
@@ -101,6 +103,11 @@ pub struct Gen {
     /// the body of a closure, which a `break` cannot leave.
     breakables: Vec<Option<Breakable>>,
     returns: bool,
+    /// Whether a `return` may stand here: in a body, not in a constant's
+    /// value, nor in a lazy comprehension (spec 7).
+    can_return: bool,
+    /// In a lazy comprehension, outside the closures in it: no `?` there.
+    in_lazy: bool,
     /// How many format strings the code being made is inside.
     strings: usize,
     /// The lifetimes that parameter lists around declared, innermost last.
@@ -149,6 +156,8 @@ pub fn file(seed: u64) -> File {
         scopes: Vec::new(),
         breakables: Vec::new(),
         returns: false,
+        can_return: false,
+        in_lazy: false,
         strings: 0,
         lifetimes: Vec::new(),
         ty_params: Vec::new(),
@@ -185,6 +194,20 @@ pub fn file(seed: u64) -> File {
 }
 
 impl Gen {
+    /// Code that a `return` may leave, a function's body or a closure's,
+    /// whose `?` is its own too. Gives back what to restore after it.
+    fn body(&mut self, can_return: bool) -> (bool, bool) {
+        let outer = (self.can_return, self.in_lazy);
+        self.can_return = can_return;
+        self.in_lazy = false;
+        outer
+    }
+
+    fn restore_body(&mut self, (can_return, in_lazy): (bool, bool)) {
+        self.can_return = can_return;
+        self.in_lazy = in_lazy;
+    }
+
     fn fresh(&mut self) -> String {
         self.next_name += 1;
         format!("v{}", self.next_name - 1)
@@ -259,6 +282,7 @@ impl Gen {
         }
         let ret = if self.r.one_in(3) { None } else { Some(self.sig_ty(2, true)) };
         self.returns = ret.is_some();
+        let outer_body = self.body(true);
         let body = if !body {
             Body::Decl
         } else if ret.is_some() && self.r.one_in(5) {
@@ -270,6 +294,7 @@ impl Gen {
             b.stmts.splice(0..0, inner);
             Body::Block(b)
         };
+        self.restore_body(outer_body);
         let attrs = self.attrs(Place::Fn);
         self.scopes.pop();
         self.lifetimes.truncate(outer.0);
@@ -395,6 +420,9 @@ impl Gen {
         let inner = self.breakables.iter().rev().take_while(|b| b.is_some()).flatten().collect::<Vec<_>>();
         match self.r.below(3) {
             0 => {
+                if !self.can_return {
+                    return None;
+                }
                 let value = if self.returns { Some(Box::new(self.expr(depth))) } else { None };
                 Some(Expr::Return(value))
             }
@@ -518,7 +546,9 @@ impl Gen {
                 self.scopes.push(names);
                 self.breakables.push(None);
                 let saved = std::mem::replace(&mut self.returns, ret.is_some());
+                let outer_body = self.body(true);
                 let body = self.block(depth - 1, true);
+                self.restore_body(outer_body);
                 self.returns = saved;
                 self.breakables.pop();
                 self.scopes.pop();
@@ -526,7 +556,11 @@ impl Gen {
             }
             6 => {
                 let label = if self.r.one_in(3) { Some(self.label()) } else { None };
+                // An unlabeled `break` or `continue` in the condition would
+                // be the loop's own, which Rust refuses (E0590).
+                self.breakables.push(Some(Breakable { label: None, takes_value: false, is_loop: false }));
                 let cond = self.cond(depth - 1);
+                self.breakables.pop();
                 self.scopes.push(Vec::new());
                 if let Cond::Let(parts) = &cond {
                     let names: Vec<String> = parts.iter().flat_map(|p| p.names()).collect();
@@ -766,7 +800,7 @@ impl Gen {
             return self.atom();
         }
         let d = depth - 1;
-        let weights = [12, 16, 6, 4, 4, 3, 12, 14, 5, 3, 3, 4, 4, 3, 3, 3, 3, 2, 2, 2, 3, 2, 4];
+        let weights = [12, 16, 6, 4, 4, 3, 12, 14, 5, 3, 3, 4, 4, 3, 3, 3, 3, 2, 2, 2, 3, 2, 4, 4, 1];
         match self.r.weighted(&weights) {
             0 => self.atom(),
             1 => {
@@ -810,7 +844,7 @@ impl Gen {
             }
             6 => {
                 let (f, n) = self.callee();
-                let args = self.args(n, d);
+                let args = if n == 1 && self.r.one_in(6) { vec![self.comprehension(d, true)] } else { self.args(n, d) };
                 Expr::Call(Box::new(f), args)
             }
             7 => self.method(d),
@@ -831,6 +865,8 @@ impl Gen {
                 let x = if self.r.one_in(3) { self.path(&["TABLE"], &[]) } else { self.expr(d) };
                 Expr::Index(Box::new(x), Box::new(self.expr(d)))
             }
+            // A lazy comprehension runs later, in a closure: no `?` there.
+            10 if self.in_lazy => self.expr(d),
             10 => Expr::Try(Box::new(self.expr(d))),
             11 => self.closure(d),
             12 => {
@@ -882,12 +918,61 @@ impl Gen {
             19 => Expr::Paren(Box::new(self.expr(d))),
             20 => self.literal_receiver(),
             21 => self.builtin(d),
-            _ => {
+            22 => {
                 let value = self.expr(d);
                 let target = self.pipe_target(d);
                 Expr::Pipe(Box::new(value), Box::new(target))
             }
+            23 => self.comprehension(d, false),
+            // A jump in the middle of a line, where one may go.
+            _ => self.jump(d).unwrap_or_else(|| self.atom()),
         }
+    }
+
+    /// A comprehension (spec 7): lazy, in parentheses or, if `bare`, as the
+    /// only argument of a call; or eager, where `vec` is the builtin. The
+    /// first iterable is evaluated where it stands, and the rest inside:
+    /// in a closure for the lazy form, in loops for the eager one, which
+    /// no `break` or `continue` without a label may leave.
+    fn comprehension(&mut self, d: usize, bare: bool) -> Expr {
+        let eager = !bare && !self.taken("vec") && self.r.one_in(2);
+        let moves = self.r.one_in(5);
+        let first = self.expr(d);
+        let (pat, names) = self.irrefutable_pat(1);
+        self.scopes.push(names);
+        let lazy = !eager;
+        self.breakables.push(if lazy { None } else { Some(Breakable { label: None, takes_value: false, is_loop: false }) });
+        let outer = (self.can_return, self.in_lazy);
+        if lazy {
+            self.can_return = false;
+            self.in_lazy = true;
+        }
+        let mut clauses = vec![Clause::For(pat, first)];
+        let fors = if lazy { 1 } else { self.r.weighted(&[6, 3, 1]) + 1 };
+        for i in 0..fors {
+            if i > 0 {
+                let iter = self.expr(d);
+                let (pat, names) = self.irrefutable_pat(1);
+                for n in &names {
+                    self.bind(n);
+                }
+                clauses.push(Clause::For(pat, iter));
+            }
+            for _ in 0..self.r.weighted(&[5, 3, 1]) {
+                let cond = self.cond(d);
+                if let Cond::Let(parts) = &cond {
+                    for n in parts.iter().flat_map(|p| p.names()) {
+                        self.bind(&n);
+                    }
+                }
+                clauses.push(Clause::If(cond));
+            }
+        }
+        let element = self.expr(d);
+        self.restore_body(outer);
+        self.breakables.pop();
+        self.scopes.pop();
+        Expr::Comprehension { eager, moves, bare, element: Box::new(element), clauses }
     }
 
     /// The right side of `|>` (spec 7): a function by its path or in a
@@ -931,6 +1016,8 @@ impl Gen {
             }
         }
         let tries = self.r.weighted(&[8, 2, 1]);
+        // No `?` in a lazy comprehension.
+        let tries = if self.in_lazy { 0 } else { tries };
         PipeTarget { func, args, tries }
     }
 
@@ -1016,7 +1103,7 @@ impl Gen {
             20 => ("or", vec![], 1, false),
             _ => ("not", vec![], 0, false),
         };
-        let mut args = self.args(n, d);
+        let mut args = if n == 1 && self.r.one_in(6) { vec![self.comprehension(d, true)] } else { self.args(n, d) };
         if closure {
             args.push(self.closure(d));
         }
@@ -1046,7 +1133,9 @@ impl Gen {
         self.scopes.push(names);
         self.breakables.push(None);
         let saved = std::mem::replace(&mut self.returns, ret.is_some());
+        let outer_body = self.body(true);
         let body = self.expr(d);
+        self.restore_body(outer_body);
         self.returns = saved;
         self.breakables.pop();
         self.scopes.pop();

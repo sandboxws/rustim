@@ -206,7 +206,7 @@ pub fn file(f: &File) -> Printed {
         .collect();
     let mut values = Vec::new();
     declared_values(&all, &mut values);
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, types, values };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, clauses: Vec::new(), types, values };
     for (i, item) in f.items.iter().enumerate() {
         if i > 0 {
             p.w("\n");
@@ -227,7 +227,7 @@ pub fn file(f: &File) -> Printed {
 
 /// A type alone, as Rustim.
 pub fn ty_text(t: &Type) -> String {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, types: Vec::new(), values: Vec::new() };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, clauses: Vec::new(), types: Vec::new(), values: Vec::new() };
     p.ty(t, TyCtx::Top);
     p.out
 }
@@ -235,7 +235,7 @@ pub fn ty_text(t: &Type) -> String {
 /// The generic parameters of a function (`[a, T: Clone]`) and its `where`
 /// clause, as Rustim.
 pub fn generics_text(ps: &[GenericParam], preds: &[Pred]) -> (String, String) {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, types: Vec::new(), values: Vec::new() };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, clauses: Vec::new(), types: Vec::new(), values: Vec::new() };
     p.generics(ps);
     let generics = std::mem::take(&mut p.out);
     p.preds(preds);
@@ -246,6 +246,12 @@ struct Printer {
     out: String,
     names: Vec<(usize, String)>,
     in_string: bool,
+    /// How many brackets of the code are open in `out`: those of literals
+    /// and of the text of format strings do not count.
+    depth: isize,
+    /// The depth at which each comprehension clause being written began,
+    /// innermost last.
+    clauses: Vec<isize>,
     /// The types the file defines: types whatever their names look like.
     types: Vec<String>,
     /// The constants and statics the file declares: values whatever their
@@ -323,8 +329,42 @@ fn generated_name(n: &str) -> bool {
 }
 
 impl Printer {
+    /// Write code, counting the brackets it opens and closes.
     fn w(&mut self, s: &str) {
+        for c in s.chars() {
+            match c {
+                '(' | '[' | '{' => self.depth += 1,
+                ')' | ']' | '}' => self.depth -= 1,
+                _ => {}
+            }
+        }
         self.out.push_str(s);
+    }
+
+    /// Write a literal, or the text of a format string: its brackets are
+    /// none of the code's.
+    fn raw(&mut self, s: &str) {
+        self.out.push_str(s);
+    }
+
+    /// Whether what is written next stands in a comprehension's clause, in
+    /// no bracket opened inside it, where an `if` after a complete
+    /// expression begins the next clause (spec 7).
+    fn in_clause(&self) -> bool {
+        self.clauses.last() == Some(&self.depth)
+    }
+
+    /// An operand that may be left out: the end of a range with `..`, the
+    /// value of `return` or `break`. In a clause, one that begins with `if`
+    /// would be the next clause, so it goes in parentheses.
+    fn optional_operand(&mut self, e: &Expr, ctx: Ctx) {
+        if matches!(e, Expr::IfThen(..)) && self.in_clause() {
+            self.w("(");
+            self.expr(e, FREE);
+            self.w(")");
+        } else {
+            self.expr(e, ctx);
+        }
     }
 
     /// The value of `let` in a condition. It ends before `and`, as in Rust,
@@ -337,8 +377,10 @@ impl Printer {
                     self.expr(s, Ctx { min: NOT, follows: true });
                 }
                 self.w(if *inclusive { "..=" } else { ".." });
-                if let Some(x) = end {
-                    self.expr(x, Ctx { min: NOT, ..ctx });
+                match end {
+                    Some(x) if *inclusive => self.expr(x, Ctx { min: NOT, ..ctx }),
+                    Some(x) => self.optional_operand(x, Ctx { min: NOT, ..ctx }),
+                    None => {}
                 }
             }
             Expr::Pipe(value, target) => {
@@ -1169,8 +1211,10 @@ impl Printer {
                     self.expr(s, Ctx { min: RANGE + 1, follows: true });
                 }
                 self.w(if *inclusive { "..=" } else { ".." });
-                if let Some(x) = end {
-                    self.expr(x, Ctx { min: RANGE + 1, follows: ctx.follows });
+                match end {
+                    Some(x) if *inclusive => self.expr(x, Ctx { min: RANGE + 1, follows: ctx.follows }),
+                    Some(x) => self.optional_operand(x, Ctx { min: RANGE + 1, follows: ctx.follows }),
+                    None => {}
                 }
             }
             Expr::Assign(a, b) => {
@@ -1248,7 +1292,7 @@ impl Printer {
                 }
                 if let Some(v) = value {
                     self.w(" ");
-                    self.expr(v, FREE);
+                    self.optional_operand(v, FREE);
                 }
             }
             Expr::Continue(label) => {
@@ -1262,7 +1306,7 @@ impl Printer {
                 self.w("return");
                 if let Some(v) = v {
                     self.w(" ");
-                    self.expr(v, FREE);
+                    self.optional_operand(v, FREE);
                 }
             }
             Expr::Struct { path, fields, base } => {
@@ -1336,6 +1380,46 @@ impl Printer {
                 self.list(args);
                 self.w(")");
             }
+            Expr::Comprehension { eager, moves, bare, element, clauses } => {
+                let open = if *eager {
+                    "vec("
+                } else if *bare {
+                    ""
+                } else {
+                    "("
+                };
+                self.w(open);
+                if *moves {
+                    self.w("move ");
+                }
+                // After `move`, `x => y` would be a closure that moves.
+                let closure = *moves && matches!(**element, Expr::Closure { .. });
+                // `for` and `if` after a complete expression begin the next
+                // clause (spec 7): nothing follows the element, an iterable
+                // or a condition on the line.
+                self.expr(element, Ctx { min: if closure { POSTFIX } else { LOWEST }, follows: false });
+                for clause in clauses {
+                    match clause {
+                        Clause::For(p, iter) => {
+                            self.w(" for ");
+                            self.pat(p);
+                            self.w(" in ");
+                            self.clauses.push(self.depth);
+                            self.expr(iter, FREE);
+                            self.clauses.pop();
+                        }
+                        Clause::If(c) => {
+                            self.w(" if ");
+                            self.clauses.push(self.depth);
+                            self.cond(c, false);
+                            self.clauses.pop();
+                        }
+                    }
+                }
+                if !open.is_empty() {
+                    self.w(")");
+                }
+            }
             Expr::AssertEq(a, b) => {
                 self.w("assert_eq(");
                 self.expr(a, FREE);
@@ -1390,12 +1474,12 @@ impl Printer {
 
     /// The format string and the arguments after it, without brackets.
     fn format(&mut self, f: &Format) {
-        self.w("\"");
+        self.raw("\"");
         for piece in &f.pieces {
             match piece {
                 Piece::Text(t) => {
                     let t = super::rust::escape_format(t);
-                    self.w(&t);
+                    self.raw(&t);
                 }
                 Piece::Next(spec) => self.placeholder("", spec),
                 Piece::Index(i, spec) => self.placeholder(&i.to_string(), spec),
@@ -1406,14 +1490,14 @@ impl Printer {
                     self.expr(e, Ctx { min: LOWEST, follows: !spec.is_empty() });
                     self.in_string = was;
                     if !spec.is_empty() {
-                        self.w(":");
-                        self.w(spec);
+                        self.raw(":");
+                        self.raw(spec);
                     }
                     self.w("}");
                 }
             }
         }
-        self.w("\"");
+        self.raw("\"");
         for a in &f.args {
             self.w(", ");
             self.expr(a, FREE);
@@ -1425,18 +1509,18 @@ impl Printer {
     }
 
     fn placeholder(&mut self, arg: &str, spec: &str) {
-        self.w("{");
-        self.w(arg);
+        self.raw("{");
+        self.raw(arg);
         if !spec.is_empty() {
-            self.w(":");
-            self.w(spec);
+            self.raw(":");
+            self.raw(spec);
         }
-        self.w("}");
+        self.raw("}");
     }
 
     fn lit(&mut self, l: &Lit) {
         match l {
-            Lit::Text(t) => self.w(t),
+            Lit::Text(t) => self.raw(t),
             Lit::Bool(b) => self.w(if *b { "true" } else { "false" }),
         }
     }

@@ -53,7 +53,9 @@ impl Gen {
         self.clear_generics();
         self.scopes.push(Vec::new());
         self.returns = false;
+        let outer_body = self.body(true);
         let mut body = self.block(4, false);
+        self.restore_body(outer_body);
         let inner = self.inner(false).into_iter().map(|a| Stmt::Item(Box::new(Item::Inner(a))));
         body.stmts.splice(0..0, inner);
         self.scopes.pop();

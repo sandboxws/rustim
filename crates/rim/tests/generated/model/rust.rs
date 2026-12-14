@@ -5,6 +5,7 @@
 //! Where a `;` goes follows spec 7, "Values and statements".
 
 use super::ast::*;
+use std::collections::BTreeSet;
 
 /// Words that Rust reserves and Rustim does not, and `do`, which both do:
 /// a name spelled with one of them is a raw identifier in Rust.
@@ -97,8 +98,10 @@ fn imported(tree: &UseTree, list: Option<&String>, out: &mut Vec<String>) {
     }
 }
 
-pub fn file(f: &File) -> String {
+/// The Rust of a program, whose Rustim is `rim`.
+pub fn file(f: &File, rim: &str) -> String {
     let mut p = Printer::new();
+    p.words = words(rim);
     let items = f.all_items();
     p.program_items = f.script.is_some();
     p.items(&items, "\n");
@@ -194,12 +197,30 @@ struct Printer {
     /// About to print a single-file program's items, whose module has the
     /// `main` written for it.
     program_items: bool,
+    /// The words of the Rustim, which the names the translation takes for
+    /// itself avoid (spec 7).
+    words: BTreeSet<String>,
 }
 
 impl Printer {
     fn new() -> Printer {
-        Printer { out: String::new(), in_test: false, script_main: false, program_items: false }
+        Printer { out: String::new(), in_test: false, script_main: false, program_items: false, words: BTreeSet::new() }
     }
+
+    /// A name for the translation's own use: the first of `base`, `base2`,
+    /// ... that is no word of the file (spec 7).
+    fn fresh(&self, base: &str) -> String {
+        (1..)
+            .map(|n| if n == 1 { base.to_string() } else { format!("{base}{n}") })
+            .find(|name| !self.words.contains(name))
+            .expect("a name the file does not use")
+    }
+}
+
+/// The words of a text: runs of letters, digits and `_`, in comments and
+/// strings too (spec 7).
+fn words(text: &str) -> BTreeSet<String> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).map(String::from).collect()
 }
 
 /// A type alone, as Rust.
@@ -1296,6 +1317,67 @@ impl Printer {
         }
     }
 
+    /// `if` clauses in a row, which are one condition (spec 7).
+    fn conds(&mut self, conds: &[&Cond]) {
+        for (i, c) in conds.iter().enumerate() {
+            if i > 0 {
+                self.w(" && ");
+            }
+            self.cond(c);
+        }
+    }
+
+    /// `vec(e for p in it ...)`: a block that fills a `Vec` in loops, each
+    /// `for` inside the one before, each run of `if`s around the rest
+    /// (spec 7).
+    fn eager(&mut self, element: &Expr, clauses: &[Clause]) {
+        let out = self.fresh("out");
+        if let [Clause::For(pat, iter)] = clauses {
+            // One loop and no filter: the length is known up front.
+            let name = self.fresh("iter");
+            self.w(&format!("{{ let {name} = IntoIterator::into_iter("));
+            self.sub(iter);
+            self.w(&format!("); let mut {out} = Vec::with_capacity({name}.size_hint().0); for "));
+            self.pat(pat);
+            self.w(&format!(" in {name} {{ {out}.push("));
+            self.sub(element);
+            self.w(&format!("); }} {out} }}"));
+            return;
+        }
+        self.w(&format!("{{ let mut {out} = Vec::new(); "));
+        let mut open = 0;
+        let mut i = 0;
+        while i < clauses.len() {
+            match &clauses[i] {
+                Clause::For(pat, iter) => {
+                    self.w("for ");
+                    self.pat(pat);
+                    self.w(" in ");
+                    self.sub(iter);
+                    i += 1;
+                }
+                Clause::If(_) => {
+                    let mut conds = Vec::new();
+                    while let Some(Clause::If(c)) = clauses.get(i) {
+                        conds.push(c);
+                        i += 1;
+                    }
+                    self.w("if ");
+                    self.conds(&conds);
+                }
+            }
+            self.w(" { ");
+            open += 1;
+        }
+        self.w(&format!("{out}.push("));
+        self.sub(element);
+        self.w("); ");
+        for _ in 0..open {
+            self.w("} ");
+        }
+        self.w(&format!("{out} }}"));
+    }
+
     fn if_else(&mut self, c: &Cond, then: &Block, els: Option<&Else>, value: bool) {
         self.w("if ");
         self.cond(c);
@@ -1537,6 +1619,38 @@ impl Printer {
                 self.w("?");
             }
             Expr::Pipe(value, target) => self.expr(&pipe_call(value, target)),
+            Expr::Comprehension { eager: true, element, clauses, .. } => self.eager(element, clauses),
+            Expr::Comprehension { eager: false, moves, element, clauses, .. } => {
+                let Some((Clause::For(pat, iter), rest)) = clauses.split_first() else {
+                    unreachable!("a comprehension starts with `for`")
+                };
+                // Spelled as `for` calls it (spec 7).
+                self.w("IntoIterator::into_iter(");
+                self.sub(iter);
+                self.w(")");
+                let conds: Vec<&Cond> = rest
+                    .iter()
+                    .map(|c| match c {
+                        Clause::If(c) => c,
+                        Clause::For(..) => unreachable!("a lazy comprehension has one `for`"),
+                    })
+                    .collect();
+                self.w(if conds.is_empty() { ".map(" } else { ".filter_map(" });
+                // A closure, which a `return` would leave: none is made there.
+                let script_main = std::mem::take(&mut self.script_main);
+                self.closure_head(*moves, &[(pat.clone(), None)]);
+                if conds.is_empty() {
+                    self.sub(element);
+                } else {
+                    self.w("if ");
+                    self.conds(&conds);
+                    self.w(" { Some(");
+                    self.sub(element);
+                    self.w(") } else { None }");
+                }
+                self.script_main = script_main;
+                self.w(")");
+            }
             // A `return` in a closure is the closure's.
             Expr::Closure { moves, params, ret, body } => {
                 let script_main = std::mem::take(&mut self.script_main);

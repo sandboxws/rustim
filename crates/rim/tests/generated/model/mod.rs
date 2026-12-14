@@ -22,7 +22,7 @@ pub struct Case {
 impl Case {
     pub fn new(file: ast::File) -> Case {
         let rim = rim::file(&file);
-        let rust = rust::file(&file);
+        let rust = rust::file(&file, &rim.text);
         Case { file, rim, rust }
     }
 }

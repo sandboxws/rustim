@@ -15,10 +15,12 @@ impl Gen {
         self.scopes.push(Vec::new());
         // A `return` of `main` with a value, or a bare one, now and then.
         self.returns = self.r.one_in(3);
+        let outer_body = self.body(true);
         let mut stmts: Vec<Stmt> = (0..self.r.below(5) + 1).map(|_| self.stmt(3)).collect();
         if self.r.one_in(2) {
             self.script_end(items, &mut stmts);
         }
+        self.restore_body(outer_body);
         self.scopes.pop();
         self.returns = false;
         let first = items.iter().take_while(|i| matches!(i, Item::Inner(_))).count();
@@ -143,9 +145,16 @@ impl Gen {
             other => return other,
         };
         // An attribute goes before an argument, not before the value of a
-        // pipe.
+        // pipe. A comprehension that was the only argument, with no
+        // parentheses of its own, takes them there.
         let value = match args.remove(0) {
             Expr::Attributed(_, x) => *x,
+            x => x,
+        };
+        let value = match value {
+            Expr::Comprehension { eager, moves, element, clauses, .. } => {
+                Expr::Comprehension { eager, moves, bare: false, element, clauses }
+            }
             x => x,
         };
         let args = if args.is_empty() && self.r.one_in(2) { None } else { Some(args) };

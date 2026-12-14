@@ -670,6 +670,18 @@ impl Edit {
                 self.expr(a);
                 self.expr(b);
             }
+            Expr::Comprehension { element, clauses, .. } => {
+                for clause in clauses.iter_mut() {
+                    match clause {
+                        Clause::For(p, iter) => {
+                            self.expr(iter);
+                            self.pat(p);
+                        }
+                        Clause::If(c) => self.cond(c),
+                    }
+                }
+                self.expr(element);
+            }
             Expr::If(c, then, els) => {
                 self.cond(c);
                 self.block(then);
@@ -1036,6 +1048,34 @@ fn replacements(e: &Expr) -> Vec<Expr> {
             }
             out.push((**a).clone());
             out.push((**b).clone());
+        }
+        Expr::Comprehension { eager, moves, bare, element, clauses } => {
+            out.push((**element).clone());
+            for clause in clauses {
+                if let Clause::For(_, iter) = clause {
+                    out.push(iter.clone());
+                }
+            }
+            let same = |eager: bool, moves: bool, bare: bool, clauses: Vec<Clause>| Expr::Comprehension {
+                eager,
+                moves,
+                bare,
+                element: element.clone(),
+                clauses,
+            };
+            for i in 1..clauses.len() {
+                out.push(same(*eager, *moves, *bare, without(clauses, i)));
+            }
+            if *moves {
+                out.push(same(*eager, false, *bare, clauses.clone()));
+            }
+            if *bare {
+                out.push(same(*eager, *moves, false, clauses.clone()));
+            }
+            let fors = clauses.iter().filter(|c| matches!(c, Clause::For(..))).count();
+            if *eager && fors == 1 {
+                out.push(same(false, *moves, false, clauses.clone()));
+            }
         }
         Expr::If(c, then, els) => {
             if let Cond::Expr(x) = &**c {
@@ -1453,6 +1493,7 @@ pub fn valid(file: &File) -> bool {
         types,
         imports,
         fn_body: false,
+        in_lazy: false,
         ok: true,
     };
     v.leading_inner(file.items.iter().map(|i| matches!(i, Item::Inner(_))));
@@ -1613,6 +1654,8 @@ struct Validator {
     /// The next block is a function's body, which may begin with inner
     /// attributes.
     fn_body: bool,
+    /// In a lazy comprehension, outside the closures in it (spec 7).
+    in_lazy: bool,
     ok: bool,
 }
 
@@ -1997,6 +2040,52 @@ impl Validator {
         }
     }
 
+    /// The arguments of a call: a lazy comprehension may be the only one
+    /// without parentheses of its own (spec 7).
+    fn arguments(&mut self, args: &[Expr]) {
+        match args {
+            [Expr::Comprehension { eager: false, bare: true, element, clauses, .. }] => {
+                self.comprehension(false, element, clauses)
+            }
+            _ => args.iter().for_each(|a| self.element(a)),
+        }
+    }
+
+    /// The first iterable where the comprehension stands; the rest in a
+    /// closure, for the lazy form, or in loops that no `break` or
+    /// `continue` without a label may leave, for the eager one (spec 7).
+    fn comprehension(&mut self, eager: bool, element: &Expr, clauses: &[Clause]) {
+        if eager {
+            self.builtin_free("vec");
+        }
+        let Some((Clause::For(pat, first), rest)) = clauses.split_first() else {
+            self.ok = false;
+            return;
+        };
+        if !eager && rest.iter().any(|c| matches!(c, Clause::For(..))) {
+            self.ok = false;
+        }
+        self.mid(first);
+        self.scopes.push(Vec::new());
+        self.single(pat);
+        self.breakables.push(if eager { Some(Target { label: None, takes_value: false, is_loop: false }) } else { None });
+        let lazy = self.in_lazy;
+        self.in_lazy = lazy || !eager;
+        for clause in rest {
+            match clause {
+                Clause::For(p, iter) => {
+                    self.mid(iter);
+                    self.single(p);
+                }
+                Clause::If(c) => self.cond(c),
+            }
+        }
+        self.mid(element);
+        self.in_lazy = lazy;
+        self.breakables.pop();
+        self.scopes.pop();
+    }
+
     /// A condition, whose names go into the scope on top.
     fn cond(&mut self, c: &Cond) {
         match c {
@@ -2100,7 +2189,10 @@ impl Validator {
             }
             Expr::While { label, cond, body } => {
                 self.scopes.push(Vec::new());
+                // An unlabeled jump there would be the loop's own (E0590).
+                self.breakables.push(Some(Target { label: None, takes_value: false, is_loop: false }));
                 self.cond(cond);
+                self.breakables.pop();
                 self.looped(label, false, true, body);
                 self.scopes.pop();
             }
@@ -2121,7 +2213,9 @@ impl Validator {
                     self.single(p);
                 }
                 self.breakables.push(None);
+                let lazy = std::mem::take(&mut self.in_lazy);
                 self.block(body);
+                self.in_lazy = lazy;
                 self.breakables.pop();
                 self.scopes.pop();
             }
@@ -2143,6 +2237,11 @@ impl Validator {
         if block_form(e) {
             self.ok = false;
             return;
+        }
+        // A lazy comprehension runs later, in a closure (spec 7).
+        let tries = matches!(e, Expr::Pipe(_, t) if t.tries > 0);
+        if self.in_lazy && (tries || matches!(e, Expr::Try(_) | Expr::Return(_))) {
+            self.ok = false;
         }
         match e {
             Expr::Lit(_) => {}
@@ -2197,7 +2296,7 @@ impl Validator {
                     Expr::Local(n) if n == "matches" => self.ok = false,
                     f => self.mid(f),
                 }
-                args.iter().for_each(|a| self.element(a));
+                self.arguments(args);
             }
             Expr::Builtin(name, args) => {
                 self.builtin_free(name);
@@ -2212,7 +2311,7 @@ impl Validator {
             Expr::Method { recv, args_ty, args, .. } => {
                 args_ty.iter().for_each(|t| self.ty(t));
                 self.mid(recv);
-                args.iter().for_each(|a| self.element(a));
+                self.arguments(args);
             }
             Expr::Closure { params, ret, body, .. } => {
                 self.closure_types(params, ret);
@@ -2221,10 +2320,15 @@ impl Validator {
                     self.single(p);
                 }
                 self.breakables.push(None);
+                let lazy = std::mem::take(&mut self.in_lazy);
                 self.mid(body);
+                self.in_lazy = lazy;
                 self.breakables.pop();
                 self.scopes.pop();
             }
+            // Without parentheses, only as the only argument of a call.
+            Expr::Comprehension { bare: true, .. } => self.ok = false,
+            Expr::Comprehension { eager, element, clauses, .. } => self.comprehension(*eager, element, clauses),
             Expr::IfThen(c, a, b) => {
                 self.scopes.push(Vec::new());
                 self.cond(c);
