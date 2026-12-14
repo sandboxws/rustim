@@ -1194,7 +1194,10 @@ println("{double(n)}")
 - Items (`use`, `fn`, `struct`, ...) may stand anywhere among the
   statements. They come first in the Rust, in the order written, then the
   module of the tests (section 6), then `fn main`. The statements, in
-  order, become the body of `main`.
+  order, become the body of `main`, and the comments above them, among
+  them and in them go with them. A comment after a statement and above an
+  item is the item's, unless it is indented as deep as a block that the
+  statement ends with.
 - `?` works at the top level: `main` returns
   `Result<(), Box<dyn std::error::Error>>`, so an error ends the program
   with a message and a failing exit code. `Ok(())` ends the body, unless

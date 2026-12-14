@@ -59,6 +59,10 @@ struct Emitter {
     /// Whether the items about to be written are those of a single-file
     /// program's top, whose module has the `main` written for it.
     program_items: bool,
+    /// The statements of a single-file program, where each is and the
+    /// indentation from which a comment after it closes one of its blocks
+    /// (`tail_block_col`), until the items among them are written.
+    program_stmts: Vec<(Span, Option<usize>)>,
     /// In the body of a test, how many modules deep it is in that body. A
     /// test is written in its module but sits in `rim_tests` inside it: a
     /// path that goes past that module has one more `super`, and one that
@@ -110,6 +114,9 @@ enum State {
     Waiting,
     /// Belongs to a `test` block, which is emitted after its siblings.
     Held,
+    /// Belongs to the statements of a single-file program, which are
+    /// written after its items, in `main`.
+    Main,
     Done,
 }
 
@@ -146,6 +153,7 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
             .collect(),
         std_process: file.items.iter().any(|i| matches!(&i.kind, ItemKind::Use(tree) if imports_std_process(tree, &[]))),
         program_items: !file.script.is_empty(),
+        program_stmts: Vec::new(),
         inner_targets: Vec::new(),
         labels: Vec::new(),
         it_names: Vec::new(),
@@ -183,6 +191,7 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         em.fresh_line();
         em.meta(m);
     }
+    em.program_stmts = file.script.iter().map(|s| (s.span, em.tail_block_col(s))).collect();
     em.items(&file.items);
     if let (Some(first), Some(last)) = (file.script.first(), file.script.last()) {
         // A single-file program: its statements are `main`. `main` returns a
@@ -195,6 +204,7 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         // Its block starts where the first statement's line does.
         let start = em.line_starts[em.line_of(first.span.start) - 1];
         let body = Block { stmts: file.script.clone(), span: Span::new(start, last.span.end) };
+        em.set_state(0, usize::MAX, State::Main, State::Waiting);
         em.script_main = true;
         em.block_then(&body, Ctx::Unit, Some("Ok(())"));
         em.script_main = false;
@@ -667,6 +677,102 @@ impl Emitter {
         }
     }
 
+    /// Set aside for `main` the comments of the statements of a program
+    /// that stand between `lo`, where an item ends or the file starts, and
+    /// `hi`, where the next item starts: `main` is written after the items,
+    /// and the next would take them. These are the comments above the
+    /// first statement, among the statements and in them, at the end of
+    /// the last line, and after it those that close one of its blocks. The
+    /// others above the item are its own.
+    fn keep_for_main(&mut self, stmts: &[(Span, Option<usize>)], lo: usize, hi: usize) {
+        let Some(&(last, tail)) = stmts.iter().rfind(|(s, _)| s.start >= lo && s.end <= hi) else {
+            return;
+        };
+        self.set_state(lo, last.end, State::Waiting, State::Main);
+        for p in &mut self.comments {
+            let c = &p.comment;
+            if c.span.start < last.end || p.state != State::Waiting {
+                continue;
+            }
+            let closes = if c.own_line { tail.is_some_and(|col| c.col >= col) } else { c.prev_code_end == last.end };
+            if c.span.start >= hi || !closes {
+                break;
+            }
+            p.state = State::Main;
+        }
+    }
+
+    /// The least indentation of the blocks that end where the statement
+    /// `s` ends, as `block_then` reckons it. A comment on a line of its own
+    /// after `s` that is at least as deep closes one of them
+    /// (`comments_at_block_end`).
+    fn tail_block_col(&self, s: &Stmt) -> Option<usize> {
+        let mut least = None;
+        self.tail_blocks_of(s, s.span.end, &mut least);
+        least
+    }
+
+    fn tail_blocks_of(&self, s: &Stmt, end: usize, least: &mut Option<usize>) {
+        let stmt_col = self.col(s.span.start);
+        match &s.kind {
+            StmtKind::Let { else_: Some(b), .. } => self.tail_block(b, end, stmt_col, least),
+            StmtKind::Let { init: Some(e), .. } | StmtKind::Expr(e) => self.tail_blocks(e, end, stmt_col, least),
+            _ => {}
+        }
+    }
+
+    fn tail_block(&self, b: &Block, end: usize, stmt_col: usize, least: &mut Option<usize>) {
+        let Some(last) = b.stmts.last() else { return };
+        if last.span.end != end {
+            return;
+        }
+        let mut col = self.col(b.span.start);
+        if b.stmts.len() == 1 && b.span == last.span {
+            col = col.max(stmt_col + 1);
+        }
+        *least = Some(least.map_or(col, |l: usize| l.min(col)));
+        self.tail_blocks_of(last, end, least);
+    }
+
+    /// The blocks that `e` ends with, if it ends at `end`.
+    fn tail_blocks(&self, e: &Expr, end: usize, stmt_col: usize, least: &mut Option<usize>) {
+        match &e.kind {
+            ExprKind::If { then, else_, .. } => match else_ {
+                Some(other) => self.tail_blocks(other, end, stmt_col, least),
+                None => self.tail_block(then, end, stmt_col, least),
+            },
+            ExprKind::Match { arms, .. } => {
+                if let Some(arm) = arms.last() {
+                    self.tail_blocks(&arm.body, end, stmt_col, least);
+                }
+            }
+            ExprKind::While { body, .. } | ExprKind::Loop { body, .. } | ExprKind::For { body, .. } => {
+                self.tail_block(body, end, stmt_col, least);
+            }
+            ExprKind::Block { block, .. } | ExprKind::LabeledBlock { block, .. } => {
+                self.tail_block(block, end, stmt_col, least);
+            }
+            ExprKind::Closure { body: inner, .. }
+            | ExprKind::Unary { expr: inner, .. }
+            | ExprKind::Not(inner)
+            | ExprKind::Ref { expr: inner, .. }
+            | ExprKind::Meta { expr: inner, .. }
+            | ExprKind::Pipe(inner)
+            | ExprKind::Binary { rhs: inner, .. }
+            | ExprKind::Assign { rhs: inner, .. }
+            | ExprKind::Range { hi: Some(inner), .. }
+            | ExprKind::Return(Some(inner))
+            | ExprKind::Break { value: Some(inner), .. } => self.tail_blocks(inner, end, stmt_col, least),
+            // A trailing closure is the last argument of its call.
+            ExprKind::Call { args, .. } => {
+                if let Some(last) = args.last() {
+                    self.tail_blocks(last, end, stmt_col, least);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn set_state(&mut self, lo: usize, hi: usize, from: State, to: State) {
         for p in &mut self.comments {
             let at = p.comment.span.start;
@@ -841,9 +947,12 @@ impl Emitter {
     fn items(&mut self, items: &[Item]) {
         // Those of a program's top, not of a module in it.
         let program = std::mem::take(&mut self.program_items);
+        let stmts = std::mem::take(&mut self.program_stmts);
         // Each test, with its name, its body and the range its comments are in.
         let mut tests: Vec<(&Item, &String, &Block, (usize, usize))> = Vec::new();
         for (i, item) in items.iter().enumerate() {
+            let lo = if i > 0 { items[i - 1].span.end } else { 0 };
+            self.keep_for_main(&stmts, lo, item.span.start);
             if let ItemKind::Test { name, body } = &item.kind {
                 // The inner attributes above a test, at the top of what it
                 // is in, are that module's: they stay where they are.
@@ -858,18 +967,18 @@ impl Emitter {
                     }
                 }
                 // Tests are emitted after their siblings, so their comments wait too.
-                let lo = if i > 0 { items[i - 1].span.end } else { 0 };
                 let hi = items.get(i + 1).map(|n| n.span.start).unwrap_or(usize::MAX);
                 self.set_state(lo, item.span.end, State::Waiting, State::Held);
                 // So do the comments after its last statement: those at the
                 // end of that line, and those on lines of their own while
-                // they are indented deeper than the `test` line.
+                // they are indented deeper than the `test` line, up to the
+                // next code, which may be a statement of a program.
                 let test_col = self.col(item.span.start);
                 for p in &mut self.comments {
                     let c = &p.comment;
                     if c.span.start >= item.span.end && c.span.start < hi {
                         let its = if c.own_line { c.col > test_col } else { c.prev_code_end == item.span.end };
-                        if !its {
+                        if !its || c.prev_code_end > item.span.end {
                             break;
                         }
                         p.state = State::Held;

@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 23 | 23 | 0 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 24 | 24 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 52 | 52 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 36 | 36 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 45 | 44 | 1 |
-| **All** | **226** | **223** | **3** |
+| **All** | **227** | **224** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -428,6 +428,38 @@ its last statement, only those on lines of their own, deeper than the
 at the end of the test's last line now waits too (`emit.rs` around line
 871). Test: `a_comment_at_the_end_of_a_tests_last_line_stays_in_the_test`
 in `crates/rustim/tests/golden.rs`.
+
+### S24. The comments of a program's statements go above the next item
+
+- [x] fixed: *Put the comments of a program's statements in main*
+
+*(Found in the fifth round, while the model was taught comments at the start of a line, 2026-12-14.)*
+
+```
+let total = max(first,
+  // the larger
+  second)
+// about report
+fn report(n: i32) = println("{n}")
+report(total)
+```
+
+The items of a single-file program come first in the Rust, then `main`
+with the statements. Each item took the comments above it, and when
+statements stood before it, theirs too, out of `main`: `// the larger`
+went above `fn report`, with `// about report`. Only the comments of the
+statements after the last item stayed in `main`. The generated programs
+found it through `rim fmt`, which moved such a comment, written before the
+`)` of its statement, to column 0. A comment indented deeper there had been
+kept out of the item's way by a `test` before it, which took it and let it
+go; at column 0 it went to the item. The program had changed, so `rim fmt`
+refused to wrap a long line, and wrapped it on its next run. The comments
+of the statements before an item now wait for `main` (`emit.rs` around
+line 687): those above the statements, among them and in them, those at
+the end of the last line, and those after it that are as deep as a block
+it ends with. Spec 12, under single-file programs, now says so. Test:
+`the_comments_of_a_programs_statements_go_into_main` in
+`crates/rustim/tests/golden.rs`.
 
 ## C: valid Rustim, Rust that does not compile
 

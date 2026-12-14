@@ -165,6 +165,42 @@ fn a_comment_at_the_end_of_a_tests_last_line_stays_in_the_test() {
     assert!(squeezed.contains("fn works() {\nassert!(true); // holds\n}"), "{rust}");
 }
 
+/// In a single-file program the items come first in the Rust, and the
+/// statements go into `main` with their comments: those in them, among
+/// them and above them, and those that close a block a statement ends
+/// with. A comment above an item, after a statement, is the item's.
+#[test]
+fn the_comments_of_a_programs_statements_go_into_main() {
+    let src = "\
+fn first() = ()
+// about a
+let a = 1  // one
+// about b
+let b = max(a,
+  // inside
+  2)
+if a > b
+  println(\"bigger\")
+  // end of if body
+// about helper
+fn helper() -> i32 = 1
+let c = max(1, 2
+/* closing */ )
+fn last() = ()
+";
+    let rust = rustim::compile_script(src).unwrap().rust;
+    syn::parse_file(&rust).unwrap_or_else(|e| panic!("does not parse: {e}\n{rust}"));
+    let squeezed: String = rust.lines().map(str::trim).collect::<Vec<_>>().join("\n");
+    for expected in [
+        "// about helper\nfn helper() -> i32 {",
+        "{\n// about a\nlet a = 1; // one\n// about b\nlet b = max(a, 2);\n// inside\n",
+        "if a > b {\nprintln!(\"bigger\");\n// end of if body\n}",
+        "let c = max(1, 2);\n/* closing */\nOk(())\n}",
+    ] {
+        assert!(squeezed.contains(expected), "missing {expected:?} in:\n{rust}");
+    }
+}
+
 /// The blank lines of the source come along, and no others: around
 /// comments, among the comments, `//!` lines and attributes at the top of a
 /// file, after a macro whose body is an indented block, and between the
