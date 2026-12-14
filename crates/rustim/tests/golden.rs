@@ -524,6 +524,8 @@ fn syntax_errors_have_positions() {
         ("fn f()\n  Shape::loop\n", "loop", (2, 10)),
         ("use std.fn\n", "fn", (1, 9)),
         ("fn f(w: u8)\n  match w\n    Shape.match -> 1\n", "match", (3, 11)),
+        ("fn f(w: u8)\n  w.ref + w.r#extern\n", "ref", (2, 5)),
+        ("fn f(w: u8)\n  w.r#ref + Shape::extern\n", "extern", (2, 20)),
     ] {
         let (msg, line, col) = error(src);
         assert!(msg.contains(&format!("found the keyword `{word}`")), "{msg}");

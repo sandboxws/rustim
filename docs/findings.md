@@ -1093,6 +1093,7 @@ now keeps that, and refuses them as in the lazy form itself. Test:
 w.match + Shape::loop          // Rust: w.match + Shape::loop, which rustc refuses
 use std.fn
 users.iter().map(.do)          // |it| it.do
+w.ref + Shape::extern          // keywords of Rust that the parser knows by their place
 ```
 
 Spec 3 writes a name that is a keyword of both languages as `r#name`,
@@ -1100,9 +1101,10 @@ Spec 3 writes a name that is a keyword of both languages as `r#name`,
 `or` and `not` plain after a dot. The parser took any word after `.` and
 `::`, in an expression, a pattern or a `use` path, and the Rust kept it,
 which rustc refused at the generated line. Such a word is now refused
-there, with `r#name` as the help. Words that Rust reserves and Rustim
-does not, such as `try`, were already written `r#try`. Test: five errors
-in `golden.rs`.
+there, with `r#name` as the help, and so are `ref` and `extern`, which
+the parser takes as keywords only where they begin a pattern or an item.
+Words that Rust reserves and Rustim does not, such as `try`, were already
+written `r#try`. Test: seven errors in `golden.rs`.
 
 ## R: valid Rustim, rejected
 

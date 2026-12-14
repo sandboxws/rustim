@@ -343,10 +343,11 @@ impl Parser {
 
     /// A name after `.` or `::`. A keyword of both languages is a name
     /// only as `r#name` there too, and Rustim's own words `then`, `and`,
-    /// `or` and `not` are plain (spec 3).
+    /// `or` and `not` are plain (spec 3). `ref` and `extern` are keywords
+    /// of Rust that the parser knows by their place.
     fn member_name(&mut self) -> PResult<String> {
         if let Tok::Ident(s) = self.peek()
-            && KEYWORDS.contains(&s.as_str())
+            && (KEYWORDS.contains(&s.as_str()) || matches!(s.as_str(), "ref" | "extern"))
             && !matches!(s.as_str(), "then" | "and" | "or" | "not")
         {
             let help = format!("a name that is a keyword is written `r#{s}`");
