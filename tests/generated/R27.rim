@@ -1,0 +1,15 @@
+// R27: in a closure shorthand, a `.` in the braces of a format string was
+// refused, though it stands where a value is expected, as the parameter
+// does. The code in the braces is read with the dot as the parameter.
+struct User
+  name: String
+  age: u32
+
+fn labels(users: &[User]) -> Vec[String]
+  users.iter().map(.name.clone() + &f" ({.age})").collect()
+
+fn shouts(words: &[&str]) -> Vec[String]
+  words.iter().map(.len().to_string() + &format("/{.to_uppercase()}")).collect()
+
+fn pairs(ps: &[(i32, i32)]) -> Vec[String]
+  ps.iter().map(.0.to_string() + &f"-{.1:02}").collect()

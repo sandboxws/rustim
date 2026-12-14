@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 44 | 44 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 26 | 26 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 27 | 27 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 27 | 25 | 2 |
-| **All** | **181** | **177** | **4** |
+| **All** | **182** | **178** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1487,6 +1487,26 @@ items, an index, an array, a struct literal and `matches(...)`, the flag
 stayed set, so `..`, `return` and `break` stopped before an `if` that
 was their operand, and the program was refused. Every bracket now clears
 the flag for what it holds. Test: `tests/generated/R26.rim`.
+
+### R27. In a closure shorthand, a `.` in a format string's braces is refused
+
+- [x] fixed: *Read a dot in a format string's braces as the shorthand's parameter*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+users.iter().map(.name.clone() + &f" ({.age})")
+// in `{.age}` of this format string: expected an expression, found `.`
+```
+
+Spec 7 makes every `.` in a shorthand that stands where a value is
+expected its parameter, and the code in a format string's braces is such
+a place. That code is parsed on its own when the string is written out
+(R24), and the parser knew nothing of the shorthand around it, so the
+dot was refused there. It is now read as the parameter, `it.age`, in a
+shorthand, and still refused outside one. A positional argument after
+the string is an argument of a call, so `format("{}", .age)` stays a
+closure of its own. Test: `tests/generated/R27.rim`.
 
 ## B: robustness
 

@@ -3361,7 +3361,8 @@ impl Emitter {
     /// The code of a `{...}` of a format string, as an argument.
     fn lifted_argument(&mut self, code: &str, span: Span) {
         let src = unescape_fragment(code);
-        match parse_expr_fragment_in(&src, &self.declared, &self.lifetimes, &self.labels) {
+        let in_shorthand = !self.it_names.is_empty();
+        match parse_expr_fragment_in(&src, &self.declared, &self.lifetimes, &self.labels, in_shorthand) {
             Ok(e) => {
                 // Spans inside the fragment are relative to it; point
                 // everything at the string literal instead.
