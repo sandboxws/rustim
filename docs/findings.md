@@ -25,9 +25,9 @@ order of importance.
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
-| [F: rim fmt](#f-rim-fmt) | 5 | 5 | 0 |
+| [F: rim fmt](#f-rim-fmt) | 6 | 6 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 35 | 33 | 2 |
-| **All** | **208** | **204** | **4** |
+| **All** | **209** | **205** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2562,6 +2562,28 @@ function. A block is now measured from where its first line starts, and a
 comment in its last statement stays in the block wherever its line is.
 Test: `a_comment_in_the_last_statement_of_a_block_stays_in_the_block` in
 `crates/rustim/tests/fmt.rs`.
+
+### F6. `rim fmt` moves a macro's block to the left after a string over several lines
+
+- [x] fixed: *Measure a macro's block from the line its header starts on*
+
+*(Found in the fifth round, while the model was taught strings over several lines, 2026-12-14.)*
+
+```
+fn reply(text: &str) -> serde_json.Value
+  match text
+    "hello
+world" -> serde_json.json!
+      { "greeting": true }
+```
+
+The block of a macro's body is one level under its header, and `rim fmt`
+took the header to be the line before the block. Here that line is the end
+of the string, `world" -> serde_json.json!`, which has no indentation of
+its own, so the block went to column 2, out of the arm, and the result did
+not lex. A string over several lines is part of the line it starts on
+(spec 2), and so is the header that follows it: `fmt.rs` (around line 350)
+now measures the block from that line. Test: `tests/generated/F6.rim`.
 
 ## E: editors, playground, docs
 

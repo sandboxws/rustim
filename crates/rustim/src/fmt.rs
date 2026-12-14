@@ -345,11 +345,23 @@ impl<'a> Formatter<'a> {
         line_starts.extend(src.match_indices('\n').map(|(i, _)| i + 1));
         let mut f = Formatter { src, line_starts, pieces: Vec::new(), flags: Vec::new(), lines: HashMap::new(), raw: Vec::new(), raw_shape: Vec::new() };
 
+        // The line each line belongs to: one that a string over several
+        // lines runs on to is part of the line the string starts on (spec 2).
+        let mut home: Vec<usize> = (0..f.line_starts.len()).collect();
+        for t in &lexed.toks {
+            if matches!(t.tok, Tok::Str { .. }) && t.span.end > t.span.start {
+                let (from, to) = (f.line_of(t.span.start), f.line_of(t.span.end - 1));
+                for line in from + 1..=to {
+                    home[line] = home[from];
+                }
+            }
+        }
         for &(start, end) in &lexed.raw_blocks {
             if end > start {
                 let first = f.line_of(start);
                 let last = f.line_of(end - 1);
-                f.raw.push((first, last, first - 1));
+                // The header is the line of code before the block.
+                f.raw.push((first, last, home[first - 1]));
                 let mut scan = crate::lexer::StringLines::default();
                 let mut inside = Vec::new();
                 let mut min = usize::MAX;
