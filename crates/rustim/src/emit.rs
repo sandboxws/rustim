@@ -738,12 +738,13 @@ impl Emitter {
         self.cond_depth -= 1;
     }
 
-    /// Open the parentheses that a `return` or `break` with a value needs in
-    /// a condition, and say whether it did. Rust reads such a value as it
-    /// would anywhere, and would take the condition's block for a struct
-    /// literal: `if return p { 1 }`.
-    fn jump_opens(&mut self, value: &Option<Box<Expr>>) -> bool {
-        let wrap = value.is_some() && self.cond_depth > 0;
+    /// Open the parentheses that a `return`, or a `break` with a value,
+    /// needs in a condition, and say whether it did. Rust reads a value
+    /// there as it would anywhere, and would take the condition's block for
+    /// a struct literal, `if return p { 1 }`, or for the value of a bare
+    /// `return`: `if ok || return { 1 }`. A bare `break` ends before a block.
+    fn jump_opens(&mut self, takes_block: bool) -> bool {
+        let wrap = takes_block && self.cond_depth > 0;
         if wrap {
             self.w("(");
         }
@@ -3090,7 +3091,7 @@ impl Emitter {
             }
             ExprKind::Return(value) => {
                 self.check_lazy("`return`", e.span);
-                let wrap = self.jump_opens(value);
+                let wrap = self.jump_opens(true);
                 self.w(if self.script_main && value.is_none() { "return Ok(())" } else { "return" });
                 if let Some(v) = value {
                     self.w(" ");
@@ -3102,7 +3103,7 @@ impl Emitter {
             }
             ExprKind::Break { label, value } => {
                 self.check_hidden_loop("break", label, e.span);
-                let wrap = self.jump_opens(value);
+                let wrap = self.jump_opens(value.is_some());
                 self.w("break");
                 if let Some(l) = label {
                     self.w(" '");

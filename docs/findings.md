@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 41 | 41 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 42 | 42 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 23 | 23 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 25 | 23 | 2 |
-| **All** | **171** | **167** | **4** |
+| **All** | **172** | **168** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -983,6 +983,27 @@ string, where Rust looks each up as a variable: `r#return`, which is not
 there (E0425). No keyword is a name, and each now goes out to an
 argument: `println!("nothing to report{}", return)`. Test:
 `tests/generated/C41.rim`.
+
+### C42. A `return` without a value at the end of a condition takes the block for its value
+
+- [x] fixed: *Put a return without a value in parentheses at the end of a condition*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+if x >= 0 or return                       // if x >= 0 || return { ... }
+vec(x for x in xs if x > 0 or return)
+match return                              // match return { _ => 1 }
+```
+
+In the head of `if`, `while`, `for` or `match`, Rust reads a bare
+`return` followed by `{` as returning that block, so the condition had no
+block of its own and the Rust did not parse. The compiler already put a
+`return` or `break` with a value in parentheses there, for the same
+reason; a bare `return` now gets them too: `if x >= 0 || (return) {`. A
+bare `break` or `continue` ends before a block, and stays as it is. The
+heads of the loops of `vec(... for ...)` are conditions too. Test:
+`tests/generated/C42.rim`.
 
 ## R: valid Rustim, rejected
 
