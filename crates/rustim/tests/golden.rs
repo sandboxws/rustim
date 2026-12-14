@@ -416,6 +416,10 @@ fn a_script_that_never_ends_has_no_ok_at_the_end() {
         // Parentheses and generic arguments change nothing.
         ("(panic(\"x\"))\n", false),
         ("fn stop[T](v: T) -> !\n  panic(\"stop\")\n\nstop[i32](1)\n", false),
+        // A pipe is the call it stands for.
+        ("println(\"a\")\n0 |> std.process.exit\n", false),
+        ("fn stop[T](v: T) -> !\n  panic(\"stop\")\n\n1 |> stop::[i32]\n", false),
+        ("struct P\n  fn exit(self, code: i32) = ()\n\nlet p = P\n1 |> p.exit\n", true),
     ] {
         let rust = rustim::compile_script(src).unwrap_or_else(|d| panic!("{src}: {}", d.message)).rust;
         assert_eq!(rust.contains("Ok(())"), ok, "{src}\n{rust}");

@@ -2413,7 +2413,8 @@ impl Emitter {
         };
         let local = |name: &str| self.scopes.is_local(name);
         match &e.kind {
-            ExprKind::Paren(inner) => self.expr_never_ends(inner),
+            // A pipe is the call it stands for.
+            ExprKind::Paren(inner) | ExprKind::Pipe(inner) => self.expr_never_ends(inner),
             ExprKind::Call { callee, .. } => {
                 let callee = match &callee.kind {
                     ExprKind::Generic { base, .. } => base,

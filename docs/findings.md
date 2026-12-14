@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 38 | 38 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 39 | 39 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 20 | 20 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 22 | 20 | 2 |
-| **All** | **161** | **157** | **4** |
+| **All** | **162** | **158** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -927,6 +927,24 @@ under its own name and no local is named `process`. It also says that
 parentheses and generic arguments change nothing: `(panic("x"))`, and
 `stop[i32](1)` of a function that returns `!`, had an `Ok(())` after them
 that rustc warned of.
+
+### C39. A program that ends with a pipe into `exit` keeps its `Ok(())`
+
+- [x] fixed: *Know a program's last line never ends when it pipes into exit*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+println("done")
+false |> code |> std.process.exit   // Ok(()) after it: "unreachable expression"
+```
+
+A pipe is the call it stands for, so a program whose last line pipes into
+`std.process.exit`, or into a function of its own that returns `!`, never
+reaches the end of `main` (E19). The compiler looked for the call through
+parentheses but not through a pipe, and wrote an `Ok(())` after it that
+rustc warned of. The spec now says that a pipe into one of these is a call
+of it.
 
 ## R: valid Rustim, rejected
 

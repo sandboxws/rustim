@@ -1133,7 +1133,8 @@ println("{double(n)}")
     with generic arguments or without;
   - a `loop` with no `break` in it.
 
-  Parentheses around the statement change nothing.
+  Parentheses around the statement change nothing, and a pipe into one of
+  these functions is a call of it: `code |> std.process.exit`.
 - A bare `return` among the statements, outside closures, `async` blocks
   and items, is `return Ok(())`. One with a value returns it:
   `return Err("no input".into())`.
