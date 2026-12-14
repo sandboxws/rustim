@@ -2345,11 +2345,12 @@ impl Emitter {
         self.w("}");
     }
 
-    /// Whether a statement is known never to end: a call of the builtin
-    /// `panic`, `todo`, `unimplemented` or `unreachable`, of `process.exit`
-    /// or `process.abort`, or of a function of the file that returns `!`;
-    /// or a `loop` with no `break` in it. A function or a local that takes
-    /// a builtin's name, where the statement is, is not the builtin.
+    /// Whether a statement is known never to end: a `return`; a call of the
+    /// builtin `panic`, `todo`, `unimplemented` or `unreachable`, of
+    /// `process.exit` or `process.abort`, or of a function of the file that
+    /// returns `!`; or a `loop` with no `break` in it. A function or a local
+    /// that takes a builtin's name, where the statement is, is not the
+    /// builtin.
     fn never_ends(&self, stmt: &Stmt) -> bool {
         fn path(e: &Expr) -> Vec<&str> {
             match &e.kind {
@@ -2377,6 +2378,7 @@ impl Emitter {
                 _ => false,
             },
             ExprKind::MacroCall { path: callee, .. } => matches!(path(callee).as_slice(), [name] if panics(name)),
+            ExprKind::Return(_) => true,
             // Read whole: a `break` anywhere in it may leave it.
             ExprKind::Loop { body, .. } => !format!("{body:?}").contains("Break {"),
             _ => false,

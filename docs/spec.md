@@ -569,11 +569,11 @@ test "taking too much fails"
 ```
 
 All `test` blocks of a module are collected, in order, into a child module
-`rim_tests` at its end, under `#[cfg(test)]`, which imports everything from
-its parent: `use super::*`, under `#[allow(unused_imports)]`. `rim test`
-runs them. A test belongs to a module outside any function: one in a
-function's body, or in a module written in one, is an error, because Rust
-would not run it. The attributes and doc comments above a `test` go on its
+`rim_tests` after its other items, under `#[cfg(test)]`, which imports
+everything from its parent: `use super::*`, under
+`#[allow(unused_imports)]`. `rim test` runs them. A test belongs to a
+module outside any function: one in a function's body, or in a module
+written in one, is an error, because Rust would not run it. The attributes and doc comments above a `test` go on its
 function, before `#[test]`: `@should_panic`, `@ignore`. A path in a test
 means what it means in the module the test is written in: in a test of
 `m1`, `super.LIMIT` is the `LIMIT` of the parent of `m1`, which Rust
@@ -1112,10 +1112,20 @@ println("{double(n)}")
 ```
 
 - Items (`use`, `fn`, `struct`, ...) may stand anywhere among the
-  statements. The statements, in order, become the body of `main`.
+  statements. They come first in the Rust, in the order written, then the
+  module of the tests (section 6), then `fn main`. The statements, in
+  order, become the body of `main`.
 - `?` works at the top level: `main` returns
   `Result<(), Box<dyn std::error::Error>>`, so an error ends the program
-  with a message and a failing exit code.
+  with a message and a failing exit code. `Ok(())` ends the body, unless
+  the last statement, with no attribute on it, never ends: a `return`; a
+  call of the builtin `panic`, `todo`, `unimplemented` or `unreachable`
+  (section 9), of `process.exit` or `process.abort`, or of a function
+  defined at the top of the file that returns `!`; a `loop` with no
+  `break` in it.
+- A bare `return` among the statements, outside closures, `async` blocks
+  and items, is `return Ok(())`. One with a value returns it:
+  `return Err("no input".into())`.
 - A file that has top-level statements cannot also define `fn main`. A file
   with only items and a `fn main` runs unchanged.
 - Only the standard library is available. A program that needs other crates

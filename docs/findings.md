@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 18 | 16 | 2 |
-| **All** | **153** | **149** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 19 | 17 | 2 |
+| **All** | **154** | **150** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2097,3 +2097,25 @@ named the test after the letters as written, prefix and all. The spec now
 says that a test is named by a string with no `f`, `b` or `c` before it,
 raw or not, and the compiler refuses the others. The tree-sitter grammar
 still takes any string there, which costs nothing in an editor.
+
+### E19. The spec does not say how a single-file program's `main` ends
+
+- [x] fixed: *Say where main goes and how it ends*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+println("a")
+return                 // return Ok(()); and then Ok(()), which rustc calls unreachable
+```
+
+Section 12 said that the statements of a single-file program become the
+body of `main`, which returns a `Result`, and nothing of where `main` goes
+among the items, of the `Ok(())` at its end, of when there is none, or of
+what a bare `return` is. The compiler puts the items first, in order, then
+the module of the tests, then `main`; ends `main` with `Ok(())` unless its
+last statement never ends; and makes a bare `return` at the top level
+`return Ok(())`. The spec now says all of it, and section 6 says that the
+tests come after the other items rather than at the end. A last `return`
+did not count as never ending, so `main` had an `Ok(())` after it that
+rustc warned of; now it counts.

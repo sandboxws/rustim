@@ -403,6 +403,14 @@ fn a_script_that_never_ends_has_no_ok_at_the_end() {
         assert_eq!(rust.contains("Ok(())"), ok, "{src}\n{rust}");
         syn::parse_file(&rust).unwrap_or_else(|e| panic!("{src}: {e}\n{rust}"));
     }
+    // A `return` last ends `main` itself, with its value or with `Ok(())`.
+    for (src, end) in [
+        ("println(\"a\")\nreturn\n", "    return Ok(());\n}"),
+        ("println(\"a\")\nreturn Err(\"no\".into())\n", "    return Err(\"no\".into());\n}"),
+    ] {
+        let rust = rustim::compile_script(src).unwrap_or_else(|d| panic!("{src}: {}", d.message)).rust;
+        assert!(rust.trim_end().ends_with(end), "{src}\n{rust}");
+    }
 }
 
 /// A test of a single-file program takes attributes and doc comments, as
