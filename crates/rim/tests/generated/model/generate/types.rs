@@ -284,13 +284,20 @@ impl Gen {
                 }
             }
             16 => {
-                let n = match self.r.below(4) {
+                let n = match self.r.below(6) {
                     0 if !self.const_params.is_empty() => {
                         let names = self.const_params.clone();
                         self.r.pick(&names).clone()
                     }
-                    1 => "-1".to_string(),
-                    2 => "{2 + 1}".to_string(),
+                    // Braces that hold more than a negative literal stay in
+                    // Rust, also when what they hold starts with `-`.
+                    1 if !self.const_params.is_empty() => {
+                        let names = self.const_params.clone();
+                        format!("{{-{}}}", self.r.pick(&names))
+                    }
+                    2 => "-1".to_string(),
+                    3 => "{2 + 1}".to_string(),
+                    4 => "{-(2 - 1)}".to_string(),
                     _ => "3".to_string(),
                 };
                 let t = self.ty_in(d, place);

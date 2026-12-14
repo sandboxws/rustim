@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 25 | 25 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 52 | 52 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 53 | 53 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 38 | 38 | 0 |
 | [B: robustness](#b-robustness) | 8 | 8 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 46 | 45 | 1 |
-| **All** | **234** | **231** | **3** |
+| **All** | **235** | **232** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -1374,6 +1374,26 @@ times, and wrote them as they were, for rustc to refuse in its own words at
 the generated line. It now refuses them and says what to write (`ty.rs`
 around line 147), as it does for the forms of C19. Test:
 `what_is_not_rustim_is_reported_by_rim` in `crates/rustim/tests/golden.rs`.
+
+### C53. A braced const argument that starts with `-` loses its braces
+
+- [x] fixed: *Keep the braces of a const argument that is more than a negative literal*
+
+*(Found in the fifth round, by the corpus test: two items of `time` that `rim import` kept as Rust because they translated to invalid Rust, 2026-12-14.)*
+
+```
+pub type Minutes = ri8[{ -(Minute.per_t[i8](Hour) - 1) }, { Minute.per_t[i8](Hour) - 1 }]
+```
+
+A const argument in braces is any expression (A.5), and Rust takes one
+without braces only when it is a literal or a negative literal. The
+compiler wrote every unary expression without them: `Grid[{ -N }]` came
+out as `Grid<-N>`, `{ -(2 - 1) }` as `-(2 - 1)` and `{ not ready }` as
+`!ready`, which rustc does not parse, in a type and after `::[` alike.
+Cause: `const_arg` in `emit.rs` (around line 2147). Now only `-` before a
+literal goes without braces. The model gives `Grid` the arguments `{-N}`
+and `{-(2 - 1)}` too. Test: `tests/generated/C53.rim`. The two items of
+`time` are now written as Rustim.
 
 ## R: valid Rustim, rejected
 

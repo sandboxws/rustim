@@ -2145,7 +2145,14 @@ impl Emitter {
     }
 
     fn const_arg(&mut self, e: &Expr) {
-        if matches!(e.kind, ExprKind::Lit(_) | ExprKind::Str { .. } | ExprKind::Unary { .. }) {
+        // Rust takes a literal without braces, or a negative one, and
+        // nothing else: `Grid<-1>`, but `Grid<{ -N }>`.
+        let bare = match &e.kind {
+            ExprKind::Lit(_) | ExprKind::Str { .. } => true,
+            ExprKind::Unary { op: "-", expr } => matches!(expr.kind, ExprKind::Lit(_)),
+            _ => false,
+        };
+        if bare {
             self.expr(e, Ctx::Value);
         } else {
             self.w("{ ");
