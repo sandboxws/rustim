@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 21 | 19 | 2 |
-| **All** | **158** | **154** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 22 | 20 | 2 |
+| **All** | **159** | **155** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2200,3 +2200,23 @@ name. The spec now says that an attribute goes before a field of a struct
 pattern and not before its `..`, as it says of the `..base` of a struct
 literal (E16), and the compiler says why it refuses one. Tree-sitter still
 takes one there: A5 compares its grammar with the compiler's.
+
+### E22. Appendix A has no numbered fields in struct patterns, and the compiler lets `{ 0 }` through
+
+- [x] fixed: *Give struct patterns numbered fields, with a pattern after each*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+let Pair { 0: first, .. } = p   // Rust takes it; A.6 had IDENT only
+let Pair { 0, .. } = p          // rustc: "tuple variant `Pair` written as struct variant"
+```
+
+A struct literal of A.7 takes a field by its number, `Pair { 0: 1, 1: 2 }`,
+but a struct pattern of A.6 took names only, while Rust takes
+`Pair { 0: first, .. }` and the compiler did too. The compiler also took
+`Pair { 0, .. }` and `Pair { mut 0, .. }`, which bind no name, and wrote
+them as they were, which rustc refuses. A.6 now gives a numbered field
+with a pattern after it, and the compiler refuses one without, saying how
+to write it. Tree-sitter takes no number there yet: A5 compares its
+grammar with the compiler's.

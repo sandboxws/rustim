@@ -196,8 +196,14 @@ impl Parser {
             let by_ref = self.eat_kw("ref");
             let mutable = self.eat_kw("mut");
             let name = match self.peek().clone() {
+                // A numbered field binds no name of its own: `0: first`.
                 Tok::Num(n) => {
+                    let at = self.span();
                     self.bump();
+                    if by_ref || mutable || !self.at(":") {
+                        return Err(Diag::new("a numbered field needs a pattern after it", at)
+                            .with_help(format!("Rust binds no name `{n}`: write `{n}: x` to bind the field to `x`")));
+                    }
                     n
                 }
                 _ => self.ident()?,

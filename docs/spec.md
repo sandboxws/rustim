@@ -1657,7 +1657,7 @@ tuple_pattern        = "(" { pattern // "," } ")" ;
 tuple_struct_pattern = ( IDENT | pattern_path | "Self" ) "(" { pattern // "," } ")" ;
 struct_pattern       = ( IDENT | pattern_path | "Self" )
                        "{" { ( { attribute } field_pattern | rest_pattern ) // "," } "}" ;
-field_pattern        = [ "ref" ] [ "mut" ] IDENT [ ":" pattern ] ;
+field_pattern        = [ "ref" ] [ "mut" ] IDENT [ ":" pattern ] | INTEGER ":" pattern ;
 slice_pattern        = "[" { pattern // "," } "]" ;
 reference_pattern    = "&" [ "mut" ] pattern ;
 binding_pattern      = ( "ref" [ "mut" ] | "mut" ) IDENT ;

@@ -289,6 +289,8 @@ fn what_is_not_rustim_is_reported_by_rim() {
             "an attribute cannot go before the `..` of a pattern",
             5,
         ),
+        ("struct P(i32, i32)\n\nfn f(p: P)\n  let P { 0, .. } = p\n", "a numbered field needs a pattern after it", 4),
+        ("struct P(i32, i32)\n\nfn f(p: P)\n  let P { mut 1, .. } = p\n", "a numbered field needs a pattern after it", 4),
     ] {
         let (msg, at, _) = error(src);
         assert!(msg.contains(message), "{src}: {msg}");
