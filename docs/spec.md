@@ -63,6 +63,8 @@ fn classify(n: i32) -> &static str
   and the code after it on its last line is still on that first line.
 - `// comment` and `/* comment */` are comments. `/// doc` and `//! inner doc`
   are doc comments. All of them are carried over to the generated Rust.
+- A line that holds only comments, other than doc comments, is no line of
+  code: it may be indented any way.
 
 ### Line continuation
 

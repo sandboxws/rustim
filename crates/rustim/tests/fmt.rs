@@ -313,6 +313,9 @@ fn a_comment_deeper_than_everything_around_it_goes_with_the_code_after_it() {
     // A comment that closes the block above it still does.
     let src = "fn f()\n  if a\n    b()\n    // of the if\n  c()\n";
     assert_eq!(stable(src), src);
+    // A line of only a block comment is no line of code either.
+    let src = "fn pick(items: &[i64], at: usize) -> i64\n      /* Deeper than the body. */\n\n  items[at]\n";
+    assert_eq!(stable(src), "fn pick(items: &[i64], at: usize) -> i64\n  /* Deeper than the body. */\n\n  items[at]\n");
 }
 
 #[test]

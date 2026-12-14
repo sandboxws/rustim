@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 21 | 21 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 51 | 51 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 34 | 34 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 35 | 35 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 7 | 7 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 35 | 33 | 2 |
-| **All** | **210** | **206** | **4** |
+| **All** | **211** | **207** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1830,6 +1830,29 @@ already read a string over several lines as part of the line it starts
 on, for indentation and for blocks inside brackets. The parser now does
 the same (`expr.rs` around line 985), and spec 2 says so. Test:
 `tests/generated/R34.rim`.
+
+### R35. A line of only a block comment is laid out as code
+
+- [x] fixed: *Read a line of only comments as no line of code*
+
+*(Found in the fifth round, while the model was taught strings over several lines, 2026-12-14.)*
+
+```
+fn area(w: f64, h: f64) -> f64
+  let a = w * h
+      /* in square metres */
+  a
+```
+
+"unexpected indentation", at the comment. To the lexer a line of only
+`// ...` was no line of code, whatever its indentation, but a line of only
+`/* ... */` was one: it could not be deeper than its block, and a line less
+deep ended the blocks it left, so a block went on after `// note` and not
+after `/* note */`. Tree-sitter read both as comments. A line that holds
+only comments, a block comment over several lines included, is now no line
+of code (`lexer.rs` around line 680), and spec 2 says so. Test:
+`a_line_of_only_block_comments_is_ignored_too` in
+`crates/rustim/src/lexer.rs`.
 
 ## B: robustness
 

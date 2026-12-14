@@ -85,6 +85,29 @@ const PUNCTS: &[&str] = &[
     "=", "<", ">", "+", "-", "*", "/", "%", "^", "&", "|", "?", "!", "@", "#", "$", "~",
 ];
 
+/// Where the block comment that starts at `start` ends, after its `*/`,
+/// over as many lines as it takes, if it does. Block comments nest.
+fn comment_end_over_lines(src: &str, start: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut at = start;
+    while at < src.len() {
+        let rest = &src[at..];
+        if rest.starts_with("/*") {
+            depth += 1;
+            at += 2;
+        } else if rest.starts_with("*/") {
+            depth -= 1;
+            at += 2;
+            if depth == 0 {
+                return Some(at);
+            }
+        } else {
+            at += rest.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    None
+}
+
 struct Lexer<'a> {
     src: &'a str,
     b: &'a [u8],
@@ -581,23 +604,42 @@ impl<'a> Lexer<'a> {
 
     fn block_comment(&mut self) -> Result<(), Diag> {
         let start = self.pos;
-        let mut depth = 0usize;
-        while self.pos < self.b.len() {
-            let rest = &self.src[self.pos..];
-            if rest.starts_with("/*") {
-                depth += 1;
-                self.pos += 2;
-            } else if rest.starts_with("*/") {
-                depth -= 1;
-                self.pos += 2;
-                if depth == 0 {
-                    return Ok(());
-                }
-            } else {
-                self.pos += rest.chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+        self.pos = comment_end_over_lines(self.src, start)
+            .ok_or_else(|| Diag::new("unterminated block comment", Span::new(start, start + 2)))?;
+        Ok(())
+    }
+
+    /// Where a line that starts at `p` ends, if it holds only comments,
+    /// block comments and maybe a line comment after them. Such a line is
+    /// no line of code: its comments are kept, and its indentation does
+    /// not count (spec 2).
+    fn comments_only(&mut self, p: usize) -> Option<usize> {
+        let mut at = p;
+        let mut found = Vec::new();
+        let end = loop {
+            while at < self.b.len() && matches!(self.b[at], b' ' | b'\t' | b'\r') {
+                at += 1;
             }
+            let rest = &self.src[at..];
+            if rest.is_empty() || rest.starts_with('\n') {
+                break at;
+            }
+            if rest.starts_with("//") {
+                let end = self.eol(at);
+                found.push((at, end));
+                break end;
+            }
+            if !rest.starts_with("/*") {
+                return None;
+            }
+            let end = comment_end_over_lines(self.src, at)?;
+            found.push((at, end));
+            at = end;
+        };
+        for (start, end) in found {
+            self.comment(start, end);
         }
-        Err(Diag::new("unterminated block comment", Span::new(start, start + 2)))
+        Some(end)
     }
 
     /// Handle indentation at the start of a line. Returns false at end of file.
@@ -635,6 +677,12 @@ impl<'a> Lexer<'a> {
                     self.comment(p, eol);
                 }
                 self.pos = eol;
+                continue;
+            }
+            if rest.starts_with("/*")
+                && let Some(end) = self.comments_only(p)
+            {
+                self.pos = end;
                 continue;
             }
             if let Some(t) = tab_at {
@@ -1517,6 +1565,16 @@ mod tests {
 
     fn joined(src: &str) -> String {
         kinds(src).join(" ")
+    }
+
+    #[test]
+    fn a_line_of_only_block_comments_is_ignored_too() {
+        assert_eq!(
+            joined("a\n      /* deeper */\n  b /* tail */\n/* left */ /* and */ // more\n  c\n /* over\nlines */\n  d\n"),
+            "a NL IN b NL c NL d NL DE EOF"
+        );
+        // A comment before code is part of its line.
+        assert_eq!(joined("a\n  /* one */ b\n"), "a NL IN b NL DE EOF");
     }
 
     #[test]
