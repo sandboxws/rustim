@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 50 | 50 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 30 | 30 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 31 | 31 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 32 | 30 | 2 |
-| **All** | **198** | **194** | **4** |
+| **All** | **199** | **195** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1706,6 +1706,24 @@ for a member only when it started with a word and `!`, so a macro named
 by a path was read as a field or a variant: "expected `:`", or "fields
 must come before methods" after a method. Any path now starts a member.
 Test: `tests/generated/R30.rim`.
+
+### R31. A `}` in a comment ends the braces of a format string
+
+- [x] fixed: *Read a comment in the braces of a format string whole*
+
+*(Found in the fifth round, by the generated programs, 2026-12-13.)*
+
+```
+fn show(x: i32) -> String = f"{json! { [x /* } */] }}"     // refused
+```
+
+The code in the braces of a format string is ordinary code (spec 9), and
+a comment may stand between any two of its tokens (A.1). `rim` read past
+the literals in the code to find the `}` that closes it, but not past
+comments, so a `}` in one closed the braces: "unclosed delimiter", or
+"unterminated block comment" for `{x /* } */}`. A comment there is now
+read whole, and a `:` in it starts no format spec. Test:
+`tests/generated/R31.rim`.
 
 ## B: robustness
 

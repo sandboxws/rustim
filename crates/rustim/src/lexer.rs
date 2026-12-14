@@ -360,6 +360,8 @@ fn read_code_in(
             b'f' | b'b' | b'c' | b'r' if !s[..p].chars().next_back().is_some_and(is_ident_char) => {
                 prefixed_string_end(s, p, nesting).unwrap_or(p + 1)
             }
+            // A comment may hold any text, a bracket or a quote included.
+            b'/' if b.get(p + 1) == Some(&b'*') => block_comment_end(b, p)?,
             c @ (b'(' | b'[' | b'{') => {
                 let format = if c == b'(' { format_call_before(&s[from..p]) } else { None };
                 open.push((c, format, 0));
@@ -379,6 +381,28 @@ fn read_code_in(
         };
         if b[start..p.min(b.len())].contains(&b'\n') {
             return None;
+        }
+    }
+    None
+}
+
+/// Where the block comment at `p` ends, after its `*/`: block comments
+/// nest. `None` when the line ends first.
+fn block_comment_end(b: &[u8], p: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut q = p;
+    while q < b.len() && b[q] != b'\n' {
+        if b[q..].starts_with(b"/*") {
+            depth += 1;
+            q += 2;
+        } else if b[q..].starts_with(b"*/") {
+            depth -= 1;
+            q += 2;
+            if depth == 0 {
+                return Some(q);
+            }
+        } else {
+            q += 1;
         }
     }
     None
