@@ -330,7 +330,9 @@ fn report(case: u64, broken: &Broken, input: &str) -> String {
 
 fn run(cases: u64, seed: u64) {
     let mut rim = Vec::new();
-    for dir in ["tests/golden", "examples", "tests/fixtures"] {
+    // The programs of tests/generated are bugs that generated programs
+    // found: what is near them may break too.
+    for dir in ["tests/golden", "examples", "tests/fixtures", "tests/generated"] {
         files(&root().join(dir), "rim", &mut rim);
     }
     let mut rust = Vec::new();
