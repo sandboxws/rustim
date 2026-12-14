@@ -1800,8 +1800,9 @@ Four rules that the grammar above does not say:
 
 - The value of a `let_condition` ends before `and` and `or`, which join the
   parts of a `let_chain`: `if let Some(x) = a and b` tests `b` too. A value
-  that holds either needs parentheses. It may be a range of such values:
-  `if let r = 0..n and n > 2`.
+  that holds either needs parentheses. It may be a range of such values,
+  `if let r = 0..n and n > 2`, or a pipe of one,
+  `if let Some(n) = text |> parse and n > 0`.
 - The right side of `|>` is a path or a call of one, and may end in `?` or
   `.await` (section 7, Pipes).
 - An `implicit_field_expression` stands at the start of a call argument,

@@ -1,0 +1,25 @@
+// R20: a pipe was refused where a match guard, the value of a `let` in a
+// condition, or a clause of a comprehension stands, and in a `let` it took
+// the `let` for its value: `if let Some(n) = o |> id` was
+// `id(let Some(n) = o)`. Each takes a pipe. In a `let` it ends before `and`
+// and `or`, as the value does.
+fn id(o: Option[i32]) -> Option[i32] = o
+
+fn even(n: &i32) -> bool = n % 2 == 0
+
+fn twice(v: Vec[i32]) -> Vec[i32] = v.iter().map(x => x * 2).collect()
+
+fn classify(o: Option[i32]) -> i32
+  match o
+    Some(n) if &n |> even -> n
+    _ -> 0
+
+fn first(o: Option[i32]) -> i32 = if let Some(n) = o |> id and n > 0 then n else 0
+
+fn total(mut v: Vec[i32]) -> i32
+  let mut sum = 0
+  while let Some(n) = &mut v |> Vec.pop
+    sum += n
+  sum
+
+fn evens(v: Vec[i32]) -> Vec[i32] = (x for x in v |> twice if &x |> even).collect()

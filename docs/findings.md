@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 38 | 38 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 19 | 19 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 20 | 20 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 22 | 20 | 2 |
-| **All** | **160** | **156** | **4** |
+| **All** | **161** | **157** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1191,6 +1191,27 @@ fn f(x: i32) -> i32 = x.. |> first    // expected an expression, found `|>`
 `x.. |> first` is `first(x..)`. After `..` the compiler read an end
 whenever the next token could start an expression, and took `|>` for one.
 Now `|>` ends the range, also when it starts the next line.
+
+### R20. A pipe is refused in a guard, and in a comprehension's clauses, and takes a `let` for its value
+
+- [x] fixed: *Read a pipe in a guard, a let condition and a comprehension's clauses*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+Some(n) if &n |> even -> n            // expected `->`, found `|>`
+if let Some(n) = o |> id then n       // `let` cannot be used as a value
+(x for x in v |> twice if &x |> even) // expected `)`, found `|>`
+```
+
+A guard, a condition and the clauses of a comprehension each take an
+expression, and a pipe is one. The compiler read a pipe after the
+condition of `if`, `while` and `for` and after the scrutinee of `match`,
+but not after a guard or a clause of a comprehension. After the value of
+a `let` in a condition it read none either, so the pipe that `if` reads
+took the whole `let` for its value: `id(let Some(n) = o)`. Each place now
+reads a pipe. In a `let`, the pipe ends before `and` and `or`, as the
+value does: `if let Some(n) = o |> id and n > 0`.
 
 ## B: robustness
 

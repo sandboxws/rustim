@@ -247,10 +247,13 @@ impl Parser {
                 if self.eat_kw("for") {
                     let pat = self.pattern()?;
                     self.expect_kw("in")?;
-                    let iter = self.range()?;
+                    let start = self.span();
+                    let iter = self.range().and_then(|e| self.pipes(e, start))?;
                     clauses.push(Clause::For { pat, iter });
                 } else if self.eat_kw("if") {
-                    clauses.push(Clause::If(self.binary(0)?));
+                    let start = self.span();
+                    let cond = self.binary(0).and_then(|e| self.pipes(e, start))?;
+                    clauses.push(Clause::If(cond));
                 } else {
                     return Ok(clauses);
                 }
@@ -998,8 +1001,10 @@ impl Parser {
                 let pat = self.pattern()?;
                 self.expect("=")?;
                 // The value ends before `and` and `or`, which join a chain
-                // of conditions; it may be a range of such values.
-                let expr = self.range_of(3)?;
+                // of conditions; it may be a range of such values, and a
+                // pipe of one.
+                let value_start = self.span();
+                let expr = self.range_of(3).and_then(|e| self.pipes(e, value_start))?;
                 Ok(self.mk(ExprKind::Let { pat, expr: Box::new(expr) }, start))
             }
             "matches" if self.at_n(1, "(") => {
@@ -1117,7 +1122,8 @@ impl Parser {
             let pat = self.pattern()?;
             let guard = if self.eat_kw("if") {
                 let outer = self.guard_at.replace(self.pos);
-                let g = self.range();
+                let g_start = self.span();
+                let g = self.range().and_then(|e| self.pipes(e, g_start));
                 self.guard_at = outer;
                 Some(g?)
             } else {
