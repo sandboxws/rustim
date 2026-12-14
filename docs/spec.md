@@ -790,6 +790,10 @@ let report = orders
   pipeline in parentheses, `(text |> parse).len()`.
 - The value becomes the first argument, and nothing else is guessed:
   `x |> f(5)` is always `f(x, 5)`.
+- The call may end with a trailing closure, its last argument:
+  `jobs |> retry(3) n => n * 2` is `retry(jobs, 3, |n| n * 2)`. The body
+  goes as far as any trailing closure's (Trailing closures), so the pipe
+  ends with it, and a `?` after it is the body's.
 - `|>` binds looser than every other operator, ranges included, and tighter
   than assignment. `a + 1 |> f` is `f(a + 1)`.
 - A line that starts with `|>` continues the line above. So does a line

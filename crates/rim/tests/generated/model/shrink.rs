@@ -715,6 +715,9 @@ impl Edit {
                 for a in target.args.iter_mut().flatten() {
                     self.expr(a);
                 }
+                if let Some(c) = &mut target.closure {
+                    self.expr(c);
+                }
             }
             Expr::Closure { params, ret, body, .. } => {
                 self.closure_params(params);
@@ -1087,6 +1090,9 @@ fn replacements(e: &Expr) -> Vec<Expr> {
             }
             if t.tries > 0 {
                 out.push(with(PipeTarget { tries: t.tries - 1, ..(**t).clone() }));
+            }
+            if t.closure.is_some() {
+                out.push(with(PipeTarget { closure: None, ..(**t).clone() }));
             }
         }
         Expr::Method { recv, name, args_ty, args } => {
@@ -2041,6 +2047,14 @@ impl Validator {
             PipeFn::Dbg => self.builtin_free("dbg"),
         }
         t.args.iter().flatten().for_each(|a| self.argument(a));
+        // A closure after the call ends the pipe: no `?` follows it, and
+        // with no parentheses it follows a plain name (spec 7).
+        if let Some(c) = &t.closure {
+            if !matches!(**c, Expr::Closure { .. }) || t.tries > 0 || t.args.is_none() && !bare_target(t) {
+                self.fail();
+            }
+            self.argument(c);
+        }
     }
 
     /// A builtin macro is called only where no function takes its name.

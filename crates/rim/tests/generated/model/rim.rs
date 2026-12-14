@@ -107,6 +107,7 @@ fn right_open(e: &Expr) -> bool {
             | Expr::Range { end: None, .. }
             | Expr::ConstLine(_)
     ) || matches!(e, Expr::Trailing { call, .. } if matches!(trailing_closure(call), Some(Expr::Closure { .. })))
+        || matches!(e, Expr::Pipe(_, t) if t.closure.is_some())
 }
 
 /// The closure that a trailing call passes last, if it is one.
@@ -116,15 +117,6 @@ pub fn trailing_closure(call: &Expr) -> Option<&Expr> {
         _ => return None,
     };
     args.last().filter(|a| matches!(a, Expr::Closure { .. } | Expr::ClosureBlock { .. }))
-}
-
-/// Whether a closure's parameters are written without parentheses: one
-/// name or `_`, with no type, and no return type.
-fn bare_params(params: &[(Pat, Option<Type>)], ret: Option<&Type>) -> bool {
-    params.len() == 1
-        && params[0].1.is_none()
-        && ret.is_none()
-        && matches!(params[0].0, Pat::Wild | Pat::Bind { by_ref: false, mutable: false, sub: None, .. })
 }
 
 /// An expression written with an indented block, which ends its line.
@@ -709,6 +701,13 @@ impl Printer {
                     None => {}
                 }
             }
+            // A closure after the target could not be told from the body
+            // of the head (spec 7).
+            Expr::Pipe(_, target) if target.closure.is_some() => {
+                self.w("(");
+                self.expr(e, FREE);
+                self.w(")");
+            }
             Expr::Pipe(value, target) => {
                 let open = matches!(**value, Expr::Range { end: None, .. });
                 self.let_value(value, Ctx { follows: !open, ..ctx });
@@ -744,6 +743,22 @@ impl Printer {
         }
         for _ in 0..t.tries {
             self.w("?");
+        }
+        if let Some(closure) = &t.closure {
+            let Expr::Closure { moves, params, ret, body } = &**closure else {
+                self.misprinted = true;
+                return;
+            };
+            if t.tries > 0 || t.args.is_none() && !bare_target(t) {
+                self.misprinted = true;
+            }
+            // Its body stays on the line (spec 7).
+            self.w(" ");
+            self.closure_head(*moves, params, ret.as_ref());
+            self.w(" => ");
+            self.no_break += 1;
+            self.expr(body, FREE);
+            self.no_break -= 1;
         }
     }
 
@@ -1687,10 +1702,10 @@ impl Printer {
             Expr::Attributed(a, x) => {
                 self.w(a.rim);
                 self.w(" ");
-                // A trailing call and a `match` with no arms go in
-                // parentheses there, always: in a head they are needed, and
-                // the Rust keeps them (`one_term`).
-                if matches!(**x, Expr::Trailing { .. } | Expr::MatchNone(_)) {
+                // A trailing call, a pipe into one and a `match` with no
+                // arms go in parentheses there, always: in a head they are
+                // needed, and the Rust keeps them (`one_term`).
+                if !one_term(x) && matches!(**x, Expr::Trailing { .. } | Expr::Pipe(..) | Expr::MatchNone(_)) {
                     self.w("(");
                     self.expr(x, FREE);
                     self.w(")");
@@ -1826,6 +1841,12 @@ impl Printer {
                 }
             }
             Expr::Pipe(value, target) => {
+                // A closure after the target could not be told from the
+                // body of a head (spec 7).
+                let head = target.closure.is_some() && self.heads.last() == Some(&self.parens);
+                if head {
+                    self.w("(");
+                }
                 // A range with no end may stand before `|>`, which cannot
                 // start one.
                 let open = matches!(**value, Expr::Range { end: None, .. });
@@ -1836,6 +1857,9 @@ impl Printer {
                     self.trailing_op("|>", 4);
                 }
                 self.pipe_target(target);
+                if head {
+                    self.w(")");
+                }
             }
             Expr::Closure { moves, params, ret, body } => {
                 self.closure_head(*moves, params, ret.as_ref());

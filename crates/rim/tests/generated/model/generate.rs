@@ -1353,11 +1353,18 @@ impl Gen {
         };
         let rest = arity.saturating_sub(1);
         let args = if rest > 0 || self.r.one_in(3) { Some(self.call_args(rest, d)) } else { None };
-        let mut func = func;
+        // Now and then a closure follows the call, its last argument
+        // (spec 7). Its body goes as far as the pipe does, so no `?`
+        // follows, and with no parentheses it follows a plain name.
+        let closure = if !matches!(func, PipeFn::Dbg) && self.r.one_in(8) { Some(Box::new(self.closure(d))) } else { None };
+        let mut t = PipeTarget { func, args, tries: 0, closure };
+        if t.closure.is_some() && t.args.is_none() && !bare_target(&t) {
+            t.args = Some(Vec::new());
+        }
         // With no call after it, `f[T]` is an index: generic arguments
         // there are written `f::[T]` (spec 5).
-        if args.is_none()
-            && let PipeFn::Path(segs) = &mut func
+        if t.args.is_none()
+            && let PipeFn::Path(segs) = &mut t.func
         {
             for s in segs.iter_mut().filter(|s| !s.args.is_empty() && s.name.starts_with(|c: char| c.is_lowercase())) {
                 s.turbofish = true;
@@ -1365,8 +1372,8 @@ impl Gen {
         }
         let tries = self.r.weighted(&[8, 2, 1]);
         // No `?` in a lazy comprehension.
-        let tries = if self.in_lazy { 0 } else { tries };
-        PipeTarget { func, args, tries }
+        t.tries = if self.in_lazy || t.closure.is_some() { 0 } else { tries };
+        t
     }
 
     /// A function to pipe into: one to call, by its path or in a local.

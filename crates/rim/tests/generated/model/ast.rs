@@ -520,12 +520,41 @@ pub enum PipeFn {
 }
 
 /// The right side of `|>`: what it calls, the arguments after the value if
-/// written in parentheses, and how many `?` follow.
+/// written in parentheses, how many `?` follow, and a closure written
+/// after it.
 #[derive(Clone, Debug)]
 pub struct PipeTarget {
     pub func: PipeFn,
     pub args: Option<Vec<Expr>>,
     pub tries: usize,
+    /// The call's last argument, written after it (spec 7):
+    /// `x |> retry(3) n => n * 2`. Its body goes as far as a trailing
+    /// closure's, so no `?` follows.
+    pub closure: Option<Box<Expr>>,
+}
+
+/// Whether a pipe's target may have its closure after the function's name,
+/// with no parentheses: the closure starts with a parameter name, `_` or
+/// `move`, and the function is a plain name (spec 7).
+pub fn bare_target(t: &PipeTarget) -> bool {
+    let named = match &t.func {
+        PipeFn::Path(segs) => segs.iter().all(|s| s.args.is_empty()),
+        PipeFn::Local(_) => true,
+        PipeFn::Method { args_ty, .. } => args_ty.is_empty(),
+        PipeFn::Dbg => false,
+    };
+    named
+        && matches!(t.closure.as_deref(), Some(Expr::Closure { moves, params, ret, .. })
+            if *moves || bare_params(params, ret.as_ref()))
+}
+
+/// Whether a closure's parameters are written without parentheses: one
+/// name or `_`, with no type, and no return type.
+pub fn bare_params(params: &[(Pat, Option<Type>)], ret: Option<&Type>) -> bool {
+    params.len() == 1
+        && params[0].1.is_none()
+        && ret.is_none()
+        && matches!(params[0].0, Pat::Wild | Pat::Bind { by_ref: false, mutable: false, sub: None, .. })
 }
 
 /// The call a pipe means: `value |> f(args)` calls `f` with the value as
@@ -534,6 +563,7 @@ pub struct PipeTarget {
 pub fn pipe_call(value: &Expr, t: &PipeTarget) -> Expr {
     let mut args = vec![value.clone()];
     args.extend(t.args.iter().flatten().cloned());
+    args.extend(t.closure.iter().map(|c| (**c).clone()));
     let mut call = match &t.func {
         PipeFn::Path(segs) => Expr::Call(Box::new(Expr::Path(segs.clone())), args),
         PipeFn::Local(name) => Expr::Call(Box::new(Expr::Local(name.clone())), args),
@@ -971,8 +1001,9 @@ pub fn own_type(name: &str, generics: &[GenericParam]) -> Type {
 
 /// Whether an attribute before the expression's Rust belongs to all of it.
 /// Rust takes none before a binary operation, a cast, a range or an
-/// assignment, and gives `#[a] x + y` to `x` alone. A trailing call is
-/// written in parentheses after an attribute, which the Rust keeps.
+/// assignment, and gives `#[a] x + y` to `x` alone. A trailing call, and a
+/// pipe into one, is written in parentheses after an attribute, which the
+/// Rust keeps.
 pub fn one_term(e: &Expr) -> bool {
     !matches!(
         e,
@@ -983,7 +1014,7 @@ pub fn one_term(e: &Expr) -> bool {
             | Expr::Compound(..)
             | Expr::Trailing { .. }
             | Expr::MatchNone(_)
-    )
+    ) && !matches!(e, Expr::Pipe(_, t) if t.closure.is_some())
 }
 
 /// The parameters of a closure, each with its type if written.

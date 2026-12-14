@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 45 | 44 | 1 |
-| **All** | **229** | **226** | **3** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 46 | 45 | 1 |
+| **All** | **230** | **227** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -465,7 +465,7 @@ it ends with. Spec 12, under single-file programs, now says so. Test:
 
 - [x] fixed: *Keep a comment before a closing bracket out of the block before it*
 
-*(Found in the fifth round, while the model was taught comments at the start of a line, 2026-12-14.)*
+*(Found in the fifth round, while the model was taught pipes into a call with a trailing closure, 2026-12-14.)*
 
 ```
 fn f(c: bool, xs: Vec[i32]) -> usize
@@ -3687,3 +3687,26 @@ a value when one can be read: `size_of[*const u8]()` holds `*` and a
 that the compiler is checked with, and from 10,000 of them on, checks that
 together they use every rule of Appendix A that makes a node; `just
 generated` runs it after the compiler's test.
+
+### E46. The spec does not say that a pipe may end with a trailing closure
+
+- [x] fixed: *Generate pipes into a call with a trailing closure*
+
+*(Found in the fifth round, by hand, while tree-sitter was given the generated programs, 2026-12-14.)*
+
+```
+let doubled = jobs |> retry(3) n => n * 2      // retry(jobs, 3, |n| n * 2)
+```
+
+The right side of `|>` is a function name or a call of one (spec 7), and a
+call may take a trailing closure, so the compiler reads this as `retry(jobs,
+3, |n| n * 2)`. The spec said nothing of the two together, and neither the
+generated programs nor the corpus of tree-sitter held one, so a change to
+the grammar could drop the form without a test noticing. One did: the fix
+of E45 narrowed the right side of a pipe, and the grammar failed on the
+form until an example written by hand showed it. E45's commit puts it in
+the corpus, in "The right side of a pipe is a path or a call of one"
+(`editors/tree-sitter-rustim/test/corpus/expressions.txt`). Spec 7 now
+says so, and the model writes the form: a closure after the call's
+parentheses, or after a plain name, with no `?` after it, which would be
+the body's. Test: the generated programs.

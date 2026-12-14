@@ -181,7 +181,7 @@ impl Gen {
                 s.turbofish = true;
             }
         }
-        Expr::Pipe(Box::new(value), Box::new(PipeTarget { func, args, tries: 0 }))
+        Expr::Pipe(Box::new(value), Box::new(PipeTarget { func, args, tries: 0, closure: None }))
     }
 
     /// `exit` and its code, or `abort`.
