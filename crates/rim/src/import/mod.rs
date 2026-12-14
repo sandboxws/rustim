@@ -953,6 +953,38 @@ fn time() -> libc.timeval = libc.timeval { tv_sec: 0, @cfg(unix) tv_usec: 0 }
         assert_eq!(rim(rust), want);
     }
 
+    /// A comment inside an attribute on one line goes with the attribute,
+    /// which is written as it is, and is not written again after it.
+    #[test]
+    fn a_comment_inside_an_attribute_is_written_once() {
+        let rust = "\
+#![warn(missing_docs, /* later */)]
+
+#[allow(dead_code /* why */)]
+fn g() {}
+
+struct S;
+
+impl S {
+    #[allow(clippy::needless_pass_by_ref_mut/* an accessor */)]
+    fn h(&self) {}
+}
+";
+        let want = "\
+@!warn(missing_docs, /* later */)
+
+@allow(dead_code /* why */)
+fn g() = ()
+
+struct S
+
+impl S
+  @allow(clippy::needless_pass_by_ref_mut/* an accessor */)
+  fn h(self) = ()
+";
+        assert_eq!(rim(rust), want);
+    }
+
     #[test]
     fn comments_among_attributes_keep_their_places() {
         let rust = "\

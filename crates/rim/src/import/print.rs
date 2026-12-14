@@ -625,7 +625,21 @@ impl<'a> Printer<'a> {
             return Ok(());
         }
         self.w(rest.trim_end());
+        // The comments in it went with it.
+        self.pass_comments_in(self.offset(path.span().end()), self.offset(a.span().end()));
         Ok(())
+    }
+
+    /// Pass over the comments from `from` to `to`, which were written with
+    /// the text they are in. One before `from` is still to be written, and
+    /// so are those after it.
+    fn pass_comments_in(&mut self, from: usize, to: usize) {
+        while let Some(c) = self.comments.get(self.next_comment)
+            && c.at >= from
+            && c.at < to
+        {
+            self.next_comment += 1;
+        }
     }
 
     fn vis(&mut self, v: &Visibility) -> R {

@@ -23,11 +23,11 @@ order of importance.
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 37 | 37 | 0 |
 | [B: robustness](#b-robustness) | 7 | 7 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
-| [I: rim import](#i-rim-import) | 12 | 12 | 0 |
+| [I: rim import](#i-rim-import) | 13 | 13 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 46 | 45 | 1 |
-| **All** | **231** | **228** | **3** |
+| **All** | **232** | **229** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -2614,6 +2614,33 @@ returns, as `return` does, but not where it stood in parentheses, as a
 `return` in the middle of a line has to in Rustim. The generated programs
 of the fifth round compare with that relation, and showed it. A unit test
 of `normalize.rs` now has the case.
+
+### I13. A comment inside an attribute on one line is imported twice
+
+- [x] fixed: *Write a comment inside an attribute once*
+
+*(Found in the fifth round, by the corpus of the most downloaded crates: futures-core, futures-io, futures-sink and hyper, 2026-12-14.)*
+
+```
+#![warn(missing_docs, /* unsafe_op_in_unsafe_fn */)]
+```
+
+came out as
+
+```
+@!warn(missing_docs, /* unsafe_op_in_unsafe_fn */)
+/* unsafe_op_in_unsafe_fn */
+```
+
+and so did `#[allow(clippy::rest_pattern_accessible_field/*reason: this is
+an accessor*/)]` above two of hyper's methods. An attribute is written as
+it is after its path, comments and all, and the comment was then written
+again on its own line, among the comments still to be placed. The program
+was the same, so the importer's check passed. Cause: `attr` in
+`import/print.rs` (around line 583) passed over the comments it copied
+only when the attribute ran over several lines; now it does on one line
+too. Test: `a_comment_inside_an_attribute_is_written_once` in
+`crates/rim/src/import/mod.rs`.
 
 ## P: rustc's messages respelled
 
