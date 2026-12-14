@@ -14,6 +14,14 @@ use super::rim::{block_form, trailing_closure};
 pub fn shrink(file: &File, fails: &mut dyn FnMut(&File) -> bool, budget: usize) -> File {
     let mut best = file.clone();
     let mut tries = 0;
+    // Without comments, if they have nothing to do with it.
+    if best.layout != 0 {
+        let plain = File { layout: 0, ..best.clone() };
+        tries += 1;
+        if fails(&plain) {
+            best = plain;
+        }
+    }
     loop {
         let mut changed = false;
         let mut k = 0;
@@ -70,7 +78,7 @@ impl Edit {
             let unused = |name: &str| {
                 let others: Vec<Item> =
                     f.items.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, item)| item.clone()).collect();
-                !mentions(&super::rim::file(&File { items: others, script: f.script.clone() }).text, name)
+                !mentions(&super::rim::file(&File { items: others, script: f.script.clone(), layout: f.layout }).text, name)
             };
             let removable = match &f.items[i] {
                 Item::Fn(_) | Item::Impl(_) => true,
@@ -114,7 +122,7 @@ impl Edit {
         }
         // An item of a module, at any depth, on the same terms.
         for (items, taken) in mod_removals(&f.items) {
-            let smaller = File { items, script: f.script.clone() };
+            let smaller = File { items, script: f.script.clone(), layout: f.layout };
             let unused = |name: &str| !mentions(&super::rim::file(&smaller).text, name);
             let removable = match &taken {
                 Item::Value(v) => v.name == "_" || unused(&v.name),

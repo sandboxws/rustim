@@ -226,6 +226,9 @@ pub struct Printed {
     /// that the Rustim is not the program: the generator should not make
     /// one, and a smaller program that has one is no smaller case.
     pub misprinted: bool,
+    /// The labels of the comments written, `k0`, `k1`, ...: each is in one
+    /// comment, and in nothing else of the program.
+    pub comments: Vec<String>,
 }
 
 pub fn file(f: &File) -> Printed {
@@ -240,11 +243,12 @@ pub fn file(f: &File) -> Printed {
         .collect();
     let mut values = Vec::new();
     declared_values(&all, &mut values);
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types, values, misprinted: false };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types, values, misprinted: false, layout: f.layout, comments: Vec::new(), flat: None, no_break: 0 };
     for (i, item) in f.items.iter().enumerate() {
         if i > 0 {
             p.w("\n");
         }
+        p.own_line(0);
         p.item(item);
     }
     // A single-file program's statements, with items among them.
@@ -253,15 +257,17 @@ pub fn file(f: &File) -> Printed {
             p.w("\n");
         }
         for s in stmts {
+            p.own_line(0);
             p.stmt(s, 0);
         }
     }
-    Printed { text: p.out, names: p.names, misprinted: p.misprinted }
+    p.own_line(0);
+    Printed { text: p.out, names: p.names, misprinted: p.misprinted, comments: p.comments }
 }
 
 /// A type alone, as Rustim.
 pub fn ty_text(t: &Type) -> String {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types: Vec::new(), values: Vec::new(), misprinted: false };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types: Vec::new(), values: Vec::new(), misprinted: false, layout: 0, comments: Vec::new(), flat: None, no_break: 0 };
     p.ty(t, TyCtx::Top);
     p.out
 }
@@ -269,7 +275,7 @@ pub fn ty_text(t: &Type) -> String {
 /// The generic parameters of a function (`[a, T: Clone]`) and its `where`
 /// clause, as Rustim.
 pub fn generics_text(ps: &[GenericParam], preds: &[Pred]) -> (String, String) {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types: Vec::new(), values: Vec::new(), misprinted: false };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types: Vec::new(), values: Vec::new(), misprinted: false, layout: 0, comments: Vec::new(), flat: None, no_break: 0 };
     p.generics(ps);
     let generics = std::mem::take(&mut p.out);
     p.preds(preds);
@@ -298,6 +304,17 @@ struct Printer {
     /// The constants and statics the file declares: values whatever their
     /// names look like.
     values: Vec<String>,
+    /// See `File`.
+    layout: u64,
+    /// See `Printed`.
+    comments: Vec<String>,
+    /// The indentation of the line being written, while it may be broken
+    /// where it goes on (spec 2): a line with no block of its own.
+    flat: Option<usize>,
+    /// While above zero, the line is not broken: in the condition of an `if
+    /// ... then ... else`, where a deeper line inside brackets would open a
+    /// block before `then` comes.
+    no_break: usize,
     /// See `Printed`.
     misprinted: bool,
 }
@@ -349,6 +366,30 @@ fn use_path(segs: &[String]) -> String {
     out
 }
 
+/// Code after the comments that come first in it: they are no tokens
+/// (A.1).
+fn code_start(text: &str) -> &str {
+    let mut t = text.trim_start();
+    loop {
+        if let Some(rest) = t.strip_prefix("/*") {
+            t = rest[rest.find("*/").map_or(rest.len(), |i| i + 2)..].trim_start();
+        } else if let Some(rest) = t.strip_prefix("//") {
+            t = rest[rest.find('\n').unwrap_or(rest.len())..].trim_start();
+        } else {
+            return t;
+        }
+    }
+}
+
+/// Code before the comments that end it.
+fn code_end(text: &str) -> &str {
+    let mut t = text.trim_end();
+    while t.ends_with("*/") {
+        t = t[..t.rfind("/*").unwrap_or(0)].trim_end();
+    }
+    t
+}
+
 /// The expression in any parentheses written around it.
 fn unparen(e: &Expr) -> &Expr {
     match e {
@@ -393,6 +434,105 @@ impl Printer {
     /// none of the code's.
     fn raw(&mut self, s: &str) {
         self.out.push_str(s);
+    }
+
+    /// Whether to lay something out here, once in `n` times, by the layout
+    /// seed and the text from the start of the line before: a smaller
+    /// program keeps the choices of the lines it keeps.
+    fn chance(&self, what: u64, n: u64) -> bool {
+        if self.layout == 0 {
+            return false;
+        }
+        let above = self.out.trim_end_matches(|c| c != '\n').trim_end_matches('\n');
+        let from = above.rfind('\n').map_or(0, |i| i + 1);
+        let mut h = self.layout ^ what.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        for b in self.out[from..].bytes() {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3);
+        }
+        h ^= h >> 29;
+        h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        h ^= h >> 32;
+        h.is_multiple_of(n)
+    }
+
+    /// A new comment, `// k3` or `/* k3 */`, which spec 2 says the Rust
+    /// keeps.
+    fn comment(&mut self, line: bool) -> String {
+        let label = format!("k{}", self.comments.len());
+        let text = if line { format!("// {label}") } else { format!("/* {label} */") };
+        self.comments.push(label);
+        text
+    }
+
+    /// The end of a line of code, now and then with a comment.
+    fn eol(&mut self) {
+        if self.chance(1, 7) {
+            let c = self.comment(self.chance(2, 2));
+            self.raw(" ");
+            self.raw(&c);
+        }
+        self.w("\n");
+    }
+
+    /// Now and then, a comment on a line of its own, indented by `indent`.
+    fn own_line(&mut self, indent: usize) {
+        if self.chance(3, 9) {
+            let c = self.comment(self.chance(4, 2));
+            self.indent(indent);
+            self.raw(&c);
+            self.w("\n");
+        }
+    }
+
+    /// Now and then, the end of a line that goes on in the next one, which
+    /// is indented deeper (spec 2): where the line ends with an operator, or
+    /// the next starts with `.`, `and`, `or` or `|>`, and anywhere inside
+    /// brackets. Says whether it broke the line.
+    fn brk(&mut self, what: u64) -> bool {
+        let Some(indent) = self.flat else { return false };
+        // A line that ends with `=>` opens the closure's block, and one of
+        // only `rust`, maybe with comments after it, opens a block of Rust
+        // when a deeper line follows (spec 10).
+        let line = &self.out[self.out.rfind('\n').map_or(0, |i| i + 1)..];
+        if self.in_string
+            || self.no_break > 0
+            || code_end(&self.out).ends_with("=>")
+            || code_end(line.trim_start()) == "rust"
+            || !self.chance(10 + what, 7)
+        {
+            return false;
+        }
+        self.eol();
+        self.indent(indent + 4);
+        true
+    }
+
+    /// An operator that may end a line: ` + `, or ` +` and a break.
+    fn trailing_op(&mut self, op: &str, what: u64) {
+        self.w(" ");
+        self.w(op);
+        if !self.brk(what) {
+            self.w(" ");
+        }
+    }
+
+    /// An operator that may start a line: ` and `, or a break and `and `.
+    fn leading_op(&mut self, op: &str, what: u64) {
+        if !self.brk(what) {
+            self.w(" ");
+        }
+        self.w(op);
+        self.w(" ");
+    }
+
+    /// Now and then, a comment between two tokens (A.1), in the code of a
+    /// format string too.
+    fn between(&mut self) {
+        if self.chance(5, 13) {
+            let c = self.comment(false);
+            self.raw(&c);
+            self.raw(" ");
+        }
     }
 
     /// The lines of raw Rust after the line that opens their block, which
@@ -443,7 +583,7 @@ impl Printer {
     /// of raw tokens follows it.
     fn macro_line(&mut self, path: &[String], args: &MacroArgs, indent: usize) {
         self.macro_call(path, args);
-        self.w("\n");
+        self.eol();
         if let MacroArgs::Block(lines) = args {
             self.raw_lines(lines, indent);
         }
@@ -477,7 +617,7 @@ impl Printer {
     fn guard_dot(&mut self, open: &str, close: &str, print: impl FnOnce(&mut Self)) {
         let at = self.out.len();
         print(self);
-        let text = &self.out[at..];
+        let text = code_start(&self.out[at..]);
         if text.starts_with('.') && !text.starts_with("..") {
             self.out.insert_str(at, open);
             for (pos, _) in self.names.iter_mut().filter(|(pos, _)| *pos >= at) {
@@ -492,9 +632,17 @@ impl Printer {
     fn arguments(&mut self, args: &[Expr]) {
         for (i, a) in args.iter().enumerate() {
             if i > 0 {
-                self.w(", ");
+                self.w(",");
+                if !self.brk(5) {
+                    self.w(" ");
+                }
+            } else {
+                self.brk(6);
             }
             self.argument(a);
+        }
+        if !args.is_empty() {
+            self.brk(7);
         }
     }
 
@@ -599,14 +747,15 @@ impl Printer {
         match item {
             Item::Fixed { rim, .. } => self.w(rim),
             Item::Raw(lines) => {
-                self.w("rust\n");
+                self.w("rust");
+                self.eol();
                 self.raw_lines(lines, indent);
             }
             Item::MacroRules(name, rules) => {
                 self.w(&format!("macro_rules! {name}"));
                 match rules {
                     MacroRules::Block(lines) => {
-                        self.w("\n");
+                        self.eol();
                         self.raw_lines(lines, indent);
                     }
                     MacroRules::Tree(open, body) => {
@@ -630,7 +779,7 @@ impl Printer {
                     self.w("unsafe ");
                 }
                 self.w(b.abi);
-                self.w("\n");
+                self.eol();
                 for f in &b.items {
                     self.indent(indent + 2);
                     self.attrs(&f.attrs, indent + 2);
@@ -667,7 +816,7 @@ impl Printer {
                             self.ty(ty, TyCtx::Top);
                         }
                     }
-                    self.w("\n");
+                    self.eol();
                 }
             }
             Item::ExternCrate { public, name, rename } => {
@@ -676,7 +825,7 @@ impl Printer {
                 if let Some(r) = rename {
                     self.w(&format!(" as {r}"));
                 }
-                self.w("\n");
+                self.eol();
             }
             Item::Fn(f) => self.func(f, indent),
             Item::Type(t) => self.type_def(t),
@@ -694,14 +843,16 @@ impl Printer {
                 self.attrs(&t.attrs, indent);
                 self.w("test ");
                 self.w(&t.rim);
-                self.w("\n");
+                self.eol();
                 self.block(&t.body, indent + 2);
             }
             Item::Mod(m) => {
                 self.attrs(&m.attrs, indent);
                 self.public(m.public);
-                self.w(&format!("mod {}\n", m.name));
+                self.w(&format!("mod {}", m.name));
+                self.eol();
                 for i in &m.items {
+                    self.own_line(indent + 2);
                     self.indent(indent + 2);
                     self.item_in(i, indent + 2);
                 }
@@ -711,7 +862,7 @@ impl Printer {
                 self.public(u.public);
                 self.w("use ");
                 self.use_tree(&u.tree);
-                self.w("\n");
+                self.eol();
             }
             Item::Alias(a) => {
                 self.attrs(&a.attrs, indent);
@@ -726,7 +877,7 @@ impl Printer {
                 if a.where_after {
                     self.preds(&a.preds);
                 }
-                self.w("\n");
+                self.eol();
             }
         }
     }
@@ -808,10 +959,10 @@ impl Printer {
                 self.tail(e, indent);
             }
             Body::Block(b) => {
-                self.w("\n");
+                self.eol();
                 self.block(b, indent + 2);
             }
-            Body::Decl => self.w("\n"),
+            Body::Decl => self.eol(),
         }
     }
 
@@ -830,12 +981,14 @@ impl Printer {
     }
 
     fn member(&mut self, m: &Member, indent: usize) {
+        self.own_line(indent);
         self.indent(indent);
         match m {
             Member::Fn(f) => self.func(f, indent),
             Member::Op(f) => self.func_named(f, indent, true),
             Member::Raw(lines) => {
-                self.w("rust\n");
+                self.w("rust");
+                self.eol();
                 self.raw_lines(lines, indent);
             }
             Member::Macro(path, args) => self.macro_line(path, args, indent),
@@ -848,7 +1001,7 @@ impl Printer {
                         self.w(" = ");
                         self.tail(e, indent);
                     }
-                    None => self.w("\n"),
+                    None => self.eol(),
                 }
             }
             Member::Type { name, bounds, value } => {
@@ -861,7 +1014,7 @@ impl Printer {
                     self.w(" = ");
                     self.ty(t, TyCtx::Top);
                 }
-                self.w("\n");
+                self.eol();
             }
         }
     }
@@ -879,7 +1032,7 @@ impl Printer {
         self.attrs(&t.docs, 0);
         for a in t.attrs.iter().chain(&t.cfg) {
             self.w(a);
-            self.w("\n");
+            self.eol();
         }
         self.public(t.public);
         self.w(match &t.shape {
@@ -904,7 +1057,7 @@ impl Printer {
         if let Shape::Braces = t.shape {
             self.w(" {}");
         }
-        self.w("\n");
+        self.eol();
         let mut lines = 0;
         match &t.shape {
             Shape::Fields(fs) | Shape::Union(fs) => {
@@ -912,7 +1065,7 @@ impl Printer {
                     self.indent(2);
                     self.attrs(&f.attrs, 2);
                     self.field(f);
-                    self.w("\n");
+                    self.eol();
                     lines += 1;
                 }
             }
@@ -931,12 +1084,16 @@ impl Printer {
                         // A field with a line of its own above it, a doc
                         // comment, puts each field on a line (spec 6).
                         VariantShape::Fields(fs) if fs.iter().any(|f| f.attrs.iter().any(|a| !a.on_line)) => {
-                            self.w(" {\n");
+                            self.w(" {");
+                            self.eol();
                             for (i, f) in fs.iter().enumerate() {
                                 self.indent(4);
                                 self.attrs(&f.attrs, 4);
                                 self.field(f);
-                                self.w(if i + 1 < fs.len() { ",\n" } else { "\n" });
+                                if i + 1 < fs.len() {
+                                    self.w(",");
+                                }
+                                self.eol();
                             }
                             self.indent(2);
                             self.w("}");
@@ -956,7 +1113,7 @@ impl Printer {
                     if let Some(v) = &v.value {
                         self.w(&format!(" = {v}"));
                     }
-                    self.w("\n");
+                    self.eol();
                     lines += 1;
                 }
             }
@@ -985,7 +1142,7 @@ impl Printer {
             self.w(" ");
             self.trait_ref(&i.trait_ref);
             self.preds(&i.preds);
-            self.w("\n");
+            self.eol();
             for m in &i.members {
                 self.member(m, 4);
             }
@@ -1010,7 +1167,7 @@ impl Printer {
             self.ty(ty, TyCtx::Top);
         }
         self.preds(&t.preds);
-        self.w("\n");
+        self.eol();
         for m in &t.members {
             self.member(m, 2);
         }
@@ -1030,7 +1187,7 @@ impl Printer {
         }
         self.ty(&i.self_ty, TyCtx::Top);
         self.preds(&i.preds);
-        self.w("\n");
+        self.eol();
         for m in &i.members {
             self.member(m, 2);
         }
@@ -1038,8 +1195,10 @@ impl Printer {
 
     fn block(&mut self, b: &Block, indent: usize) {
         for s in &b.stmts {
+            self.own_line(indent);
             self.stmt(s, indent);
         }
+        self.own_line(indent);
     }
 
     fn stmt(&mut self, s: &Stmt, indent: usize) {
@@ -1057,14 +1216,21 @@ impl Printer {
                     (Some(e), Some(b)) => {
                         self.w(" = ");
                         self.expr(e, Ctx { min: LOWEST, follows: true });
-                        self.w(" else\n");
+                        self.w(" else");
+                        self.eol();
                         self.block(b, indent + 2);
+                    }
+                    (Some(e), None) if !block_form(e) => {
+                        let was = self.flat.replace(indent);
+                        self.trailing_op("=", 0);
+                        self.flat = was;
+                        self.tail(e, indent);
                     }
                     (Some(e), None) => {
                         self.w(" = ");
                         self.tail(e, indent);
                     }
-                    (None, _) => self.w("\n"),
+                    (None, _) => self.eol(),
                 }
             }
             Stmt::Expr(e) => {
@@ -1072,20 +1238,25 @@ impl Printer {
                 if matches!(e, Expr::Range { start: None, .. }) {
                     self.w("(");
                     self.expr(e, FREE);
-                    self.w(")\n");
+                    self.w(")");
+                    self.eol();
                 } else {
                     self.tail(e, indent);
                 }
             }
             Stmt::Raw(lines) => {
-                self.w("rust\n");
+                self.w("rust");
+                self.eol();
                 self.raw_lines(lines, indent);
             }
             Stmt::Discard(e) => {
                 self.w("_ = ");
                 self.tail(e, indent);
             }
-            Stmt::Unit => self.w("()\n"),
+            Stmt::Unit => {
+                self.w("()");
+                self.eol();
+            }
             Stmt::Item(item) => self.item_in(item, indent),
         }
     }
@@ -1097,21 +1268,22 @@ impl Printer {
             Expr::If(c, then, els) => {
                 self.w("if ");
                 self.head(|p| p.cond(c, false));
-                self.w("\n");
+                self.eol();
                 self.block(then, indent + 2);
                 let mut els = els.as_ref();
                 while let Some(e) = els {
                     self.indent(indent);
                     match e {
                         Else::Block(b) => {
-                            self.w("else\n");
+                            self.w("else");
+                            self.eol();
                             self.block(b, indent + 2);
                             els = None;
                         }
                         Else::If(c, b, more) => {
                             self.w("else if ");
                             self.head(|p| p.cond(c, false));
-                            self.w("\n");
+                            self.eol();
                             self.block(b, indent + 2);
                             els = more.as_deref();
                         }
@@ -1121,8 +1293,9 @@ impl Printer {
             Expr::Match(x, arms) => {
                 self.w("match ");
                 self.head(|p| p.expr(x, FREE));
-                self.w("\n");
+                self.eol();
                 for arm in arms {
+                    self.own_line(indent + 2);
                     self.indent(indent + 2);
                     self.attrs(&arm.attrs, indent + 2);
                     self.pat(&arm.pat);
@@ -1136,7 +1309,8 @@ impl Printer {
                             self.tail(e, indent + 2);
                         }
                         ArmBody::Block(b) => {
-                            self.w(" ->\n");
+                            self.w(" ->");
+                            self.eol();
                             self.block(b, indent + 4);
                         }
                     }
@@ -1146,7 +1320,7 @@ impl Printer {
                 self.label(label);
                 self.w("while ");
                 self.head(|p| p.cond(cond, false));
-                self.w("\n");
+                self.eol();
                 self.block(body, indent + 2);
             }
             Expr::For { label, pat, iter, body } => {
@@ -1155,26 +1329,30 @@ impl Printer {
                 self.pat(pat);
                 self.w(" in ");
                 self.head(|p| p.expr(iter, FREE));
-                self.w("\n");
+                self.eol();
                 self.block(body, indent + 2);
             }
             Expr::Loop { label, body } => {
                 self.label(label);
-                self.w("loop\n");
+                self.w("loop");
+                self.eol();
                 self.block(body, indent + 2);
             }
             Expr::Do { label, body } => {
                 self.label(label);
-                self.w("do\n");
+                self.w("do");
+                self.eol();
                 self.block(body, indent + 2);
             }
             Expr::Unsafe(b) => {
-                self.w("unsafe\n");
+                self.w("unsafe");
+                self.eol();
                 self.block(b, indent + 2);
             }
             Expr::ClosureBlock { moves, params, ret, body } => {
                 self.closure_head(*moves, params, ret.as_ref());
-                self.w(" =>\n");
+                self.w(" =>");
+                self.eol();
                 self.block(body, indent + 2);
             }
             Expr::Trailing { call, bare } if block_form(e) => self.trailing(call, *bare, Some(indent)),
@@ -1202,8 +1380,10 @@ impl Printer {
                 self.tail(v, indent);
             }
             _ => {
+                let was = self.flat.replace(indent);
                 self.expr(e, FREE);
-                self.w("\n");
+                self.flat = was;
+                self.eol();
             }
         }
     }
@@ -1300,12 +1480,16 @@ impl Printer {
         }
         self.closure_head(moves, params, ret);
         match (closure, indent) {
+            // Its body stays on the line (spec 7).
             (Expr::Closure { body, .. }, _) => {
                 self.w(" => ");
+                self.no_break += 1;
                 self.expr(body, FREE);
+                self.no_break -= 1;
             }
             (Expr::ClosureBlock { body, .. }, Some(indent)) => {
-                self.w(" =>\n");
+                self.w(" =>");
+                self.eol();
                 self.block(body, indent + 2);
             }
             _ => panic!("a block in the middle of a line: {call:?}"),
@@ -1341,7 +1525,12 @@ impl Printer {
     fn list(&mut self, items: &[Expr]) {
         for (i, a) in items.iter().enumerate() {
             if i > 0 {
-                self.w(", ");
+                self.w(",");
+                if !self.brk(5) {
+                    self.w(" ");
+                }
+            } else {
+                self.brk(6);
             }
             self.expr(a, FREE);
         }
@@ -1398,6 +1587,7 @@ impl Printer {
     }
 
     fn expr(&mut self, e: &Expr, ctx: Ctx) {
+        self.between();
         if prec(e) < ctx.min || (ctx.follows && right_open(e)) {
             self.w("(");
             self.expr(e, FREE);
@@ -1453,9 +1643,13 @@ impl Printer {
                 let (text, min) = match op {
                     UnOp::Neg => ("-", PREFIX),
                     UnOp::Deref => ("*", PREFIX),
-                    UnOp::Not => ("not ", NOT),
+                    UnOp::Not => ("not", NOT),
                 };
                 self.w(text);
+                // `not` may end a line.
+                if text == "not" && !self.brk(8) {
+                    self.w(" ");
+                }
                 self.expr(x, Ctx { min, follows: ctx.follows });
             }
             Expr::Ref { mutable, expr } => {
@@ -1465,12 +1659,18 @@ impl Printer {
             Expr::Binary(op, a, b) => {
                 let p = binprec(*op);
                 self.expr(a, Ctx { min: p, follows: true });
-                self.w(&format!(" {} ", binop(*op)));
+                let text = binop(*op);
+                // `and` and `or` may start a line; any operator may end one.
+                if matches!(text, "and" | "or") && self.chance(20, 2) {
+                    self.leading_op(text, 1);
+                } else {
+                    self.trailing_op(text, 1);
+                }
                 self.expr(b, Ctx { min: p + 1, follows: ctx.follows });
             }
             Expr::Cast(x, t) => {
                 self.expr(x, Ctx { min: AS, follows: true });
-                self.w(" as ");
+                self.trailing_op("as", 2);
                 self.ty(t, TyCtx::NoResult);
             }
             Expr::Range { start, end, inclusive } => {
@@ -1488,12 +1688,12 @@ impl Printer {
             }
             Expr::Assign(a, b) => {
                 self.expr(a, Ctx { min: CLOSURE + 1, follows: true });
-                self.w(" = ");
+                self.trailing_op("=", 0);
                 self.expr(b, Ctx { min: ASSIGN, follows: ctx.follows });
             }
             Expr::Compound(op, a, b) => {
                 self.expr(a, Ctx { min: CLOSURE + 1, follows: true });
-                self.w(&format!(" {}= ", super::rust::binop(*op)));
+                self.trailing_op(&format!("{}=", super::rust::binop(*op)), 0);
                 self.expr(b, Ctx { min: ASSIGN, follows: ctx.follows });
             }
             Expr::Call(f, args) => {
@@ -1507,6 +1707,7 @@ impl Printer {
             }
             Expr::Method { recv, name, args_ty, args } => {
                 self.receiver(recv);
+                self.brk(3);
                 self.w(".");
                 self.w(&member(name));
                 if !args_ty.is_empty() {
@@ -1520,11 +1721,13 @@ impl Printer {
             }
             Expr::Field(x, n) => {
                 self.receiver(x);
+                self.brk(3);
                 self.w(".");
                 self.w(&member(n));
             }
             Expr::TupleField(x, i) => {
                 self.receiver(x);
+                self.brk(3);
                 self.w(&format!(".{i}"));
             }
             Expr::Index(x, i) => self.index(x, i, false),
@@ -1537,7 +1740,11 @@ impl Printer {
                 // start one.
                 let open = matches!(**value, Expr::Range { end: None, .. });
                 self.expr(value, Ctx { min: PIPE, follows: !open });
-                self.w(" |> ");
+                if self.chance(21, 2) {
+                    self.leading_op("|>", 4);
+                } else {
+                    self.trailing_op("|>", 4);
+                }
                 self.pipe_target(target);
             }
             Expr::Closure { moves, params, ret, body } => {
@@ -1563,14 +1770,16 @@ impl Printer {
             Expr::Shorthand(body) => {
                 let at = self.out.len();
                 self.expr(body, FREE);
-                let text = &self.out[at..];
+                let text = code_start(&self.out[at..]);
                 if !text.starts_with('.') || text.starts_with("..") {
                     self.misprinted = true;
                 }
             }
             Expr::IfThen(c, a, b) => {
                 self.w("if ");
+                self.no_break += 1;
                 self.head(|p| p.cond(c, true));
+                self.no_break -= 1;
                 self.w(" then ");
                 self.expr(a, Ctx { min: LOWEST, follows: true });
                 self.w(" else ");
@@ -2041,6 +2250,7 @@ impl Printer {
     }
 
     pub fn ty(&mut self, t: &Type, ctx: TyCtx) {
+        self.between();
         if needs_parens(t, ctx) {
             self.w("(");
             self.ty(t, TyCtx::Top);
@@ -2130,6 +2340,7 @@ impl Printer {
     }
 
     fn pat(&mut self, p: &Pat) {
+        self.between();
         match p {
             Pat::Wild => self.w("_"),
             Pat::Rest => self.w(".."),

@@ -239,7 +239,8 @@ pub fn file(seed: u64) -> File {
     }
     g.tests(&mut items);
     let script = g.r.one_in(6).then(|| g.script(&mut items));
-    File { items, script }
+    let layout = if g.r.one_in(8) { 0 } else { g.r.next() | 1 };
+    File { items, script, layout }
 }
 
 impl Gen {

@@ -9,6 +9,9 @@ pub struct File {
     /// A single-file program's statements (spec 12), in the order written,
     /// with any items among them: the statements are the body of `main`.
     pub script: Option<Vec<Stmt>>,
+    /// The seed of how the Rustim is laid out, which changes nothing in the
+    /// program: where comments go (spec 2). Zero lays it out plainly.
+    pub layout: u64,
 }
 
 impl File {

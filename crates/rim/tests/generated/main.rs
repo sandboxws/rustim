@@ -412,11 +412,35 @@ fn names_map(rim: &str, out: &rustim::Output, names: &[(usize, String)]) -> Resu
     Ok(())
 }
 
+/// The words of a text that label comments: `k0`, `k1`, ...
+fn labels(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|w| w.len() > 1 && w.starts_with('k') && w[1..].bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Spec 2: comments are carried over. Each label of a comment the printer
+/// wrote is in `text` once: none is lost, and none is written twice.
+fn comments_once(labels_written: &[String], text: &str, lost: &'static str, twice: &'static str) -> Result<(), Failure> {
+    let mut counts = std::collections::HashMap::new();
+    for w in labels(text) {
+        *counts.entry(w).or_insert(0) += 1;
+    }
+    let labels = labels_written;
+    for label in labels {
+        match counts.get(label.as_str()).copied().unwrap_or(0) {
+            1 => {}
+            0 => return Err(failure(lost, format!("`{label}`"))),
+            n => return Err(failure(twice, format!("`{label}`, {n} times"))),
+        }
+    }
+    Ok(())
+}
+
 /// A case takes this long at most, without optimizations.
 const SLOW: Duration = Duration::from_secs(10);
 
 /// Every property of one case: a single-file program when `script` says so.
-fn check(rim: &str, model_rust: &str, names: &[(usize, String)], script: bool) -> Result<(), Failure> {
+fn check(rim: &str, model_rust: &str, names: &[(usize, String)], comments: &[String], script: bool) -> Result<(), Failure> {
     let compile = |src: &str| if script { rustim::compile_script(src) } else { rustim::compile(src) };
     let started = Instant::now();
     let model = syn::parse_file(model_rust).map_err(|e| failure("the model's Rust does not parse (a bug of the model)", e.to_string()))?;
@@ -425,8 +449,10 @@ fn check(rim: &str, model_rust: &str, names: &[(usize, String)], script: bool) -
     let emitted = syn::parse_file(&out.rust).map_err(|e| failure("the compiler's Rust does not parse", e.to_string()))?;
     same_program(&model, &emitted).map_err(|d| failure("the compiler's Rust is another program", d))?;
     names_map(rim, &out, names)?;
+    comments_once(comments, &out.rust, "the Rust loses a comment", "the Rust has a comment twice")?;
     let formatted = quietly("the formatter panicked", || rustim::fmt::format(rim))?
         .map_err(|d| rejected("the formatter rejects the program", rim, &d))?;
+    comments_once(comments, &formatted, "the formatter loses a comment", "the formatter writes a comment twice")?;
     let again = quietly("the formatter panicked on its own output", || rustim::fmt::format(&formatted))?
         .map_err(|d| rejected("the formatter rejects its own output", &formatted, &d))?;
     if again != formatted {
@@ -434,6 +460,7 @@ fn check(rim: &str, model_rust: &str, names: &[(usize, String)], script: bool) -
     }
     let after = quietly("the compiler panicked on formatted text", || compile(&formatted))?
         .map_err(|d| rejected("the compiler rejects the formatted program", &formatted, &d))?;
+    comments_once(comments, &after.rust, "the Rust of the formatted program loses a comment", "the Rust of the formatted program has a comment twice")?;
     let after = syn::parse_file(&after.rust).map_err(|e| failure("the compiler's Rust does not parse", e.to_string()))?;
     same_program(&model, &after).map_err(|d| failure("formatting changed the program", format!("{d}\nformatted:\n{formatted}")))?;
     if started.elapsed() > SLOW {
@@ -664,7 +691,7 @@ fn check_case(case: &Case) -> Result<(), Failure> {
     if !model::shrink::valid(&case.file) || case.rim.misprinted {
         return Err(failure("the generator made a program it calls invalid (a bug of the model)", String::new()));
     }
-    check(&case.rim.text, &case.rust, &case.rim.names, case.file.script.is_some())?;
+    check(&case.rim.text, &case.rust, &case.rim.names, &case.rim.comments, case.file.script.is_some())?;
     respelled(&case.file)
 }
 
@@ -726,7 +753,10 @@ fn replay() -> Vec<String> {
         for path in paths {
             let rim = fs::read_to_string(&path).unwrap();
             let rust = fs::read_to_string(path.with_extension("rs")).unwrap_or_default();
-            if let Err(f) = check(&rim, &rust, &[], script) {
+            // A case names each of its comments it keeps for spec 2 with a
+            // label, once: `/* k1 */`.
+            let comments: Vec<String> = labels(&rim).map(str::to_string).collect();
+            if let Err(f) = check(&rim, &rust, &[], &comments, script) {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 failures.push(format!("{dir}/{name}: {}\n{}", f.what, f.detail));
             }
