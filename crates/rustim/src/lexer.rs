@@ -320,6 +320,16 @@ pub(crate) fn format_string_end(s: &str, quote: usize) -> Option<usize> {
     format_string_in(s, quote, 0)
 }
 
+/// The length of the escape `\u{...}` at `at`, its backslash. Its braces
+/// hold the number of a character, and no code.
+pub(crate) fn unicode_escape_len(b: &[u8], at: usize) -> Option<usize> {
+    if b.get(at + 1) != Some(&b'u') || b.get(at + 2) != Some(&b'{') {
+        return None;
+    }
+    let digits = b.get(at + 3..)?.iter().take_while(|c| c.is_ascii_hexdigit() || **c == b'_').count();
+    (b.get(at + 3 + digits) == Some(&b'}')).then_some(4 + digits)
+}
+
 /// `format_string_end` for a format string in the braces of `nesting` others.
 fn format_string_in(s: &str, quote: usize, nesting: usize) -> Option<usize> {
     if nesting > FORMAT_NESTING {
@@ -329,7 +339,7 @@ fn format_string_in(s: &str, quote: usize, nesting: usize) -> Option<usize> {
     let mut p = quote + 1;
     while p < b.len() {
         match b[p] {
-            b'\\' => p += 2,
+            b'\\' => p += unicode_escape_len(b, p).unwrap_or(2),
             b'"' => return Some(p + 1),
             b'{' if b.get(p + 1) == Some(&b'{') => p += 2,
             b'{' => p = read_code_in(s, p + 1, |b, p, depth| depth == 0 && b[p] == b'}', nesting + 1)? + 1,

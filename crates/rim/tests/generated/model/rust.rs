@@ -2185,6 +2185,8 @@ pub fn escape_format(t: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
+            // Written as an escape, whose braces are no placeholder (spec 9).
+            '\u{1f}' | '\u{17d2}' => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
             c => out.push(c),
         }
     }

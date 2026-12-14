@@ -201,6 +201,16 @@ fn last() = ()
     }
 }
 
+/// The braces of an escape in a format string hold the number of a
+/// character, and are no placeholder.
+#[test]
+fn a_unicode_escape_in_a_format_string_is_one_character() {
+    let src = "fn f(c: char) -> String = format(\"\\u{17D2}{c}\")\n\nfn g(c: char) = println(\"\\u{1f}{c} and \\u{a}\")\n";
+    let rust = rustim::compile(src).unwrap().rust;
+    assert!(rust.contains(r#"format!("\u{17D2}{c}")"#), "{rust}");
+    assert!(rust.contains(r#"println!("\u{1f}{c} and \u{a}")"#), "{rust}");
+}
+
 /// A comment that starts a line before a closing bracket is in the middle
 /// of the expression, whatever its column: it goes after the statement,
 /// and not into a block that ends before it.

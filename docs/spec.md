@@ -993,7 +993,8 @@ a positional argument. Explicit arguments (`"{} {}", a, b`) still work and
 can be mixed with interpolation, and digits alone in braces are the place of
 one, as in Rust: `"{1} {0}", a, b`. An `f"..."` string has no explicit
 arguments, and there digits are code: `f"{0}"` is `format!("{}", 0)`. `{{`
-and `}}` are literal braces.
+and `}}` are literal braces, and an escape is one character, braces and
+all: `"\u{1F600} {n}"` holds one placeholder.
 
 The code inside the braces is ordinary code on one line, and may contain
 string and character literals of its own: `"{lookup("key")} items"`. This

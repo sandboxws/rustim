@@ -1599,7 +1599,9 @@ impl Gen {
         for _ in 0..self.r.below(4) + 1 {
             let spec = self.r.pick(SPECS).to_string();
             match self.r.below(8) {
-                0 | 1 => pieces.push(Piece::Text(self.r.pick(&["a ", " b", "{x}", "}", " = ", "\"q\"", "\\", "\n"]).to_string())),
+                0 | 1 => pieces.push(Piece::Text(
+                    self.r.pick(&["a ", " b", "{x}", "}", " = ", "\"q\"", "\\", "\n", "\u{17d2}\u{1f}"]).to_string(),
+                )),
                 2 if implicit < explicit => {
                     used[implicit] = true;
                     implicit += 1;

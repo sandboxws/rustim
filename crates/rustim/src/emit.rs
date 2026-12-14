@@ -3450,10 +3450,12 @@ impl Emitter {
         let mut i = 0;
         while i < b.len() {
             match b[i] {
+                // An escape, whole: the braces of `\u{1F600}` are no placeholder.
                 b'\\' => {
-                    let n = inner[i + 1..].chars().next().map_or(0, char::len_utf8);
-                    text.push_str(&inner[i..i + 1 + n]);
-                    i += 1 + n;
+                    let n = crate::lexer::unicode_escape_len(b, i)
+                        .unwrap_or_else(|| 1 + inner[i + 1..].chars().next().map_or(0, char::len_utf8));
+                    text.push_str(&inner[i..i + n]);
+                    i += n;
                 }
                 b'{' if b.get(i + 1) == Some(&b'{') => {
                     text.push_str("{{");

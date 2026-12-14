@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 25 | 25 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 52 | 52 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 37 | 37 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 38 | 38 | 0 |
 | [B: robustness](#b-robustness) | 7 | 7 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 13 | 13 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 46 | 45 | 1 |
-| **All** | **232** | **229** | **3** |
+| **All** | **233** | **230** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -2017,6 +2017,30 @@ comments that start a line (`lexer.rs` around line 782), and spec 2 says
 that what a line starts with is its first code, after any comments. The
 generated programs now put a comment at the start of a continuation line
 now and then. Test: `tests/generated/R37.rim`.
+
+### R38. A `\u{...}` escape in a format string is read as a placeholder
+
+- [x] fixed: *Read a unicode escape in a format string as one character*
+
+*(Found in the fifth round, by the corpus of the most downloaded crates: unicode-width's tests and cc, 2026-12-14.)*
+
+```
+fn f(c: char) -> String = format("\u{17D2}{c}")
+```
+
+was refused: "in `{17D2}` of this format string: `D2` is not a suffix of
+a number" (RIM0006), and so was `"\u{1f}..."`, so `rim import` kept such
+items as Rust. In Rust an escape is one character before the string is
+read as a format string. Cause: the emitter's reading of a format string
+(`emit.rs` around line 3452) took a backslash and the one character after
+it for the escape, and the braces of `\u{...}` for a placeholder. It now
+takes the escape whole (`unicode_escape_len` in `lexer.rs`), and so does
+the lexer where it finds the end of a format string (around line 342),
+which read the braces as code, though without harm. Spec 9 now says that
+an escape is one character, braces and all, and the model writes such
+escapes in format strings. Test:
+`a_unicode_escape_in_a_format_string_is_one_character` in
+`crates/rustim/tests/golden.rs`, and `tests/generated/R38.rim`.
 
 ## B: robustness
 
