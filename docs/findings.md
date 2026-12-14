@@ -25,9 +25,9 @@ order of importance.
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
-| [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
+| [F: rim fmt](#f-rim-fmt) | 5 | 5 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 34 | 32 | 2 |
-| **All** | **204** | **200** | **4** |
+| **All** | **205** | **201** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2491,6 +2491,31 @@ A range binds tightly to its operands, so the space after `..` goes
 (`fmt.rs`, around line 208), and `3.. =` would become `3..=`, an inclusive
 range. The check that formatting keeps the program catches it, and
 `rim fmt` refuses the file.
+
+### F5. `rim fmt` takes two runs when a block's first line starts with a comment
+
+- [x] fixed: *Keep a comment in a block's last statement in the block*
+
+*(Found in the fifth round, while the model was taught line breaks, 2026-12-14.)*
+
+```
+fn total(xs: Vec[i32]) -> i32
+  /* the first */ let n = xs.len() as i32
+  let all = xs.iter().map(x => x * 2).filter(x => x > 0).map(x => x + n).collect[Vec[i32]]().len() as i32
+  add(n, add(all,
+                    /* the last */ 1))
+```
+
+The first run indents the last line again and leaves the long line as it
+is; the second run wraps it. `rim fmt` keeps a break only where the Rust
+stays the same, and indenting the last line moved `/* the last */` in the
+Rust. A comment inside the code goes at the end of its block, and
+`emit.rs` (around line 2473) measured the block from its first statement,
+after `/* the first */`, so a comment on a shallower line went after the
+function. A block is now measured from where its first line starts, and a
+comment in its last statement stays in the block wherever its line is.
+Test: `a_comment_in_the_last_statement_of_a_block_stays_in_the_block` in
+`crates/rustim/tests/fmt.rs`.
 
 ## E: editors, playground, docs
 

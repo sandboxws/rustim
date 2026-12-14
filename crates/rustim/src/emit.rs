@@ -189,7 +189,9 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         }
         em.fresh_line();
         em.w("fn main() -> Result<(), Box<dyn std::error::Error>> ");
-        let body = Block { stmts: file.script.clone(), span: first.span.to(last.span) };
+        // Its block starts where the first statement's line does.
+        let start = em.line_starts[em.line_of(first.span.start) - 1];
+        let body = Block { stmts: file.script.clone(), span: Span::new(start, last.span.end) };
         em.script_main = true;
         em.block_then(&body, Ctx::Unit, Some("Ok(())"));
         em.script_main = false;
@@ -646,18 +648,16 @@ impl Emitter {
         }
     }
 
-    /// Write the comments that close a block: those after its last statement
-    /// that are indented at least as far as the block itself.
+    /// Write the comments that close a block: those left in its last
+    /// statement, wherever their lines are, and those after it that are
+    /// indented at least as far as the block itself.
     fn comments_at_block_end(&mut self, last_end: usize, block_col: usize) {
         for i in 0..self.comments.len() {
             if self.comments[i].state != State::Waiting {
                 continue;
             }
             let c = &self.comments[i].comment;
-            if c.span.start >= last_end && c.prev_code_end > last_end {
-                break;
-            }
-            if c.own_line && c.col < block_col {
+            if c.span.start >= last_end && (c.prev_code_end > last_end || c.own_line && c.col < block_col) {
                 break;
             }
             self.write_comment(i);
@@ -2468,7 +2468,9 @@ impl Emitter {
             }
             self.trailing_comment(s.span.end);
         }
-        let block_col = self.col(b.stmts[0].span.start);
+        // The block's indentation: where its first line starts, before any
+        // comment there (`/* first */ let x = 1`).
+        let block_col = self.col(b.span.start);
         self.comments_at_block_end(b.stmts[b.stmts.len() - 1].span.end, block_col);
         // After the last statement of a program, if it never ends, `Ok(())`
         // could never be reached, and rustc would say so of code the author

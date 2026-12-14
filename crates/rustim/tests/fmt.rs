@@ -430,3 +430,22 @@ fn the_clauses_after_a_block_element_are_formatted() {
     assert_eq!(format(&out).unwrap(), out);
     assert_eq!(rustim::compile(&out).unwrap().rust, rustim::compile(src).unwrap().rust);
 }
+
+/// A comment left in the last statement of a block goes with the block
+/// wherever its line is, so indenting that line again does not move the
+/// comment in the Rust, and the long line above is wrapped in the first
+/// run. The first line of the block starts with a comment, which once made
+/// the block seem as deep as the code after it.
+#[test]
+fn a_comment_in_the_last_statement_of_a_block_stays_in_the_block() {
+    let src = "fn total(xs: Vec[i32]) -> i32\n  /* the first */ let n = xs.len() as i32\n  let all = xs.iter().map(x => x * 2).filter(x => x > 0).map(x => x + n).collect[Vec[i32]]().len() as i32\n  add(n, add(all,\n                    /* the last */ 1))\n";
+    let once = stable(src);
+    let rust = rustim::compile(&once).unwrap().rust;
+    assert_eq!(rust, rustim::compile(src).unwrap().rust);
+    assert!(rust.find("/* the last */").unwrap() < rust.rfind('}').unwrap(), "{rust}");
+    // Inside brackets a line may start left of its block.
+    let src = "fn f() -> i32\n  add(1,\n/* the last */ 2)\n\nfn g() -> i32 = 1\n";
+    let rust = rustim::compile(src).unwrap().rust;
+    assert!(rust.find("/* the last */").unwrap() < rust.find("fn g").unwrap(), "{rust}");
+    assert_eq!(rustim::compile(&stable(src)).unwrap().rust, rust);
+}
