@@ -21,13 +21,13 @@ order of importance.
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 25 | 25 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 52 | 52 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 38 | 38 | 0 |
-| [B: robustness](#b-robustness) | 7 | 7 | 0 |
+| [B: robustness](#b-robustness) | 8 | 8 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 13 | 13 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 46 | 45 | 1 |
-| **All** | **233** | **230** | **3** |
+| **All** | **234** | **231** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -2135,6 +2135,26 @@ generic arguments before reading it as an index. Both now look for the
 bracket that closes it and what follows (`closing`, `parser/mod.rs`), and
 read the arguments once. Test: `nested_generic_arguments_in_linear_time`
 in `crates/rustim/tests/speed.rs`.
+
+### B8. An attribute's `=` with no value after it is taken
+
+- [x] fixed: *Refuse an attribute's `=` with no value after it*
+
+*(Found in the fifth round, by the fuzz test once its seeds took in the programs of `tests/generated/`, 2026-12-14.)*
+
+```
+@allow==(unused_mut) let mut w = v.iter().copied().collect[Vec[_]]()
+```
+
+`rim fmt` wrote `@allow= = (unused_mut)`, and one more space after the
+first `=` each time it ran again: the lexer read `@allow=` as an attribute
+with an empty value, and took the spaces after the `=` into it. The
+compiler took `@must_use =` at the end of a line too, and wrote
+`#[must_use = ]`, which is no Rust. Cause: `attr_value_end` in `lexer.rs`
+(around line 1446) went on as if an operand stood where none started. Now
+a value missing after `=`, or after an operator, is an error: "the value
+of an attribute is missing after `=`". Test: three rows of
+`what_is_not_rustim_is_reported_by_rim` in `crates/rustim/tests/golden.rs`.
 
 ## T: the rim tool
 

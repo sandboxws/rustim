@@ -1440,7 +1440,15 @@ impl<'a> Lexer<'a> {
             while matches!(self.b.get(p), Some(b'-' | b'!' | b'&' | b'*')) {
                 p = spaces(p + 1);
             }
+            let operand = p;
             p = self.operand_end(p)?;
+            // `@must_use =` with nothing after it would be `#[must_use = ]`.
+            if p == operand {
+                let what = if self.b[from..operand].iter().all(|&c| c == b' ') { "after `=`" } else { "after this operator" };
+                let end = self.src[operand..].chars().next().map_or(operand, |c| operand + c.len_utf8());
+                return Err(Diag::new(format!("the value of an attribute is missing {what}"), Span::new(operand, end))
+                    .with_help("write `@name = value`, as in `@must_use = \"why\"`, or leave out the `=`"));
+            }
             // What touches it: `.name`, `::name`, `!(...)`, a call, an index, `?`.
             loop {
                 p = match &self.b[p..] {
