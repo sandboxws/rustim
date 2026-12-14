@@ -454,6 +454,16 @@ fn a_comment_in_the_last_statement_of_a_block_stays_in_the_block() {
 }
 
 #[test]
+fn a_comment_after_a_one_line_if_stays_out_of_it_when_a_string_brings_it_left() {
+    // `short` is on the last line of the string, left of the statement it
+    // is in, and so of the comment, which comes after that statement.
+    let src = "fn label(long: bool, short: &str) -> &str\n        if long then \"a label with a newline\n\" else short\n        // which label\n";
+    let rust = rustim::compile(src).unwrap().rust;
+    assert!(rust.contains("        short\n    }\n    // which label\n}"), "{rust}");
+    assert_eq!(rustim::compile(&stable(src)).unwrap().rust, rust);
+}
+
+#[test]
 fn a_comment_after_a_closure_body_as_far_left_as_its_statement_stays_out_of_the_body() {
     // The body of a closure may be as far left as the statement it is in,
     // and its block ends with the bracket that closes the call.

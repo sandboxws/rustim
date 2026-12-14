@@ -25,9 +25,9 @@ order of importance.
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
-| [F: rim fmt](#f-rim-fmt) | 7 | 7 | 0 |
+| [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 35 | 33 | 2 |
-| **All** | **211** | **207** | **4** |
+| **All** | **212** | **208** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2633,6 +2633,32 @@ comment takes part in the layout (R35). The line above now counts only if
 no line between it and the comment is less deep in the result (`fmt.rs`
 around line 590). Test:
 `a_comment_after_a_closure_body_as_far_left_as_its_statement_stays_out_of_the_body`
+in `crates/rustim/tests/fmt.rs`.
+
+### F8. `rim fmt` moves a comment out of a one-line `if` after a string over several lines
+
+- [x] fixed: *Keep a comment out of a one-expression block left of its statement*
+
+*(Found in the fifth round, while the model was taught strings over several lines, 2026-12-14.)*
+
+```
+fn label(long: bool, short: &str) -> &str
+        if long then "a label with a newline
+" else short
+        // which label
+```
+
+The comment went into the `else` block in the Rust: a comment after a
+block's last statement stays in the block if it is no less deep than the
+block, and a block of one expression after its head is as deep as the
+expression. Here `short` is on the last line of the string, at column 7,
+left of its statement and of the comment. `rim fmt` moved the lines of the
+statement to column 2 and the comment with them, which took the comment
+out of the block. Once the program had changed, the formatter refused
+every way to wrap a long line, and wrapped them on the next run instead.
+Such a block is now never less deep than one column right of the statement
+it is in (`emit.rs` around line 2480). Test:
+`a_comment_after_a_one_line_if_stays_out_of_it_when_a_string_brings_it_left`
 in `crates/rustim/tests/fmt.rs`.
 
 ## E: editors, playground, docs

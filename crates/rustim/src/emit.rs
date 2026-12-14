@@ -85,6 +85,8 @@ struct Emitter {
     comments: Vec<Pending>,
     /// Offsets at which each source line starts, to find a position's column.
     line_starts: Vec<usize>,
+    /// The column where the statement being written starts.
+    stmt_col: usize,
     /// Set after a `//` comment is written: nothing else may follow on that line.
     after_comment: bool,
     /// What the file declares, for the code in braces of a format string.
@@ -163,6 +165,7 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
             })
             .collect(),
         line_starts,
+        stmt_col: 0,
         after_comment: false,
         declared: file.declared.clone(),
         lifetimes: Vec::new(),
@@ -2449,7 +2452,10 @@ impl Emitter {
             let is_value = ctx == Ctx::Value
                 && ((last && !closed) || (!last && i >= first_last && matches!(&s.kind, StmtKind::Expr(e) if block_like(e))));
             let written = self.out.len();
+            let col = self.col(s.span.start);
+            let outer = std::mem::replace(&mut self.stmt_col, col);
             self.stmt(s, is_value);
+            self.stmt_col = outer;
             if closed && last {
                 match &s.kind {
                     // What ends in a block needs its `;` here, or Rust would
@@ -2469,8 +2475,14 @@ impl Emitter {
             self.trailing_comment(s.span.end);
         }
         // The block's indentation: where its first line starts, before any
-        // comment there (`/* first */ let x = 1`).
-        let block_col = self.col(b.span.start);
+        // comment there (`/* first */ let x = 1`). A block of one expression
+        // on the line of its head is to the right of the statement it is
+        // in, also where a string over several lines brings the expression
+        // further left: `if c then "a\n" else b`.
+        let mut block_col = self.col(b.span.start);
+        if b.stmts.len() == 1 && b.span == b.stmts[0].span {
+            block_col = block_col.max(self.stmt_col + 1);
+        }
         self.comments_at_block_end(b.stmts[b.stmts.len() - 1].span.end, block_col);
         // After the last statement of a program, if it never ends, `Ok(())`
         // could never be reached, and rustc would say so of code the author
