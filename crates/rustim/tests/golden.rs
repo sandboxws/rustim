@@ -155,6 +155,16 @@ fn helper() -> i32 = 1
     assert_eq!(rust.matches("//").count(), src.matches("//").count(), "{rust}");
 }
 
+/// The tests are written after the other items, and the comment at the end
+/// of a test's last line stays there.
+#[test]
+fn a_comment_at_the_end_of_a_tests_last_line_stays_in_the_test() {
+    let src = "test \"works\"\n  assert(true)  // holds\n\nfn helper() -> i32 = 1\n";
+    let rust = rustim::compile(src).unwrap().rust;
+    let squeezed: String = rust.lines().map(str::trim).collect::<Vec<_>>().join("\n");
+    assert!(squeezed.contains("fn works() {\nassert!(true); // holds\n}"), "{rust}");
+}
+
 /// The blank lines of the source come along, and no others: around
 /// comments, among the comments, `//!` lines and attributes at the top of a
 /// file, after a macro whose body is an indented block, and between the

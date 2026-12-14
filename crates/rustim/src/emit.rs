@@ -861,13 +861,15 @@ impl Emitter {
                 let lo = if i > 0 { items[i - 1].span.end } else { 0 };
                 let hi = items.get(i + 1).map(|n| n.span.start).unwrap_or(usize::MAX);
                 self.set_state(lo, item.span.end, State::Waiting, State::Held);
-                // Comments after the last statement belong to the test only
-                // while they are indented deeper than the `test` line.
+                // So do the comments after its last statement: those at the
+                // end of that line, and those on lines of their own while
+                // they are indented deeper than the `test` line.
                 let test_col = self.col(item.span.start);
                 for p in &mut self.comments {
                     let c = &p.comment;
                     if c.span.start >= item.span.end && c.span.start < hi {
-                        if !(c.own_line && c.col > test_col) {
+                        let its = if c.own_line { c.col > test_col } else { c.prev_code_end == item.span.end };
+                        if !its {
                             break;
                         }
                         p.state = State::Held;

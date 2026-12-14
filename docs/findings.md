@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 22 | 22 | 0 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 23 | 23 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 52 | 52 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 36 | 36 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 45 | 44 | 1 |
-| **All** | **225** | **222** | **3** |
+| **All** | **226** | **223** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -407,6 +407,27 @@ temporary, but its message was about code the file does not hold. The
 parser now takes that `const` only as the second word of `&raw const`
 (`expr.rs` around line 425), and spec 7 names `&raw mut x` with the forms
 that are Rust's. Test: `tests/generated/S22.rim`.
+
+### S23. A comment at the end of a test's last line goes above the next item
+
+- [x] fixed: *Keep the comment at the end of a test's last line in the test*
+
+*(Found in the fifth round, while the comments of single-file programs were looked into, 2026-12-14.)*
+
+```
+test "works"
+  assert(true)  // holds
+
+fn helper() -> i32 = 1
+```
+
+The tests of a file are written after its other items, in a module of
+their own, and the comments in a test wait for it. Of the comments after
+its last statement, only those on lines of their own, deeper than the
+`test` line, waited, so `// holds` went above `fn helper` in the Rust. One
+at the end of the test's last line now waits too (`emit.rs` around line
+871). Test: `a_comment_at_the_end_of_a_tests_last_line_stays_in_the_test`
+in `crates/rustim/tests/golden.rs`.
 
 ## C: valid Rustim, Rust that does not compile
 
