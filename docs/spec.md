@@ -1041,6 +1041,12 @@ rust
   fn old_style<'a>(s: &'a str) -> &'a str { s }
 ```
 
+A line that holds only `rust`, maybe with comments after it, opens a block
+of the lines indented deeper than it. With no deeper line after it, it is
+the name `rust`. A deeper line opens the block even where it would continue
+the name (section 2): `rust` with `.len()` on a deeper line below it is a
+block of Rust.
+
 Text inside string literals in a `rust` block is kept exactly, relative to the
 block's left edge, where its least indented line outside a string starts.
 Each line of a string that runs over several lines loses the spaces left of

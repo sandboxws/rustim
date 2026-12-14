@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 5 | 5 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 34 | 32 | 2 |
-| **All** | **205** | **201** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 35 | 33 | 2 |
+| **All** | **206** | **202** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -3155,4 +3155,23 @@ members of an `impl` and in function bodies. Appendix A lets one stand
 among the members of a type too, where a `type_member` may be an `item`,
 and in a trait, whose body is a `block`; `rim` takes it in both, and
 writes the block of a type in the type's `impl`, with its other members.
+The spec now says so.
+
+### E35. The spec does not say when a line of only `rust` is the name
+
+- [x] fixed: *Say when a line of only rust opens a block*
+
+*(Found in the fifth round, while the model was taught line breaks, 2026-12-14.)*
+
+```
+fn size(rust: &str) -> usize
+  rust
+    .len()
+```
+
+Section 2 says that a line starting with `.` continues the one above, and
+section 10 that a `rust` header opens a block of the lines under it, so
+both rules claim these lines. `rim` reads a block of Rust here, as it has
+since S5: a line that holds only `rust`, maybe with comments after it,
+opens a block when a deeper line follows it, and is the name otherwise.
 The spec now says so.
