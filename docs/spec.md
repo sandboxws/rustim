@@ -1681,7 +1681,7 @@ slice_pattern        = "[" { pattern // "," } "]" ;
 reference_pattern    = "&" [ "mut" ] pattern ;
 binding_pattern      = ( "ref" [ "mut" ] | "mut" ) IDENT ;
 captured_pattern     = IDENT "@" pattern ;
-range_pattern        = range_bound ( ".." | "..=" ) [ range_bound ] | ( ".." | "..=" ) range_bound ;
+range_pattern        = range_bound ( ".." [ range_bound ] | "..=" range_bound ) | ( ".." | "..=" ) range_bound ;
 range_bound          = literal | negative_literal | IDENT | pattern_path ;
 or_pattern           = pattern "|" pattern ;
 ```
@@ -1709,7 +1709,7 @@ compound_assignment_expression = pipeline ( "+=" | "-=" | "*=" | "/=" | "%=" | "
 
 pipeline         = range { "|>" range } ;
 range            = range_expression | operation ;
-range_expression = [ operation ] ( ".." | "..=" ) [ operation ] ;
+range_expression = [ operation ] ( ".." [ operation ] | "..=" operation ) ;
 
 operation         = binary_expression | cast_expression | prefix ;
 binary_expression = operation binary_operator operation | "not" operation ;

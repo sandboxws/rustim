@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 25 | 23 | 2 |
-| **All** | **174** | **170** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 26 | 24 | 2 |
+| **All** | **175** | **171** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2515,3 +2515,23 @@ label, which `rim` refuses as it should, that an eager form inside a lazy
 one is part of it, and that `move` changes nothing in the eager form. The
 page of RIM0014 said that `break` and `continue` work in neither form; it
 now says that a label names a loop of yours in `vec(...)`.
+
+### E26. Appendix A lets a range with `..=` have no end
+
+- [x] fixed: *Give a range with ..= its end in Appendix A*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+let r = 1..=            // Rust: inclusive range with no end (E0586)
+match x
+  1..= -> 1
+vec(1 for _ in ..=if a then 1 else 2)   // is the `if` the end, or a clause?
+```
+
+A.6 and A.7 wrote the end of a range as optional after `..` and `..=`
+alike. Rust has no range `1..=`, in an expression or a pattern, so it had
+no meaning; and in a comprehension, where `if` after a complete
+expression starts a clause, the grammar made `..=` complete, so the `if`
+after it was a clause. Both rules now give `..=` its end, as the
+tree-sitter grammar already did for expressions.
