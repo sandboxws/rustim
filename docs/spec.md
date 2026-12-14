@@ -722,6 +722,10 @@ let firsts = pairs.iter().map(.0)
 - An argument of a call inside it that itself starts with `.` is a closure
   of its own: in `.tags.iter().filter(.len() > 1).count()` the inner dot is
   a tag.
+- The value that `matches` tests is no argument in this sense, since a
+  closure matches no pattern: in `.done and matches(.kind, Kind.Task)` both
+  dots are the parameter, and outside a shorthand `matches(.kind, ...)` is
+  an error.
 - The parameter is named with the first of `it`, `it2`, `it3`, ... that is
   no word of the file, so it cannot capture a variable of yours. A word is
   a run of letters, digits and `_` anywhere in the file, in comments and
@@ -1825,7 +1829,8 @@ Four rules that the grammar above does not say:
 - The right side of `|>` is a path or a call of one, and may end in `?` or
   `.await` (section 7, Pipes).
 - An `implicit_field_expression` stands at the start of a call argument,
-  and makes the argument a closure (section 7, Closure shorthand).
+  and makes the argument a closure (section 7, Closure shorthand). The
+  value that `matches` tests is no such argument.
 - A `guarded_pattern` is an argument of `matches`.
 
 Whether `a[b]` is an `index_expression` on a value or a path with generic

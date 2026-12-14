@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 26 | 24 | 2 |
-| **All** | **180** | **176** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 27 | 25 | 2 |
+| **All** | **181** | **177** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2637,3 +2637,24 @@ no meaning; and in a comprehension, where `if` after a complete
 expression starts a clause, the grammar made `..=` complete, so the `if`
 after it was a clause. Both rules now give `..=` its end, as the
 tree-sitter grammar already did for expressions.
+
+### E27. The spec makes the value of `matches` a closure in a shorthand
+
+- [x] fixed: *Say that the value of matches is no argument for the closure shorthand*
+
+*(Found in the fifth round, by hand, while the model was taught the closure shorthand, 2026-12-13.)*
+
+```
+tasks.iter().filter(.done and matches(.kind, Kind.Task))
+// rim: |it| it.done && matches!(it.kind, Kind::Task)
+// spec: matches!(|it| it.kind, Kind::Task), which matches nothing
+```
+
+Spec 7 makes a call argument that starts with `.` a closure, and A.8
+makes the builtin macros `call_expression`s, `matches` among them. So the
+value that `matches` tests was a closure, which no pattern but `_` or a
+name can match, and only written in parentheses was it the parameter.
+`rim` reads it as the parameter, which is what such a line means. The
+spec now says so, in section 7 and in A.7: the value of `matches` is no
+argument in this sense, and outside a shorthand a dot there is an error,
+as `rim` reports.
