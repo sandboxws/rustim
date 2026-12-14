@@ -1446,7 +1446,6 @@ the attribute, which Rust then refused. Cause: `attr_value_end` in
 after one expression: an operand with what touches it (`.name`, a call,
 `!(...)`, an index, `?`), joined to the next only by a binary operator.
 
-
 ### R18. A test with an attribute is refused in a single-file program
 
 - [x] fixed: *Read a test with an attribute in a single-file program*
@@ -2352,19 +2351,19 @@ E0583's note, "import it with `use crate::...` instead", is respelled
 "`use crate....`", which reads as four dots. The `...` there stands for the
 rest of the path.
 
-##### P10. `&'a &&T` becomes `&a andT`
+### P8. `&mut <T as Trait>::Item` becomes `&mut [T as Trait].Item`
 
-- [x] fixed: *Read two ampersands after a lifetime as references in respelled types*
+- [x] fixed: *Read a qualified path after mut or const as one in respelled types*
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 
-The respeller writes `&&` as `and` after an operand, and it took a
-lifetime for one: `&'a &&T` became `&a andT`, and `&'a &&mut T` became
-`&a andmut T`, which is no Rustim. A lifetime or a label ends no operand,
-so after one `&&` is two references, and `||` and `!` are not operators
-either.
+A `<...>` right after a word is generic arguments, so the respeller wrote
+the qualified path after `&mut`, `*const` and `*mut` in square brackets,
+which is no Rustim: `&mut (T as Iterator).Item` is. It found the group as a
+qualified path, but then took any word before it, even with a space
+between, for the name the arguments belong to.
 
-## P9. `&&Result<A, B>` becomes `&&A ! B`
+### P9. `&&Result<A, B>` becomes `&&A ! B`
 
 - [x] fixed: *Keep the parentheses of a respelled Option or Result after two ampersands*
 
@@ -2377,17 +2376,17 @@ single `&` before the type, so `&&Result<A, B>` became `&&A ! B`, a
 `Result` of `&&A`, and `&&Option<u8>` became `&&u8?`, an `Option` of
 `&&u8`. The index operator of a generated type returned `&&Result[i32, i32]`.
 
-## P8. `&mut <T as Trait>::Item` becomes `&mut [T as Trait].Item`
+### P10. `&'a &&T` becomes `&a andT`
 
-- [x] fixed: *Read a qualified path after mut or const as one in respelled types*
+- [x] fixed: *Read two ampersands after a lifetime as references in respelled types*
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 
-A `<...>` right after a word is generic arguments, so the respeller wrote
-the qualified path after `&mut`, `*const` and `*mut` in square brackets,
-which is no Rustim: `&mut (T as Iterator).Item` is. It found the group as a
-qualified path, but then took any word before it, even with a space
-between, for the name the arguments belong to.
+The respeller writes `&&` as `and` after an operand, and it took a
+lifetime for one: `&'a &&T` became `&a andT`, and `&'a &&mut T` became
+`&a andmut T`, which is no Rustim. A lifetime or a label ends no operand,
+so after one `&&` is two references, and `||` and `!` are not operators
+either.
 
 ## F: rim fmt
 
@@ -2900,70 +2899,49 @@ expression starts a clause, the grammar made `..=` complete, so the `if`
 after it was a clause. Both rules now give `..=` its end, as the
 tree-sitter grammar already did for expressions.
 
-######## E32. The spec leaves out how an extension trait declares its functions' parameters
+### E27. The spec makes the value of `matches` a closure in a shorthand
 
-- [x] fixed: *Say how an extension trait declares the parameters of its functions*
+- [x] fixed: *Say that the value of matches is no argument for the closure shorthand*
 
-*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
-
-```
-trait Count for u8                  // trait Count { fn count(self, _: (u8, u8)); }
-  fn count(own mut self, (a, b): (u8, u8))
-    self += a + b
-```
-
-Rust refuses a pattern in a function without a body, a `mut` before a
-name or `self` included: "patterns aren't allowed in functions without
-bodies". `rim` declares each function in the trait with its parameters'
-names, without `mut`, and `_` for any other pattern, and keeps the
-patterns in the impl, where the body is. Spec 6 said nothing of it, and
-the model wrote `fn count(mut self, ...)` in the trait. The spec now says
-so.
-
-## E31. The spec sends the `@doc` attributes of an extension trait's function to the impl
-
-- [x] fixed: *Say that the @doc attributes of an extension trait's function are the trait's*
-
-*(Found in the fifth round, by hand, while the model was taught extension traits, 2026-12-13.)*
+*(Found in the fifth round, by hand, while the model was taught the closure shorthand, 2026-12-13.)*
 
 ```
-trait Shout for str               // trait Shout { #[doc(alias = "yell")] fn shout(&self) -> String; }
-  @doc(alias = "yell")            // impl Shout for str { fn shout(&self) -> String { .. } }
-  fn shout(self) -> String = self.to_uppercase()
+tasks.iter().filter(.done and matches(.kind, Kind.Task))
+// rim: |it| it.done && matches!(it.kind, Kind::Task)
+// spec: matches!(|it| it.kind, Kind::Task), which matches nothing
 ```
 
-Spec 6 sent doc comments, `@deprecated` and `@must_use` to the trait,
-and every other attribute to the function in the impl. `rim` sends
-`@doc(...)` to the trait too, with the doc comments it belongs with:
-`@doc(hidden)` on the impl's function would not hide the method from the
-trait's page. Rust takes both. The spec now names `@doc` attributes with
-the doc comments.
+Spec 7 makes a call argument that starts with `.` a closure, and A.8
+makes the builtin macros `call_expression`s, `matches` among them. So the
+value that `matches` tests was a closure, which no pattern but `_` or a
+name can match, and only written in parentheses was it the parameter.
+`rim` reads it as the parameter, which is what such a line means. The
+spec now says so, in section 7 and in A.7: the value of `matches` is no
+argument in this sense, and outside a shorthand a dot there is an error,
+as `rim` reports.
 
-## E30. The spec leaves out the generics and attributes of an operator's impl
+### E28. The spec ends a trailing closure with its statement, and leaves out `_`
 
-- [x] fixed: *Say how an operator's impl takes the generics and attributes around it*
+- [x] fixed: *Say where a trailing closure's body ends, and that its parameter may be _*
 
-*(Found in the fifth round, by hand, while the model was taught operator functions, 2026-12-13.)*
+*(Found in the fifth round, by hand, while the model was taught trailing closures, 2026-12-13.)*
 
 ```
-@cfg(unix)
-struct W[a, T]                // #[cfg(unix)] #[cfg(feature = "x")]
-  r: &a T                     // impl<'a, 'b, T, U> core::ops::Add<&'b U> for W<'a, T>
-
-  @cfg(feature = "x")
-  fn +[b, U](own self, o: &b U) -> W[a, T] = self
+let nested = twice(1, x => twice(x) y => y + 1)   // golden.rim: ends in an argument
+let n = if ready then run() x => x else 0          // ends in a branch
+items.iter().for_each _ => tick()                   // `_` for the parameter
 ```
 
-Spec 6 said that the generic parameters of an operator function move to
-its impl, and that a `@cfg` on it is its impl's, but not how they join
-those of the type or the block: Rust wants lifetimes first, and a
-program's Rust is the spec's to say. `rim` puts the function's
-parameters after the type's as it does for a nested `impl`, lifetimes
-first, the function's `cfg` after the type's or the block's attributes,
-and a top-level block's doc comments on the first of its impls only. The
-spec now says so.
+Spec 7 said that a trailing closure ends its statement, and listed
+`x => ...`, `(a, b) => ...` and `() => ...` as the closures that may
+trail. `rim`, the tree-sitter grammar and the golden files go further:
+the body of a trailing closure goes as far as any closure's, so the
+closure may end an argument, the brackets or the branch of a one-line
+`if` it stands in, and `_ => ...` trails as `x => ...` does, since the
+grammar gives a closure one parameter as `IDENT` or `_`. The spec now
+says both.
 
-## E29. The spec does not say where the impls of operator functions go
+### E29. The spec does not say where the impls of operator functions go
 
 - [x] fixed: *Say where the impls of operator functions go, and their traits' paths*
 
@@ -2987,44 +2965,65 @@ members. It also writes each trait with its full path, and `==` is
 gives the order no meaning, but the Rust of a program is the spec's to
 say. The spec now says all three.
 
-## E28. The spec ends a trailing closure with its statement, and leaves out `_`
+### E30. The spec leaves out the generics and attributes of an operator's impl
 
-- [x] fixed: *Say where a trailing closure's body ends, and that its parameter may be _*
+- [x] fixed: *Say how an operator's impl takes the generics and attributes around it*
 
-*(Found in the fifth round, by hand, while the model was taught trailing closures, 2026-12-13.)*
-
-```
-let nested = twice(1, x => twice(x) y => y + 1)   // golden.rim: ends in an argument
-let n = if ready then run() x => x else 0          // ends in a branch
-items.iter().for_each _ => tick()                   // `_` for the parameter
-```
-
-Spec 7 said that a trailing closure ends its statement, and listed
-`x => ...`, `(a, b) => ...` and `() => ...` as the closures that may
-trail. `rim`, the tree-sitter grammar and the golden files go further:
-the body of a trailing closure goes as far as any closure's, so the
-closure may end an argument, the brackets or the branch of a one-line
-`if` it stands in, and `_ => ...` trails as `x => ...` does, since the
-grammar gives a closure one parameter as `IDENT` or `_`. The spec now
-says both.
-
-## E27. The spec makes the value of `matches` a closure in a shorthand
-
-- [x] fixed: *Say that the value of matches is no argument for the closure shorthand*
-
-*(Found in the fifth round, by hand, while the model was taught the closure shorthand, 2026-12-13.)*
+*(Found in the fifth round, by hand, while the model was taught operator functions, 2026-12-13.)*
 
 ```
-tasks.iter().filter(.done and matches(.kind, Kind.Task))
-// rim: |it| it.done && matches!(it.kind, Kind::Task)
-// spec: matches!(|it| it.kind, Kind::Task), which matches nothing
+@cfg(unix)
+struct W[a, T]                // #[cfg(unix)] #[cfg(feature = "x")]
+  r: &a T                     // impl<'a, 'b, T, U> core::ops::Add<&'b U> for W<'a, T>
+
+  @cfg(feature = "x")
+  fn +[b, U](own self, o: &b U) -> W[a, T] = self
 ```
 
-Spec 7 makes a call argument that starts with `.` a closure, and A.8
-makes the builtin macros `call_expression`s, `matches` among them. So the
-value that `matches` tests was a closure, which no pattern but `_` or a
-name can match, and only written in parentheses was it the parameter.
-`rim` reads it as the parameter, which is what such a line means. The
-spec now says so, in section 7 and in A.7: the value of `matches` is no
-argument in this sense, and outside a shorthand a dot there is an error,
-as `rim` reports.
+Spec 6 said that the generic parameters of an operator function move to
+its impl, and that a `@cfg` on it is its impl's, but not how they join
+those of the type or the block: Rust wants lifetimes first, and a
+program's Rust is the spec's to say. `rim` puts the function's
+parameters after the type's as it does for a nested `impl`, lifetimes
+first, the function's `cfg` after the type's or the block's attributes,
+and a top-level block's doc comments on the first of its impls only. The
+spec now says so.
+
+### E31. The spec sends the `@doc` attributes of an extension trait's function to the impl
+
+- [x] fixed: *Say that the @doc attributes of an extension trait's function are the trait's*
+
+*(Found in the fifth round, by hand, while the model was taught extension traits, 2026-12-13.)*
+
+```
+trait Shout for str               // trait Shout { #[doc(alias = "yell")] fn shout(&self) -> String; }
+  @doc(alias = "yell")            // impl Shout for str { fn shout(&self) -> String { .. } }
+  fn shout(self) -> String = self.to_uppercase()
+```
+
+Spec 6 sent doc comments, `@deprecated` and `@must_use` to the trait,
+and every other attribute to the function in the impl. `rim` sends
+`@doc(...)` to the trait too, with the doc comments it belongs with:
+`@doc(hidden)` on the impl's function would not hide the method from the
+trait's page. Rust takes both. The spec now names `@doc` attributes with
+the doc comments.
+
+### E32. The spec leaves out how an extension trait declares its functions' parameters
+
+- [x] fixed: *Say how an extension trait declares the parameters of its functions*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+trait Count for u8                  // trait Count { fn count(self, _: (u8, u8)); }
+  fn count(own mut self, (a, b): (u8, u8))
+    self += a + b
+```
+
+Rust refuses a pattern in a function without a body, a `mut` before a
+name or `self` included: "patterns aren't allowed in functions without
+bodies". `rim` declares each function in the trait with its parameters'
+names, without `mut`, and `_` for any other pattern, and keeps the
+patterns in the impl, where the body is. Spec 6 said nothing of it, and
+the model wrote `fn count(mut self, ...)` in the trait. The spec now says
+so.
