@@ -50,6 +50,9 @@ struct Emitter {
     /// Whether the file imports the standard library's `process` module
     /// under its own name, which makes `process.exit` its function.
     std_process: bool,
+    /// Whether the items about to be written are those of a single-file
+    /// program's top, whose module has the `main` written for it.
+    program_items: bool,
     /// In the body of a test, how many modules deep it is in that body. A
     /// test is written in its module but sits in `rim_tests` inside it: a
     /// path that goes past that module has one more `super`, and one that
@@ -124,6 +127,7 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
             })
             .collect(),
         std_process: file.items.iter().any(|i| matches!(&i.kind, ItemKind::Use(tree) if imports_std_process(tree, &[]))),
+        program_items: !file.script.is_empty(),
         inner_targets: Vec::new(),
         it_names: Vec::new(),
         words: src
@@ -786,6 +790,8 @@ impl Emitter {
 
     /// Emit a list of sibling items, then a test module for any `test` blocks.
     fn items(&mut self, items: &[Item]) {
+        // Those of a program's top, not of a module in it.
+        let program = std::mem::take(&mut self.program_items);
         // Each test, with its name, its body and the range its comments are in.
         let mut tests: Vec<(&Item, &String, &Block, (usize, usize))> = Vec::new();
         for (i, item) in items.iter().enumerate() {
@@ -850,6 +856,10 @@ impl Emitter {
         // named like a function of the prelude would hide that.
         let mut taken = module_names(items);
         taken.extend(PRELUDE_FUNCTIONS.iter().map(|f| f.to_string()));
+        // A program's `main`, which a test may call.
+        if program {
+            taken.push("main".to_string());
+        }
         let mut used: Vec<String> = Vec::new();
         for (test, name, body, (lo, hi)) in tests {
             let span = test.span;

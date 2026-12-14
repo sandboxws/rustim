@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 19 | 17 | 2 |
-| **All** | **156** | **152** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 20 | 18 | 2 |
+| **All** | **157** | **153** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2161,3 +2161,24 @@ last statement never ends; and makes a bare `return` at the top level
 tests come after the other items rather than at the end. A last `return`
 did not count as never ending, so `main` had an `Ok(())` after it that
 rustc warned of; now it counts.
+
+### E20. The spec does not say whether a program's `main` is one of its module's names
+
+- [x] fixed: *Count a program's main among the names its tests could hide*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+test "main"            // fn main in rim_tests: main() in it called the test
+  main().unwrap()
+
+println("{}", answer())
+```
+
+Section 6 adds `_test` to the name of a test that is also the name of
+something its module defines, declares or imports, because the test's
+function would hide that from the test. The module of a single-file
+program has a `main` that the compiler writes, and the spec did not say
+whether it counts. The compiler kept `fn main`, and a test that called the
+program's `main` called itself. Now it counts: `test "main"` in a program
+is `fn main_test`.

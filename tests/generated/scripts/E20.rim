@@ -1,0 +1,8 @@
+// E20: a test named `main` in a single-file program was `fn main`, which
+// hid the program's `main` from the tests: `main()` in it called itself.
+fn answer() -> i32 = 42
+
+test "main"
+  main().unwrap()
+
+println("{}", answer())
