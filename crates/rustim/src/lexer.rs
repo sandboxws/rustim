@@ -59,6 +59,9 @@ pub struct Comment {
     pub text: String,
     /// True when nothing but whitespace precedes the comment on its line.
     pub own_line: bool,
+    /// True when code follows the comment on the line it ends on: in
+    /// `/* last */ )` the comment stands before the `)`.
+    pub code_after: bool,
     /// Column of the comment (its indentation, for an own-line comment).
     pub col: usize,
     /// Where the last real token before the comment ends.
@@ -553,6 +556,7 @@ impl<'a> Lexer<'a> {
     fn comment(&mut self, start: usize, end: usize) {
         let line_start = self.src[..start].rfind('\n').map(|i| i + 1).unwrap_or(0);
         let own_line = self.src[line_start..start].trim().is_empty();
+        let code_after = only_comments(&self.src[end..self.eol(end)]).is_none();
         let prev_code_end = self
             .toks
             .iter()
@@ -564,6 +568,7 @@ impl<'a> Lexer<'a> {
             span: Span::new(start, end),
             text: self.src[start..end].trim_end().to_string(),
             own_line,
+            code_after,
             col: start - line_start,
             prev_code_end,
         });

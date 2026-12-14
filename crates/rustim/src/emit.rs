@@ -663,14 +663,16 @@ impl Emitter {
 
     /// Write the comments that close a block: those left in its last
     /// statement, wherever their lines are, and those after it that are
-    /// indented at least as far as the block itself.
+    /// indented at least as far as the block itself, on lines of their own.
+    /// One with code after it on its line, as in `/* last */ )`, is in the
+    /// middle of what holds the block, whatever its column.
     fn comments_at_block_end(&mut self, last_end: usize, block_col: usize) {
         for i in 0..self.comments.len() {
             if self.comments[i].state != State::Waiting {
                 continue;
             }
             let c = &self.comments[i].comment;
-            if c.span.start >= last_end && (c.prev_code_end > last_end || c.own_line && c.col < block_col) {
+            if c.span.start >= last_end && (c.prev_code_end > last_end || c.own_line && (c.col < block_col || c.code_after)) {
                 break;
             }
             self.write_comment(i);
@@ -694,7 +696,7 @@ impl Emitter {
             if c.span.start < last.end || p.state != State::Waiting {
                 continue;
             }
-            let closes = if c.own_line { tail.is_some_and(|col| c.col >= col) } else { c.prev_code_end == last.end };
+            let closes = if c.own_line { !c.code_after && tail.is_some_and(|col| c.col >= col) } else { c.prev_code_end == last.end };
             if c.span.start >= hi || !closes {
                 break;
             }
@@ -977,7 +979,7 @@ impl Emitter {
                 for p in &mut self.comments {
                     let c = &p.comment;
                     if c.span.start >= item.span.end && c.span.start < hi {
-                        let its = if c.own_line { c.col > test_col } else { c.prev_code_end == item.span.end };
+                        let its = if c.own_line { !c.code_after && c.col > test_col } else { c.prev_code_end == item.span.end };
                         if !its || c.prev_code_end > item.span.end {
                             break;
                         }

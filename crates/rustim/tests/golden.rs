@@ -201,6 +201,17 @@ fn last() = ()
     }
 }
 
+/// A comment that starts a line before a closing bracket is in the middle
+/// of the expression, whatever its column: it goes after the statement,
+/// and not into a block that ends before it.
+#[test]
+fn a_comment_before_a_closing_bracket_goes_after_its_statement() {
+    let src = "fn f(c: bool, xs: Vec[i32]) -> usize\n  max(if c then 1 else xs.len()\n                       /* last */ )\n";
+    let rust = rustim::compile(src).unwrap().rust;
+    let squeezed: String = rust.lines().map(str::trim).collect::<Vec<_>>().join("\n");
+    assert!(squeezed.contains("xs.len()\n})\n/* last */\n}"), "{rust}");
+}
+
 /// The blank lines of the source come along, and no others: around
 /// comments, among the comments, `//!` lines and attributes at the top of a
 /// file, after a macro whose body is an indented block, and between the

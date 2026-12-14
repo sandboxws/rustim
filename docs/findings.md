@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 24 | 24 | 0 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 25 | 25 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 52 | 52 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 37 | 37 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 45 | 44 | 1 |
-| **All** | **228** | **225** | **3** |
+| **All** | **229** | **226** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -459,6 +459,31 @@ line 687): those above the statements, among them and in them, those at
 the end of the last line, and those after it that are as deep as a block
 it ends with. Spec 12, under single-file programs, now says so. Test:
 `the_comments_of_a_programs_statements_go_into_main` in
+`crates/rustim/tests/golden.rs`.
+
+### S25. A comment before a closing bracket goes into the block before it
+
+- [x] fixed: *Keep a comment before a closing bracket out of the block before it*
+
+*(Found in the fifth round, while the model was taught comments at the start of a line, 2026-12-14.)*
+
+```
+fn f(c: bool, xs: Vec[i32]) -> usize
+  max(if c then 1 else xs.len()
+                       /* last */ )
+```
+
+A comment after the last statement of a block stays in the block when it
+is on a line of its own and as deep as the block. `/* last */` started its
+line, as deep as `xs.len()`, so it went into the `else` block in the Rust,
+though the `)` after it shows that it is in the middle of the call, and so
+goes after the statement (spec 13). `rim fmt` moved it to the column of
+the `)`, which took it out of the block: the program had changed, so the
+formatter refused to wrap a long line, and wrapped it on its next run. A
+comment with code after it on its line is no longer one on a line of its
+own there (`emit.rs` around line 675; the lexer tells, in
+`Comment.code_after`). Test:
+`a_comment_before_a_closing_bracket_goes_after_its_statement` in
 `crates/rustim/tests/golden.rs`.
 
 ## C: valid Rustim, Rust that does not compile
