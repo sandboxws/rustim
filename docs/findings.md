@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 22 | 22 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 51 | 51 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 52 | 52 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 36 | 36 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 45 | 44 | 1 |
-| **All** | **224** | **221** | **3** |
+| **All** | **225** | **222** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -1279,6 +1279,23 @@ arm in Rust, which did not compile here: one arm was `i32` and the other
 `()`. The expression now gets the `;` that makes it a statement, before any
 comment after it. A block that ends in a `;` or an item gets none, since
 Rust would warn of one `;` too many. Test: `tests/generated/C51.rim`.
+
+### C52. `unsafe unsafe fn()` and `extern "C" unsafe fn()` are left to rustc
+
+- [x] fixed: *Take unsafe and then extern once each in a function pointer type*
+
+*(Found in the fifth round, while tree-sitter was given the generated programs, 2026-12-14.)*
+
+```
+fn call(f: extern "C" unsafe fn(i32) -> i32) -> i32
+```
+
+A function pointer type takes `unsafe` and then `extern`, once each, as in
+Rust (A.5, E44). The compiler took the two in any order, any number of
+times, and wrote them as they were, for rustc to refuse in its own words at
+the generated line. It now refuses them and says what to write (`ty.rs`
+around line 147), as it does for the forms of C19. Test:
+`what_is_not_rustim_is_reported_by_rim` in `crates/rustim/tests/golden.rs`.
 
 ## R: valid Rustim, rejected
 
@@ -3529,7 +3546,7 @@ Rust's function pointers take `unsafe` and then `extern`, nothing else, and
 the compiler refuses `const fn()` and `async fn()`. Tree-sitter followed
 A.5 and took the first `const` of `(const const 1)` for the start of a
 type. A.5 now gives `[ "unsafe" ] [ extern_modifier ] "fn"`, and so does
-the grammar. The compiler still lets `unsafe unsafe fn()` through (C52).
+the grammar. The compiler took `unsafe unsafe fn()` too, until C52.
 
 ### E45. Tree-sitter fails on, or misreads, fifteen forms of the generated programs
 

@@ -131,19 +131,25 @@ impl Parser {
                         let names: Vec<String> = hrtb.iter().map(|n| format!("'{n}")).collect();
                         qualifiers = format!("for<{}> ", names.join(", "));
                     }
-                    loop {
-                        if self.eat_kw("unsafe") {
-                            qualifiers.push_str("unsafe ");
-                        } else if self.eat_kw("extern") {
-                            qualifiers.push_str("extern ");
-                            if let Tok::Str { raw, .. } = self.peek().clone() {
-                                self.bump();
-                                qualifiers.push_str(&raw);
-                                qualifiers.push(' ');
-                            }
-                        } else {
-                            break;
+                    // `unsafe` and then `extern`, once each, as Rust has them
+                    // (A.5).
+                    if self.eat_kw("unsafe") {
+                        qualifiers.push_str("unsafe ");
+                    }
+                    if self.eat_kw("extern") {
+                        qualifiers.push_str("extern ");
+                        if let Tok::Str { raw, .. } = self.peek().clone() {
+                            self.bump();
+                            qualifiers.push_str(&raw);
+                            qualifiers.push(' ');
                         }
+                    }
+                    if self.at_kw("unsafe") || self.at_kw("extern") {
+                        return Err(Diag::new(
+                            "a function pointer type takes `unsafe` and then `extern`, once each",
+                            self.span(),
+                        )
+                        .with_help("write `unsafe extern \"C\" fn(...)`"));
                     }
                     let rest = (|| {
                         self.expect_kw("fn")?;
