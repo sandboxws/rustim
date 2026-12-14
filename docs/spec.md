@@ -406,8 +406,9 @@ struct Vec2
   fn ==(self, other: &Vec2) -> bool = self.x == other.x and self.y == other.y
 ```
 
-Each one is the impl of a `core::ops` trait, with the trait, its `Output`
-type and the method name read off the signature:
+Each one is the impl of a trait of `core::ops`, or of `core::cmp::PartialEq`
+for `==`, written with that path, with the trait, its `Output` type and the
+method name read off the signature:
 
 | Rustim | Rust |
 |---|---|
@@ -433,9 +434,14 @@ type and the method name read off the signature:
   `impl<S: Into<f64>> Mul<S> for Vec2`.
 - An operator function has no `pub`: it is as public as the types it works
   on.
+- In a type body, the impls of the operator functions come right after the
+  type, in the order written, and then its inherent `impl` and the impls
+  of its nested `impl` blocks.
 - In a top-level `impl Type` block, each operator function becomes an impl
-  of its own, which has the attributes of the block. A `@cfg` on an
-  operator function is its impl's; its other attributes stay on it.
+  of its own, which has the attributes of the block. These impls come
+  after the block's other members, which stay in an `impl Type` of their
+  own if there are any. A `@cfg` on an operator function is its impl's;
+  its other attributes stay on it.
 - In an operator that takes `self` and is implemented for a reference,
   write the type's name instead of `Self`, in the signature and in the
   body: there `Self` would mean the reference. Indexing and `==` are

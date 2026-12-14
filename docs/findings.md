@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 28 | 26 | 2 |
-| **All** | **189** | **185** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 29 | 27 | 2 |
+| **All** | **190** | **186** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2795,7 +2795,31 @@ expression starts a clause, the grammar made `..=` complete, so the `if`
 after it was a clause. Both rules now give `..=` its end, as the
 tree-sitter grammar already did for expressions.
 
-#### E28. The spec ends a trailing closure with its statement, and leaves out `_`
+##### E29. The spec does not say where the impls of operator functions go
+
+- [x] fixed: *Say where the impls of operator functions go, and their traits' paths*
+
+*(Found in the fifth round, by hand, while the model was taught operator functions, 2026-12-13.)*
+
+```
+struct V                        // struct V { .. }
+  x: i32                        // impl core::ops::Add<V> for V { .. }
+                                // impl V { fn get(&self) .. }
+  fn get(self) -> i32 = self.x
+  fn +(own self, o: V) -> V = V { x: self.x + o.x }
+```
+
+Spec 6 gave a type body's Rust as the type, its inherent `impl` and the
+impls of its nested `impl` blocks, and said that an operator function
+becomes an impl, but not where. `rim` writes them right after the type,
+in the order written, before the inherent `impl`; in a top-level
+`impl Type` block it writes them after the impl of the block's other
+members. It also writes each trait with its full path, and `==` is
+`core::cmp::PartialEq`, where the spec spoke only of `core::ops`. Rust
+gives the order no meaning, but the Rust of a program is the spec's to
+say. The spec now says all three.
+
+## E28. The spec ends a trailing closure with its statement, and leaves out `_`
 
 - [x] fixed: *Say where a trailing closure's body ends, and that its parameter may be _*
 
