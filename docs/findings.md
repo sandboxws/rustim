@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 22 | 20 | 2 |
-| **All** | **162** | **158** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 23 | 21 | 2 |
+| **All** | **163** | **159** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2274,3 +2274,25 @@ them as they were, which rustc refuses. A.6 now gives a numbered field
 with a pattern after it, and the compiler refuses one without, saying how
 to write it. Tree-sitter takes no number there yet: A5 compares its
 grammar with the compiler's.
+
+### E23. A pipe followed by an operator, or into `matches`, gets a message about something else
+
+- [x] fixed: *Say why an operator cannot follow the target of a pipe*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+if x |> len > 0           // expected an indented block, found `>`
+x |> matches(Some(_))     // expected `,`, found `)`
+```
+
+`|>` binds looser than every other operator, so `x |> len > 0` would pipe
+into `len > 0`, which is not a function. The spec makes that an error and
+says to put the pipeline in parentheses. The compiler refused it at the
+operator, with a message about the line or the block that followed. It
+refused a pipe into `matches(...)` with one about the macro's arguments,
+and took `x |> matches` for a call of a local named `matches`, though
+`matches` is always the macro. Each now gets the error of a pipe into what
+is not a function, RIM0013, saying why, and the page of the error shows
+the operator. The methods of such a local stay its own:
+`x |> matches.max`.

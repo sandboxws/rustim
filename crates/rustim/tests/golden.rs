@@ -606,6 +606,25 @@ fn pipes_take_a_function_or_a_call() {
     let (msg, _, _) = error("fn f(x: u8)\n  x |> println\n");
     assert!(msg.contains("`println` is a macro"), "{msg}");
 
+    // `matches` is always the macro, whose arguments are its own, also
+    // where a local takes its name; the local's methods are its own.
+    let (msg, _, _) = error("fn f(x: Option[u8]) -> bool\n  x |> matches(Some(_))\n");
+    assert!(msg.contains("`matches` is a macro"), "{msg}");
+    let (msg, _, _) = error("fn f(x: u8) -> u8\n  let matches = y => y\n  x |> matches\n");
+    assert!(msg.contains("`matches` is a macro"), "{msg}");
+    let rust = rustim::compile("fn f(x: u8) -> u8\n  let matches = 1u8\n  x |> matches.max\n").unwrap().rust;
+    assert!(rust.contains("matches.max(x)"), "{rust}");
+
+    // `|>` binds looser than every other operator, so one cannot follow the
+    // target: `x |> g > 0` would pipe into `g > 0`.
+    let (msg, line, col) = error("fn f(x: u8) -> bool\n  x |> g > 0\n");
+    assert!(msg.contains("`>` cannot follow the right side of `|>`"), "{msg}");
+    assert_eq!((line, col), (2, 10));
+    let (msg, _, _) = error("fn f(x: u8) -> u8 = if x |> g(1) + 1 > 2 then 1 else 0\n");
+    assert!(msg.contains("`+` cannot follow the right side of `|>`"), "{msg}");
+    let (msg, _, _) = error("fn f(x: u8) -> u8 = x |> g as u8\n");
+    assert!(msg.contains("`as` cannot follow the right side of `|>`"), "{msg}");
+
     // A user's own `format` is a function like any other.
     let rust = rustim::compile("fn format(x: u8) -> u8 = x\nfn f(x: u8) -> u8 = x |> format\n").unwrap().rust;
     assert!(rust.contains("format(x)"), "{rust}");

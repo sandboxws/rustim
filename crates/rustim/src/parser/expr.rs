@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// The operators that cannot follow the right side of `|>`, which binds
+/// looser than all of them.
+const PIPE_ENDERS: &[&str] =
+    &["==", "!=", "<", "<=", ">", ">=", "|", "^", "&", "<<", ">>", "+", "-", "*", "/", "%", "..", "..="];
+
 const ASSIGN_OPS: &[&str] =
     &["=", "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=", "<<=", ">>="];
 
@@ -182,12 +187,36 @@ impl Parser {
     /// one, and receives the value so far as its first argument.
     pub(super) fn pipes(&mut self, mut value: Expr, start: Span) -> PResult<Expr> {
         let mut chain = self.chain();
+        let mut piped = false;
         while !self.after_block() && self.at("|>") {
             self.link(&mut chain)?;
             self.bump();
+            // `matches` is always the macro (section 9), also where a local
+            // takes its name, whose methods are still the local's:
+            // `x |> matches.max`.
+            if matches!(self.peek(), Tok::Ident(s) if s == "matches") && !self.at_n(1, ".") && !self.at_n(1, "::") {
+                return Err(Diag::new("`matches` is a macro and cannot be the target of `|>`", self.span())
+                    .with_help("call it directly: `matches(value, pattern)`"));
+            }
             let target = self.unary()?;
             let call = Self::pipe_into(value, target)?;
             value = self.mk(ExprKind::Pipe(Box::new(call)), start);
+            piped = true;
+        }
+        // `|>` binds looser than every other operator, so one after the
+        // target would take the target for its left side.
+        let op = match self.peek() {
+            Tok::Punct(p) if PIPE_ENDERS.contains(p) => Some(*p),
+            Tok::Ident(s) if s == "as" => Some("as"),
+            _ => None,
+        };
+        if piped
+            && !self.after_block()
+            && let Some(op) = op
+        {
+            let example = if op.starts_with("..") { format!("(value |> f){op}") } else { format!("(value |> f) {op} ...") };
+            return Err(Diag::new(format!("`{op}` cannot follow the right side of `|>`"), self.span())
+                .with_help(format!("`|>` binds looser than `{op}`: put the pipeline in parentheses, `{example}`")));
         }
         Ok(value)
     }
