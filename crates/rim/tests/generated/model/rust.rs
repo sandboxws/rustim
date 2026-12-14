@@ -143,7 +143,8 @@ fn never_ends(stmts: &[Stmt], items: &[Item]) -> bool {
 fn expr_never_ends(e: &Expr, items: &[Item], locals: &[String]) -> bool {
     let local = |name: &str| locals.iter().any(|l| l == name);
     match e {
-        Expr::Paren(inner) => expr_never_ends(inner, items, locals),
+        // A trailing closure is the call's last argument (spec 7).
+        Expr::Paren(inner) | Expr::Trailing { call: inner, .. } => expr_never_ends(inner, items, locals),
         // A pipe is a call of its target.
         Expr::Pipe(value, target) => expr_never_ends(&pipe_call(value, target), items, locals),
         Expr::Return(_) | Expr::FormatCall(FormatMacro::Panic, _) => true,
@@ -1546,6 +1547,7 @@ impl Printer {
                 }
             }
             Expr::Paren(inner) => self.sub(inner),
+            Expr::Trailing { call, .. } => self.expr(call),
             Expr::Unary(op, x) => {
                 self.w(match op {
                     UnOp::Neg => "-",

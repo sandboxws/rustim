@@ -105,7 +105,25 @@ fn right_open(e: &Expr) -> bool {
             | Expr::Break { .. }
             | Expr::Continue(_)
             | Expr::Range { end: None, .. }
-    )
+    ) || matches!(e, Expr::Trailing { call, .. } if matches!(trailing_closure(call), Some(Expr::Closure { .. })))
+}
+
+/// The closure that a trailing call passes last, if it is one.
+pub fn trailing_closure(call: &Expr) -> Option<&Expr> {
+    let args = match call {
+        Expr::Call(_, args) | Expr::Method { args, .. } => args,
+        _ => return None,
+    };
+    args.last().filter(|a| matches!(a, Expr::Closure { .. } | Expr::ClosureBlock { .. }))
+}
+
+/// Whether a closure's parameters are written without parentheses: one
+/// name or `_`, with no type, and no return type.
+fn bare_params(params: &[(Pat, Option<Type>)], ret: Option<&Type>) -> bool {
+    params.len() == 1
+        && params[0].1.is_none()
+        && ret.is_none()
+        && matches!(params[0].0, Pat::Wild | Pat::Bind { by_ref: false, mutable: false, sub: None, .. })
 }
 
 /// An expression written with an indented block, which ends its line.
@@ -123,6 +141,7 @@ pub fn block_form(e: &Expr) -> bool {
         Expr::Return(Some(v)) => block_form(v),
         Expr::Break { value: Some(v), .. } => block_form(v),
         Expr::Assign(_, v) | Expr::Compound(_, _, v) => block_form(v),
+        Expr::Trailing { call, .. } => matches!(trailing_closure(call), Some(Expr::ClosureBlock { .. })),
         _ => false,
     }
 }
@@ -220,7 +239,7 @@ pub fn file(f: &File) -> Printed {
         .collect();
     let mut values = Vec::new();
     declared_values(&all, &mut values);
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, clauses: Vec::new(), types, values, misprinted: false };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types, values, misprinted: false };
     for (i, item) in f.items.iter().enumerate() {
         if i > 0 {
             p.w("\n");
@@ -241,7 +260,7 @@ pub fn file(f: &File) -> Printed {
 
 /// A type alone, as Rustim.
 pub fn ty_text(t: &Type) -> String {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, clauses: Vec::new(), types: Vec::new(), values: Vec::new(), misprinted: false };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types: Vec::new(), values: Vec::new(), misprinted: false };
     p.ty(t, TyCtx::Top);
     p.out
 }
@@ -249,7 +268,7 @@ pub fn ty_text(t: &Type) -> String {
 /// The generic parameters of a function (`[a, T: Clone]`) and its `where`
 /// clause, as Rustim.
 pub fn generics_text(ps: &[GenericParam], preds: &[Pred]) -> (String, String) {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, clauses: Vec::new(), types: Vec::new(), values: Vec::new(), misprinted: false };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types: Vec::new(), values: Vec::new(), misprinted: false };
     p.generics(ps);
     let generics = std::mem::take(&mut p.out);
     p.preds(preds);
@@ -266,6 +285,13 @@ struct Printer {
     /// The depth at which each comprehension clause being written began,
     /// innermost last.
     clauses: Vec<isize>,
+    /// How many parentheses are open, of those `depth` counts.
+    parens: isize,
+    /// How many parentheses were open when the head of each `if`, `while`,
+    /// `for` or `match` being written began: a trailing closure there
+    /// needs parentheses opened inside it, where brackets and braces do
+    /// not do (spec 7).
+    heads: Vec<isize>,
     /// The types the file defines: types whatever their names look like.
     types: Vec<String>,
     /// The constants and statics the file declares: values whatever their
@@ -351,6 +377,11 @@ impl Printer {
             match c {
                 '(' | '[' | '{' => self.depth += 1,
                 ')' | ']' | '}' => self.depth -= 1,
+                _ => {}
+            }
+            match c {
+                '(' => self.parens += 1,
+                ')' => self.parens -= 1,
                 _ => {}
             }
         }
@@ -964,7 +995,7 @@ impl Printer {
         match e {
             Expr::If(c, then, els) => {
                 self.w("if ");
-                self.cond(c, false);
+                self.head(|p| p.cond(c, false));
                 self.w("\n");
                 self.block(then, indent + 2);
                 let mut els = els.as_ref();
@@ -978,7 +1009,7 @@ impl Printer {
                         }
                         Else::If(c, b, more) => {
                             self.w("else if ");
-                            self.cond(c, false);
+                            self.head(|p| p.cond(c, false));
                             self.w("\n");
                             self.block(b, indent + 2);
                             els = more.as_deref();
@@ -988,7 +1019,7 @@ impl Printer {
             }
             Expr::Match(x, arms) => {
                 self.w("match ");
-                self.expr(x, FREE);
+                self.head(|p| p.expr(x, FREE));
                 self.w("\n");
                 for arm in arms {
                     self.indent(indent + 2);
@@ -1013,7 +1044,7 @@ impl Printer {
             Expr::While { label, cond, body } => {
                 self.label(label);
                 self.w("while ");
-                self.cond(cond, false);
+                self.head(|p| p.cond(cond, false));
                 self.w("\n");
                 self.block(body, indent + 2);
             }
@@ -1022,7 +1053,7 @@ impl Printer {
                 self.w("for ");
                 self.pat(pat);
                 self.w(" in ");
-                self.expr(iter, FREE);
+                self.head(|p| p.expr(iter, FREE));
                 self.w("\n");
                 self.block(body, indent + 2);
             }
@@ -1045,6 +1076,7 @@ impl Printer {
                 self.w(" =>\n");
                 self.block(body, indent + 2);
             }
+            Expr::Trailing { call, bare } if block_form(e) => self.trailing(call, *bare, Some(indent)),
             Expr::Return(Some(v)) if block_form(v) => {
                 self.w("return ");
                 self.tail(v, indent);
@@ -1110,15 +1142,79 @@ impl Printer {
         }
     }
 
+    /// The head of an `if`, a `while`, a `for` or a `match`.
+    fn head(&mut self, print: impl FnOnce(&mut Self)) {
+        self.heads.push(self.parens);
+        print(self);
+        self.heads.pop();
+    }
+
+    /// A call with its closure after it (spec 7): after the parentheses,
+    /// or after the function's name when `bare` asks for it and nothing
+    /// else is passed, the function is a name, and the closure starts with
+    /// a name, `_` or `move`. `indent` is that of the line, for a closure
+    /// with a block.
+    fn trailing(&mut self, call: &Expr, bare: bool, indent: Option<usize>) {
+        let Some(closure) = trailing_closure(call) else {
+            self.misprinted = true;
+            return self.expr(call, FREE);
+        };
+        let (rest, named) = match call {
+            Expr::Call(f, args) => {
+                match &**f {
+                    Expr::Index(x, i) => self.index(x, i, true),
+                    _ => self.expr(f, Ctx { min: POSTFIX, follows: true }),
+                }
+                let named = match &**f {
+                    Expr::Local(_) => true,
+                    Expr::Path(segs) => segs.iter().all(|s| s.args.is_empty()),
+                    _ => false,
+                };
+                (&args[..args.len() - 1], named)
+            }
+            Expr::Method { recv, name, args_ty, args } => {
+                self.receiver(recv);
+                self.w(".");
+                self.w(&member(name));
+                if !args_ty.is_empty() {
+                    self.w("[");
+                    self.types(args_ty);
+                    self.w("]");
+                }
+                (&args[..args.len() - 1], args_ty.is_empty())
+            }
+            _ => unreachable!("a trailing closure is that of a call"),
+        };
+        let (moves, params, ret) = match closure {
+            Expr::Closure { moves, params, ret, .. } | Expr::ClosureBlock { moves, params, ret, .. } => (*moves, params, ret.as_ref()),
+            _ => unreachable!("trailing_closure finds closures"),
+        };
+        if bare && rest.is_empty() && named && (moves || bare_params(params, ret)) {
+            self.w(" ");
+        } else {
+            self.w("(");
+            self.arguments(rest);
+            self.w(") ");
+        }
+        self.closure_head(moves, params, ret);
+        match (closure, indent) {
+            (Expr::Closure { body, .. }, _) => {
+                self.w(" => ");
+                self.expr(body, FREE);
+            }
+            (Expr::ClosureBlock { body, .. }, Some(indent)) => {
+                self.w(" =>\n");
+                self.block(body, indent + 2);
+            }
+            _ => panic!("a block in the middle of a line: {call:?}"),
+        }
+    }
+
     fn closure_head(&mut self, moves: bool, params: &[(Pat, Option<Type>)], ret: Option<&Type>) {
         if moves {
             self.w("move ");
         }
-        let bare = params.len() == 1
-            && params[0].1.is_none()
-            && ret.is_none()
-            && matches!(params[0].0, Pat::Wild | Pat::Bind { by_ref: false, mutable: false, sub: None, .. });
-        if bare {
+        if bare_params(params, ret) {
             self.pat(&params[0].0);
         } else {
             self.w("(");
@@ -1235,7 +1331,15 @@ impl Printer {
             Expr::Attributed(a, x) => {
                 self.w(a.rim);
                 self.w(" ");
-                self.expr(x, ctx);
+                // A trailing call goes in parentheses there, always: in a
+                // head they are needed, and the Rust keeps them (`one_term`).
+                if matches!(**x, Expr::Trailing { .. }) {
+                    self.w("(");
+                    self.expr(x, FREE);
+                    self.w(")");
+                } else {
+                    self.expr(x, ctx);
+                }
             }
             Expr::Unary(op, x) => {
                 let (text, min) = match op {
@@ -1333,6 +1437,19 @@ impl Printer {
                 self.w(" => ");
                 self.expr(body, FREE);
             }
+            // In a head, the closure's block could not be told from the
+            // body; inside parentheses it can, though not inside brackets
+            // or braces alone.
+            Expr::Trailing { call, bare } => {
+                let head = self.heads.last() == Some(&self.parens);
+                if head {
+                    self.w("(");
+                }
+                self.trailing(call, *bare, None);
+                if head {
+                    self.w(")");
+                }
+            }
             // The dot is the member's after it.
             Expr::It => {}
             Expr::Shorthand(body) => {
@@ -1345,7 +1462,7 @@ impl Printer {
             }
             Expr::IfThen(c, a, b) => {
                 self.w("if ");
-                self.cond(c, true);
+                self.head(|p| p.cond(c, true));
                 self.w(" then ");
                 self.expr(a, Ctx { min: LOWEST, follows: true });
                 self.w(" else ");

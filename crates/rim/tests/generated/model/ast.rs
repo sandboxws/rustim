@@ -743,6 +743,11 @@ pub enum Expr {
     /// The parameter of the innermost shorthand around, before a field or
     /// a method: the `.` in the Rustim.
     It,
+    /// A call or a method whose last argument, a closure, is written after
+    /// it (spec 7): `fold(0, 1) (a, b) => a + b`, or after the function's
+    /// name when `bare` and nothing else is passed, `for_each x => ...`.
+    /// The Rust is the call. A closure with a block makes it a block form.
+    Trailing { call: Box<Expr>, bare: bool },
 }
 
 /// A clause of a comprehension, after its element.
@@ -764,9 +769,13 @@ pub struct FieldInit {
 
 /// Whether an attribute before the expression's Rust belongs to all of it.
 /// Rust takes none before a binary operation, a cast, a range or an
-/// assignment, and gives `#[a] x + y` to `x` alone.
+/// assignment, and gives `#[a] x + y` to `x` alone. A trailing call is
+/// written in parentheses after an attribute, which the Rust keeps.
 pub fn one_term(e: &Expr) -> bool {
-    !matches!(e, Expr::Binary(..) | Expr::Cast(..) | Expr::Range { .. } | Expr::Assign(..) | Expr::Compound(..))
+    !matches!(
+        e,
+        Expr::Binary(..) | Expr::Cast(..) | Expr::Range { .. } | Expr::Assign(..) | Expr::Compound(..) | Expr::Trailing { .. }
+    )
 }
 
 /// The parameters of a closure, each with its type if written.

@@ -157,6 +157,14 @@ pub struct Gen {
     shorthands: usize,
 }
 
+/// A trailing call as the call it stands for, before what would follow it.
+fn untrail(e: Expr) -> Expr {
+    match e {
+        Expr::Trailing { call, .. } => *call,
+        e => e,
+    }
+}
+
 pub fn file(seed: u64) -> File {
     let mut g = Gen {
         r: Random::new(seed),
@@ -562,7 +570,8 @@ impl Gen {
                 self.returns = saved;
                 self.breakables.pop();
                 self.scopes.pop();
-                Expr::ClosureBlock { moves, params, ret, body }
+                let closure = Expr::ClosureBlock { moves, params, ret, body };
+                if self.r.one_in(2) { self.trailing(closure, depth - 1) } else { closure }
             }
             6 => {
                 let label = if self.r.one_in(3) { Some(self.label()) } else { None };
@@ -849,6 +858,8 @@ impl Gen {
             _ => self.method_on(Expr::It, d),
         };
         for _ in 0..self.r.weighted(&[6, 3, 1]) {
+            // What follows a trailing closure would be its body's.
+            e = untrail(e);
             e = match self.r.below(5) {
                 0 => Expr::Field(Box::new(e), self.r.pick(IT_FIELDS).to_string()),
                 1 => Expr::TupleField(Box::new(e), self.r.below(3)),
@@ -857,7 +868,11 @@ impl Gen {
                 _ => Expr::Try(Box::new(e)),
             };
         }
-        let e = match self.r.weighted(&[4, 5, 1, 1, 1]) {
+        let top = self.r.weighted(&[4, 5, 1, 1, 1]);
+        if top > 0 {
+            e = untrail(e);
+        }
+        let e = match top {
             0 => e,
             1 => {
                 const OPS: &[BinOp] = &[
@@ -952,6 +967,11 @@ impl Gen {
             }
             6 => {
                 let (f, n) = self.callee();
+                if n > 0 && self.r.one_in(10) {
+                    let mut args = self.call_args(n - 1, d);
+                    args.push(self.closure(d));
+                    return Expr::Trailing { call: Box::new(Expr::Call(Box::new(f), args)), bare: self.r.one_in(2) };
+                }
                 let args = if n == 1 && self.r.one_in(6) { vec![self.comprehension(d, true)] } else { self.call_args(n, d) };
                 Expr::Call(Box::new(f), args)
             }
@@ -1219,11 +1239,37 @@ impl Gen {
             _ => ("not", vec![], 0, false),
         };
         let mut args = if n == 1 && self.r.one_in(6) { vec![self.comprehension(d, true)] } else { self.call_args(n, d) };
+        let mut trails = false;
         if closure {
-            let f = if self.r.one_in(3) { self.shorthand(d) } else { self.closure(d) };
+            let f = if self.r.one_in(3) {
+                self.shorthand(d)
+            } else {
+                trails = self.r.one_in(3);
+                self.closure(d)
+            };
             args.push(f);
         }
-        Expr::Method { recv, name: name.into(), args_ty, args }
+        let call = Expr::Method { recv, name: name.into(), args_ty, args };
+        if trails { Expr::Trailing { call: Box::new(call), bare: self.r.one_in(2) } } else { call }
+    }
+
+    /// A call whose last argument is `closure`, written after it (spec 7):
+    /// a method that takes a closure, or a function with arguments before
+    /// it or none.
+    fn trailing(&mut self, closure: Expr, d: usize) -> Expr {
+        let call = if self.r.one_in(2) {
+            let recv = Box::new(self.expr(d));
+            let name = *self.r.pick(&["map", "for_each", "retain", "then", "and_then", "spawn"]);
+            let mut args = if self.r.one_in(4) { self.call_args(1, d) } else { Vec::new() };
+            args.push(closure);
+            Expr::Method { recv, name: name.into(), args_ty: Vec::new(), args }
+        } else {
+            let (f, n) = self.callee();
+            let mut args = self.call_args(n.saturating_sub(1), d);
+            args.push(closure);
+            Expr::Call(Box::new(f), args)
+        };
+        Expr::Trailing { call: Box::new(call), bare: self.r.one_in(2) }
     }
 
     fn closure_params(&mut self) -> (bool, Params, Vec<String>) {

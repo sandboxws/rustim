@@ -7,7 +7,7 @@
 //! model says would fail for a reason of its own.
 
 use super::ast::*;
-use super::rim::block_form;
+use super::rim::{block_form, trailing_closure};
 
 /// The smallest program found for which `fails` still holds, after at
 /// most `budget` tries.
@@ -597,7 +597,8 @@ impl Edit {
             | Expr::Try(x)
             | Expr::Field(x, _)
             | Expr::TupleField(x, _)
-            | Expr::Shorthand(x) => self.expr(x),
+            | Expr::Shorthand(x)
+            | Expr::Trailing { call: x, .. } => self.expr(x),
             Expr::Cast(x, t) => {
                 self.expr(x);
                 self.ty(t);
@@ -1028,6 +1029,12 @@ fn replacements(e: &Expr) -> Vec<Expr> {
             }
             if !args_ty.is_empty() {
                 out.push(Expr::Method { recv: recv.clone(), name: name.clone(), args_ty: Vec::new(), args: args.clone() });
+            }
+        }
+        Expr::Trailing { call, bare } => {
+            out.push((**call).clone());
+            if *bare {
+                out.push(Expr::Trailing { call: call.clone(), bare: false });
             }
         }
         Expr::Closure { moves, params, ret, body } => {
@@ -2268,6 +2275,19 @@ impl Validator {
                 self.scopes.pop();
             }
             Expr::Return(Some(v)) if block_form(v) => self.tail(v),
+            // The call, with something in the closure's place, and then the
+            // closure, whose block ends the line.
+            Expr::Trailing { call, .. } if block_form(e) => {
+                let mut head = (**call).clone();
+                let closure = match &mut head {
+                    Expr::Call(_, args) | Expr::Method { args, .. } => args.last_mut().map(|a| std::mem::replace(a, Expr::Lit(Lit::Text("1".into())))),
+                    _ => None,
+                };
+                self.mid(&head);
+                if let Some(c) = closure {
+                    self.tail(&c);
+                }
+            }
             Expr::Break { label, value: Some(v) } if block_form(v) => {
                 self.jump(label, true, false);
                 self.tail(v);
@@ -2348,6 +2368,11 @@ impl Validator {
                     self.builtin_argument(a);
                 }
             }
+            // A closure with a block was refused above, as a block form.
+            Expr::Trailing { call, .. } => match trailing_closure(call) {
+                Some(_) => self.mid(call),
+                None => self.ok = false,
+            },
             Expr::Pipe(value, target) => {
                 self.mid(value);
                 self.pipe_target(target);
