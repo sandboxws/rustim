@@ -530,9 +530,10 @@ impl Writer {
             }
         };
         // `&` and `*` bind tighter than `?` and `!`, and so does what follows.
+        // Two `&` are one token: `&&Option<u8>` is `&&(u8?)`.
         let after = seq.get(skip_space(seq, i + 2));
         let tight_before = match prev {
-            Some(Punct(p)) => p == "&" || p == "*",
+            Some(Punct(p)) => p == "&" || p == "&&" || p == "*",
             Some(Ident(k)) => matches!(k.as_str(), "mut" | "const" | "dyn" | "impl"),
             Some(Lifetime(_)) => true,
             _ => false,
@@ -866,6 +867,8 @@ mod tests {
             ("Option<Result<u8, E>>", "(u8 ! E)?"),
             ("Result<Result<A, B>, C>", "(A ! B) ! C"),
             ("&Result<A, B>", "&(A ! B)"),
+            ("&&Result<A, B>", "&&(A ! B)"),
+            ("&&Option<u8>", "&&(u8?)"),
             ("Vec<Result<A, B>>", "Vec[A ! B]"),
             ("Option<Box<dyn Fn(u8) -> u8 + Send + 'static>>", "Box[dyn Fn(u8) -> u8 + Send + static]?"),
             ("Option<impl Iterator<Item = u8> + 'a>", "(impl Iterator[Item = u8] + a)?"),

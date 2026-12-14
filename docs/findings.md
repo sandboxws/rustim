@@ -24,10 +24,10 @@ order of importance.
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
-| [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
+| [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 9 | 9 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 30 | 28 | 2 |
-| **All** | **191** | **187** | **4** |
+| **All** | **192** | **188** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2272,7 +2272,20 @@ E0583's note, "import it with `use crate::...` instead", is respelled
 "`use crate....`", which reads as four dots. The `...` there stands for the
 rest of the path.
 
-### P8. `&mut <T as Trait>::Item` becomes `&mut [T as Trait].Item`
+#### P9. `&&Result<A, B>` becomes `&&A ! B`
+
+- [x] fixed: *Keep the parentheses of a respelled Option or Result after two ampersands*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+`&` binds tighter than `?` and `!`, so a reference to an `Option` or a
+`Result` keeps its parentheses: `&Result<A, B>` is `&(A ! B)`. Rust's
+lexer reads two ampersands as one token, and the respeller looked for a
+single `&` before the type, so `&&Result<A, B>` became `&&A ! B`, a
+`Result` of `&&A`, and `&&Option<u8>` became `&&u8?`, an `Option` of
+`&&u8`. The index operator of a generated type returned `&&Result[i32, i32]`.
+
+## P8. `&mut <T as Trait>::Item` becomes `&mut [T as Trait].Item`
 
 - [x] fixed: *Read a qualified path after mut or const as one in respelled types*
 
