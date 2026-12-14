@@ -733,7 +733,7 @@ impl Gen {
             return None;
         }
         let (name, n) = self.r.pick(&methods).clone();
-        let args = self.args(n, d);
+        let args = self.call_args(n, d);
         Some(Expr::Method { recv: Box::new(Expr::Local("self".into())), name, args_ty: Vec::new(), args })
     }
 

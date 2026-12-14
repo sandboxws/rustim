@@ -608,7 +608,7 @@ fn respelled(file: &model::ast::File) -> Result<(), Failure> {
 }
 
 fn check_case(case: &Case) -> Result<(), Failure> {
-    if !model::shrink::valid(&case.file) {
+    if !model::shrink::valid(&case.file) || case.rim.misprinted {
         return Err(failure("the generator made a program it calls invalid (a bug of the model)", String::new()));
     }
     check(&case.rim.text, &case.rust, &case.rim.names, case.file.script.is_some())?;

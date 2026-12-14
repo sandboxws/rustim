@@ -15,7 +15,7 @@ pub const RUST_ONLY: &[&str] = &[
 ];
 
 pub fn ident(name: &str) -> String {
-    if RUST_ONLY.contains(&name) { format!("r#{name}") } else { name.to_string() }
+    if RUST_ONLY.contains(&name) || super::rim::BOTH.contains(&name) { format!("r#{name}") } else { name.to_string() }
 }
 
 /// The words Rust reserves in every edition, strict and reserved ones (the
@@ -273,7 +273,7 @@ fn block_like(e: &Expr) -> bool {
 
 /// An expression that needs no parentheses around it anywhere.
 fn atomic(e: &Expr) -> bool {
-    matches!(e, Expr::Lit(_) | Expr::Local(_) | Expr::Path(_))
+    matches!(e, Expr::Lit(_) | Expr::Local(_) | Expr::Path(_) | Expr::It)
 }
 
 impl Printer {
@@ -1665,6 +1665,19 @@ impl Printer {
                     self.sub(body);
                 }
                 self.script_main = script_main;
+            }
+            // `|it| it.x`, its parameter named as no word of the file is,
+            // the same in a shorthand inside another (spec 7).
+            Expr::Shorthand(body) => {
+                let script_main = std::mem::take(&mut self.script_main);
+                let it = self.fresh("it");
+                self.w(&format!("|{it}| "));
+                self.sub(body);
+                self.script_main = script_main;
+            }
+            Expr::It => {
+                let it = self.fresh("it");
+                self.w(&it);
             }
             Expr::ClosureBlock { moves, params, ret, body } => {
                 let script_main = std::mem::take(&mut self.script_main);

@@ -736,6 +736,13 @@ pub enum Expr {
     /// lazy one that is `bare` is the only argument of a call and has no
     /// parentheses of its own.
     Comprehension { eager: bool, moves: bool, bare: bool, element: Box<Expr>, clauses: Vec<Clause> },
+    /// A closure in shorthand (spec 7): a call argument that starts with
+    /// `.`, its one parameter. Its body starts with a member of `It`, and
+    /// it stands only as an argument of a call, with no attribute.
+    Shorthand(Box<Expr>),
+    /// The parameter of the innermost shorthand around, before a field or
+    /// a method: the `.` in the Rustim.
+    It,
 }
 
 /// A clause of a comprehension, after its element.

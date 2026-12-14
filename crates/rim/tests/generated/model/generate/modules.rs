@@ -254,13 +254,13 @@ impl Gen {
     pub(super) fn call_taken(&mut self, name: &str, depth: usize) -> Option<Expr> {
         if self.in_scope(name) {
             let n = self.r.below(3);
-            let args = if n == 1 && self.r.one_in(4) { vec![self.comprehension(depth, true)] } else { self.args(n, depth) };
+            let args = if n == 1 && self.r.one_in(4) { vec![self.comprehension(depth, true)] } else { self.call_args(n, depth) };
             return Some(Expr::Call(Box::new(Expr::Local(name.to_string())), args));
         }
         let &(_, arity) = self.imports.iter().rev().find(|(n, _)| n == name)?;
         let callee = self.path(&[name], &[]);
         // `vec(x for x in xs)` calls the function there, with an iterator.
-        let args = if arity == 1 && self.r.one_in(4) { vec![self.comprehension(depth, true)] } else { self.args(arity, depth) };
+        let args = if arity == 1 && self.r.one_in(4) { vec![self.comprehension(depth, true)] } else { self.call_args(arity, depth) };
         Some(Expr::Call(Box::new(callee), args))
     }
 

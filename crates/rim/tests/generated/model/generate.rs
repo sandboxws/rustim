@@ -81,8 +81,14 @@ const STRINGS: &[&str] = &[
     "\"// not a comment\"",
     // Words the translation would take for names of its own (spec 7).
     "\"out, out2 and iter\"",
+    "\"it and it2\"",
     "\"a\\u{1F600}b\"",
 ];
+/// Fields of the parameter of a closure shorthand: Rustim's words, plain
+/// after a dot; Rust's, which are raw there; and `do` and the keywords of
+/// both, raw in both.
+const IT_FIELDS: &[&str] =
+    &["x", "y", "name", "len", "then", "and", "or", "not", "gen", "try", "do", "match", "type", "ref"];
 const SPECS: &[&str] = &["", "", "", "?", ">5", "<3", "^7", "#?", "x", "08.3", "+", "e"];
 
 /// What a `break` or a `continue` can reach.
@@ -146,6 +152,9 @@ pub struct Gen {
     pending_extern: Option<String>,
     /// Whether the code is that of a function declared in a block.
     in_block_fn: bool,
+    /// How many closures in shorthand the code being made is inside: a
+    /// value there may be a member of the innermost one's parameter.
+    shorthands: usize,
 }
 
 pub fn file(seed: u64) -> File {
@@ -178,6 +187,7 @@ pub fn file(seed: u64) -> File {
         pending_fn: None,
         pending_extern: None,
         in_block_fn: false,
+        shorthands: 0,
     };
     let mut items: Vec<Item> = g.inner(true).into_iter().map(Item::Inner).collect();
     items.extend(PRELUDE.iter().map(|&(rim, rust)| Item::Fixed { rim, rust }));
@@ -653,6 +663,17 @@ impl Gen {
     // Expressions on one line.
 
     fn atom(&mut self) -> Expr {
+        if self.shorthands > 0 && self.r.one_in(4) {
+            let it = Box::new(Expr::It);
+            return match self.r.below(3) {
+                0 => Expr::Field(it, self.r.pick(IT_FIELDS).to_string()),
+                1 => Expr::TupleField(it, self.r.below(3)),
+                _ => {
+                    let name = *self.r.pick(&["len", "clone", "is_empty", "abs", "not"]);
+                    Expr::Method { recv: it, name: name.into(), args_ty: Vec::new(), args: Vec::new() }
+                }
+            };
+        }
         let locals = self.locals();
         match self.r.weighted(&[if locals.is_empty() { 0 } else { 40 }, 18, 5, 4, 6, 4, 10]) {
             0 => Expr::Local(self.r.pick(&locals).clone()),
@@ -790,9 +811,96 @@ impl Gen {
             .collect()
     }
 
-    /// The arguments of a builtin macro, which take no attributes.
+    /// The arguments of a call: some are closures in shorthand, which take
+    /// no attribute (spec 7).
+    fn call_args(&mut self, n: usize, depth: usize) -> Vec<Expr> {
+        (0..n)
+            .map(|_| {
+                if self.r.one_in(8) {
+                    return self.shorthand(depth);
+                }
+                let e = self.expr(depth);
+                self.element(e)
+            })
+            .collect()
+    }
+
+    /// The arguments of a builtin macro, which take no attributes. A
+    /// builtin is called as a function is (spec A.8): a shorthand may be
+    /// one.
     fn values(&mut self, n: usize, depth: usize) -> Vec<Expr> {
-        (0..n).map(|_| self.expr(depth)).collect()
+        (0..n).map(|_| if self.r.one_in(10) { self.shorthand(depth) } else { self.expr(depth) }).collect()
+    }
+
+    /// A closure in shorthand (spec 7), `.x + 1` for `|it| it.x + 1`: a
+    /// member of its parameter, postfixes after it, and maybe an operator
+    /// with all that on its left, so that it starts with the dot. Inside
+    /// it, values may be members of its parameter too.
+    fn shorthand(&mut self, d: usize) -> Expr {
+        // A closure: a `return` there is its own, and no `break` leaves it.
+        self.breakables.push(None);
+        let saved = std::mem::replace(&mut self.returns, false);
+        let outer_body = self.body(true);
+        self.shorthands += 1;
+        let it = Box::new(Expr::It);
+        let mut e = match self.r.weighted(&[4, 2, 3]) {
+            0 => Expr::Field(it, self.r.pick(IT_FIELDS).to_string()),
+            1 => Expr::TupleField(it, self.r.below(3)),
+            _ => self.method_on(Expr::It, d),
+        };
+        for _ in 0..self.r.weighted(&[6, 3, 1]) {
+            e = match self.r.below(5) {
+                0 => Expr::Field(Box::new(e), self.r.pick(IT_FIELDS).to_string()),
+                1 => Expr::TupleField(Box::new(e), self.r.below(3)),
+                2 => self.method_on(e, d),
+                3 => Expr::Index(Box::new(e), Box::new(self.expr(d))),
+                _ => Expr::Try(Box::new(e)),
+            };
+        }
+        let e = match self.r.weighted(&[4, 5, 1, 1, 1]) {
+            0 => e,
+            1 => {
+                const OPS: &[BinOp] = &[
+                    BinOp::Eq,
+                    BinOp::Lt,
+                    BinOp::Ge,
+                    BinOp::Add,
+                    BinOp::Mul,
+                    BinOp::BitAnd,
+                    BinOp::Shl,
+                    BinOp::And,
+                    BinOp::Or,
+                ];
+                let op = *self.r.pick(OPS);
+                let e = Expr::Binary(op, Box::new(e), Box::new(self.expr(d)));
+                // `.age >= 18 and .active`: what binds tighter stays
+                // without parentheses on the left.
+                if !matches!(op, BinOp::And | BinOp::Or) && self.r.one_in(3) {
+                    let op = if self.r.one_in(2) { BinOp::And } else { BinOp::Or };
+                    Expr::Binary(op, Box::new(e), Box::new(self.expr(d)))
+                } else {
+                    e
+                }
+            }
+            2 => {
+                const CASTS: &[&str] = &["u8", "i64", "usize", "f64"];
+                Expr::Cast(Box::new(e), Type::Name(self.r.pick(CASTS).to_string()))
+            }
+            3 => {
+                let end = if self.r.one_in(3) { None } else { Some(Box::new(self.expr(d))) };
+                let inclusive = end.is_some() && self.r.one_in(3);
+                Expr::Range { start: Some(Box::new(e)), end, inclusive }
+            }
+            _ => {
+                let target = self.pipe_target(d);
+                Expr::Pipe(Box::new(e), Box::new(target))
+            }
+        };
+        self.shorthands -= 1;
+        self.restore_body(outer_body);
+        self.returns = saved;
+        self.breakables.pop();
+        Expr::Shorthand(Box::new(e))
     }
 
     pub fn expr(&mut self, depth: usize) -> Expr {
@@ -844,7 +952,7 @@ impl Gen {
             }
             6 => {
                 let (f, n) = self.callee();
-                let args = if n == 1 && self.r.one_in(6) { vec![self.comprehension(d, true)] } else { self.args(n, d) };
+                let args = if n == 1 && self.r.one_in(6) { vec![self.comprehension(d, true)] } else { self.call_args(n, d) };
                 Expr::Call(Box::new(f), args)
             }
             7 => self.method(d),
@@ -1004,7 +1112,7 @@ impl Gen {
             _ => self.pipe_fn(),
         };
         let rest = arity.saturating_sub(1);
-        let args = if rest > 0 || self.r.one_in(3) { Some(self.args(rest, d)) } else { None };
+        let args = if rest > 0 || self.r.one_in(3) { Some(self.call_args(rest, d)) } else { None };
         let mut func = func;
         // With no call after it, `f[T]` is an index: generic arguments
         // there are written `f::[T]` (spec 5).
@@ -1077,7 +1185,14 @@ impl Gen {
         {
             return e;
         }
-        let recv = Box::new(self.expr(d));
+        let recv = self.expr(d);
+        self.method_on(recv, d)
+    }
+
+    /// A method of `recv`, with its arguments: the closure of `map`,
+    /// `filter` and `then` is in shorthand now and then.
+    fn method_on(&mut self, recv: Expr, d: usize) -> Expr {
+        let recv = Box::new(recv);
         let (name, args_ty, n, closure): (&str, Vec<Type>, usize, bool) = match self.r.below(22) {
             0 => ("len", vec![], 0, false),
             1 => ("is_empty", vec![], 0, false),
@@ -1103,9 +1218,10 @@ impl Gen {
             20 => ("or", vec![], 1, false),
             _ => ("not", vec![], 0, false),
         };
-        let mut args = if n == 1 && self.r.one_in(6) { vec![self.comprehension(d, true)] } else { self.args(n, d) };
+        let mut args = if n == 1 && self.r.one_in(6) { vec![self.comprehension(d, true)] } else { self.call_args(n, d) };
         if closure {
-            args.push(self.closure(d));
+            let f = if self.r.one_in(3) { self.shorthand(d) } else { self.closure(d) };
+            args.push(f);
         }
         Expr::Method { recv, name: name.into(), args_ty, args }
     }

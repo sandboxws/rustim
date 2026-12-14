@@ -12,13 +12,19 @@ use super::ast::*;
 /// with one of them is a raw identifier in Rustim (spec 3).
 pub const RIM_ONLY: &[&str] = &["then", "and", "or", "not", "do"];
 
+/// Some of the words that are keywords in Rust and in Rustim alike: a
+/// name spelled with one is a raw identifier in both, after a dot too
+/// (spec 3).
+pub const BOTH: &[&str] = &["match", "type", "ref", "loop"];
+
 pub fn ident(name: &str) -> String {
-    if RIM_ONLY.contains(&name) { format!("r#{name}") } else { name.to_string() }
+    if RIM_ONLY.contains(&name) || BOTH.contains(&name) { format!("r#{name}") } else { name.to_string() }
 }
 
-/// A name after a dot, which is plain, except `do`.
+/// A name after a dot, which is plain, except `do` and the keywords of
+/// both languages.
 pub fn member(name: &str) -> String {
-    if name == "do" { "r#do".to_string() } else { name.to_string() }
+    if name == "do" || BOTH.contains(&name) { format!("r#{name}") } else { name.to_string() }
 }
 
 const LOWEST: u8 = 0;
@@ -68,9 +74,12 @@ fn prec(e: &Expr) -> u8 {
     match e {
         Expr::Attributed(_, x) => prec(x),
         Expr::Assign(..) | Expr::Compound(..) => ASSIGN,
-        Expr::Closure { .. } | Expr::ClosureBlock { .. } | Expr::Return(_) | Expr::Break { .. } | Expr::Continue(_) => {
-            CLOSURE
-        }
+        Expr::Closure { .. }
+        | Expr::ClosureBlock { .. }
+        | Expr::Shorthand(_)
+        | Expr::Return(_)
+        | Expr::Break { .. }
+        | Expr::Continue(_) => CLOSURE,
         Expr::Range { .. } => RANGE,
         Expr::Pipe(..) => PIPE,
         Expr::Binary(op, ..) => binprec(*op),
@@ -90,6 +99,7 @@ fn right_open(e: &Expr) -> bool {
         e,
         Expr::Closure { .. }
             | Expr::ClosureBlock { .. }
+            | Expr::Shorthand(_)
             | Expr::IfThen(..)
             | Expr::Return(_)
             | Expr::Break { .. }
@@ -192,6 +202,10 @@ pub struct Printed {
     pub text: String,
     /// Where each generated name is written, outside strings.
     pub names: Vec<(usize, String)>,
+    /// A closure in shorthand whose body does not start with its dot, so
+    /// that the Rustim is not the program: the generator should not make
+    /// one, and a smaller program that has one is no smaller case.
+    pub misprinted: bool,
 }
 
 pub fn file(f: &File) -> Printed {
@@ -206,7 +220,7 @@ pub fn file(f: &File) -> Printed {
         .collect();
     let mut values = Vec::new();
     declared_values(&all, &mut values);
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, clauses: Vec::new(), types, values };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, clauses: Vec::new(), types, values, misprinted: false };
     for (i, item) in f.items.iter().enumerate() {
         if i > 0 {
             p.w("\n");
@@ -222,12 +236,12 @@ pub fn file(f: &File) -> Printed {
             p.stmt(s, 0);
         }
     }
-    Printed { text: p.out, names: p.names }
+    Printed { text: p.out, names: p.names, misprinted: p.misprinted }
 }
 
 /// A type alone, as Rustim.
 pub fn ty_text(t: &Type) -> String {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, clauses: Vec::new(), types: Vec::new(), values: Vec::new() };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, clauses: Vec::new(), types: Vec::new(), values: Vec::new(), misprinted: false };
     p.ty(t, TyCtx::Top);
     p.out
 }
@@ -235,7 +249,7 @@ pub fn ty_text(t: &Type) -> String {
 /// The generic parameters of a function (`[a, T: Clone]`) and its `where`
 /// clause, as Rustim.
 pub fn generics_text(ps: &[GenericParam], preds: &[Pred]) -> (String, String) {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, clauses: Vec::new(), types: Vec::new(), values: Vec::new() };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, clauses: Vec::new(), types: Vec::new(), values: Vec::new(), misprinted: false };
     p.generics(ps);
     let generics = std::mem::take(&mut p.out);
     p.preds(preds);
@@ -257,6 +271,8 @@ struct Printer {
     /// The constants and statics the file declares: values whatever their
     /// names look like.
     values: Vec<String>,
+    /// See `Printed`.
+    misprinted: bool,
 }
 
 /// Whether spec 3 reads a name as a type by its spelling: capitalized,
@@ -367,6 +383,45 @@ impl Printer {
         }
     }
 
+    /// Writes what `print` writes, with `open` and `close` around it if it
+    /// starts with `.`, the parameter of a closure shorthand, where a dot
+    /// would be read as something else: at the start of a call argument it
+    /// begins a closure of its own, and after `..` it makes `...` (spec 7).
+    /// A range with no start, `..x`, is none of them.
+    fn guard_dot(&mut self, open: &str, close: &str, print: impl FnOnce(&mut Self)) {
+        let at = self.out.len();
+        print(self);
+        let text = &self.out[at..];
+        if text.starts_with('.') && !text.starts_with("..") {
+            self.out.insert_str(at, open);
+            for (pos, _) in self.names.iter_mut().filter(|(pos, _)| *pos >= at) {
+                *pos += open.len();
+            }
+            // Neither bracket is counted, so the depth stays right.
+            self.raw(close);
+        }
+    }
+
+    /// The arguments of a call, which a closure in shorthand may be.
+    fn arguments(&mut self, args: &[Expr]) {
+        for (i, a) in args.iter().enumerate() {
+            if i > 0 {
+                self.w(", ");
+            }
+            self.argument(a);
+        }
+    }
+
+    /// An argument of a call: one that starts with the parameter of the
+    /// shorthand around, and is no shorthand itself, goes in parentheses. A
+    /// comprehension that is the only argument sees to its element.
+    fn argument(&mut self, a: &Expr) {
+        match a {
+            Expr::Shorthand(_) | Expr::Comprehension { bare: true, .. } => self.expr(a, FREE),
+            _ => self.guard_dot("(", ")", |p| p.expr(a, FREE)),
+        }
+    }
+
     /// The value of `let` in a condition. It ends before `and`, as in Rust,
     /// and `or` there would be as unclear (spec A.7). It may be a range of
     /// such values, and a pipe of one.
@@ -379,7 +434,7 @@ impl Printer {
                 self.w(if *inclusive { "..=" } else { ".." });
                 match end {
                     Some(x) if *inclusive => self.expr(x, Ctx { min: NOT, ..ctx }),
-                    Some(x) => self.optional_operand(x, Ctx { min: NOT, ..ctx }),
+                    Some(x) => self.guard_dot(" ", "", |p| p.optional_operand(x, Ctx { min: NOT, ..ctx })),
                     None => {}
                 }
             }
@@ -413,7 +468,7 @@ impl Printer {
         }
         if let Some(args) = &t.args {
             self.w("(");
-            self.list(args);
+            self.arguments(args);
             self.w(")");
         }
         for _ in 0..t.tries {
@@ -1213,7 +1268,9 @@ impl Printer {
                 self.w(if *inclusive { "..=" } else { ".." });
                 match end {
                     Some(x) if *inclusive => self.expr(x, Ctx { min: RANGE + 1, follows: ctx.follows }),
-                    Some(x) => self.optional_operand(x, Ctx { min: RANGE + 1, follows: ctx.follows }),
+                    Some(x) => {
+                        self.guard_dot(" ", "", |p| p.optional_operand(x, Ctx { min: RANGE + 1, follows: ctx.follows }))
+                    }
                     None => {}
                 }
             }
@@ -1233,7 +1290,7 @@ impl Printer {
                     _ => self.expr(f, Ctx { min: POSTFIX, follows: true }),
                 }
                 self.w("(");
-                self.list(args);
+                self.arguments(args);
                 self.w(")");
             }
             Expr::Method { recv, name, args_ty, args } => {
@@ -1246,7 +1303,7 @@ impl Printer {
                     self.w("]");
                 }
                 self.w("(");
-                self.list(args);
+                self.arguments(args);
                 self.w(")");
             }
             Expr::Field(x, n) => {
@@ -1275,6 +1332,16 @@ impl Printer {
                 self.closure_head(*moves, params, ret.as_ref());
                 self.w(" => ");
                 self.expr(body, FREE);
+            }
+            // The dot is the member's after it.
+            Expr::It => {}
+            Expr::Shorthand(body) => {
+                let at = self.out.len();
+                self.expr(body, FREE);
+                let text = &self.out[at..];
+                if !text.starts_with('.') || text.starts_with("..") {
+                    self.misprinted = true;
+                }
             }
             Expr::IfThen(c, a, b) => {
                 self.w("if ");
@@ -1335,7 +1402,7 @@ impl Printer {
                     }
                     // `....` would be `...` and `.`.
                     self.w("..");
-                    self.expr(b, Ctx { min: RANGE + 1, follows: false });
+                    self.guard_dot(" ", "", |p| p.expr(b, Ctx { min: RANGE + 1, follows: false }));
                 }
                 self.w(" }");
             }
@@ -1371,13 +1438,13 @@ impl Printer {
             }
             Expr::Vec(items) => {
                 self.w("vec(");
-                self.list(items);
+                self.arguments(items);
                 self.w(")");
             }
             Expr::Builtin(name, args) => {
                 self.w(name);
                 self.w("(");
-                self.list(args);
+                self.arguments(args);
                 self.w(")");
             }
             Expr::Comprehension { eager, moves, bare, element, clauses } => {
@@ -1397,7 +1464,13 @@ impl Printer {
                 // `for` and `if` after a complete expression begin the next
                 // clause (spec 7): nothing follows the element, an iterable
                 // or a condition on the line.
-                self.expr(element, Ctx { min: if closure { POSTFIX } else { LOWEST }, follows: false });
+                let ctx = Ctx { min: if closure { POSTFIX } else { LOWEST }, follows: false };
+                // After `move`, the element does not start the argument.
+                if (*eager || *bare) && !*moves {
+                    self.guard_dot("(", ")", |p| p.expr(element, ctx));
+                } else {
+                    self.expr(element, ctx);
+                }
                 for clause in clauses {
                     match clause {
                         Clause::For(p, iter) => {
@@ -1422,11 +1495,13 @@ impl Printer {
             }
             Expr::AssertEq(a, b) => {
                 self.w("assert_eq(");
-                self.expr(a, FREE);
+                self.argument(a);
                 self.w(", ");
-                self.expr(b, FREE);
+                self.argument(b);
                 self.w(")");
             }
+            // The value of `matches` is no argument that a dot makes a
+            // closure (spec 7).
             Expr::Matches(x, p, guard) => {
                 self.w("matches(");
                 self.expr(x, FREE);
@@ -1500,8 +1575,9 @@ impl Printer {
         self.raw("\"");
         for a in &f.args {
             self.w(", ");
-            self.expr(a, FREE);
+            self.argument(a);
         }
+        // `name = .x` starts with the name.
         for (n, e) in &f.named {
             self.w(&format!(", {n} = "));
             self.expr(e, FREE);

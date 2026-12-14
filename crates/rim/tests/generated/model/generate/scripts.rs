@@ -135,6 +135,10 @@ impl Gen {
     /// A call written as a pipe, `a |> f(b)` for `f(a, b)`, where it has an
     /// argument to pipe.
     fn piped(&mut self, call: Expr) -> Expr {
+        // A closure in shorthand is one only as an argument (spec 7).
+        if matches!(&call, Expr::Call(_, args) | Expr::Method { args, .. } if matches!(args.first(), Some(Expr::Shorthand(_)))) {
+            return call;
+        }
         let (mut func, mut args) = match call {
             Expr::Call(f, args) if !args.is_empty() => match *f {
                 Expr::Path(segs) => (PipeFn::Path(segs), args),

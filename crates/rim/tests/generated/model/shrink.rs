@@ -583,7 +583,7 @@ impl Edit {
             return;
         }
         match e {
-            Expr::Lit(_) | Expr::Local(_) | Expr::Continue(_) => {}
+            Expr::Lit(_) | Expr::Local(_) | Expr::Continue(_) | Expr::It => {}
             Expr::Path(segs) => {
                 for s in segs {
                     for t in &mut s.args {
@@ -591,9 +591,13 @@ impl Edit {
                     }
                 }
             }
-            Expr::Paren(x) | Expr::Unary(_, x) | Expr::Ref { expr: x, .. } | Expr::Try(x) | Expr::Field(x, _) | Expr::TupleField(x, _) => {
-                self.expr(x)
-            }
+            Expr::Paren(x)
+            | Expr::Unary(_, x)
+            | Expr::Ref { expr: x, .. }
+            | Expr::Try(x)
+            | Expr::Field(x, _)
+            | Expr::TupleField(x, _)
+            | Expr::Shorthand(x) => self.expr(x),
             Expr::Cast(x, t) => {
                 self.expr(x);
                 self.ty(t);
@@ -956,7 +960,8 @@ fn replacements(e: &Expr) -> Vec<Expr> {
         out.push(Expr::Lit(Lit::Text("1".into())));
     }
     match e {
-        Expr::Lit(_) | Expr::Local(_) | Expr::Path(_) | Expr::Continue(None) => {}
+        // A shorthand's body without it would have no parameter.
+        Expr::Lit(_) | Expr::Local(_) | Expr::Path(_) | Expr::Continue(None) | Expr::It | Expr::Shorthand(_) => {}
         Expr::Paren(x)
         | Expr::Unary(_, x)
         | Expr::Ref { expr: x, .. }
@@ -1494,6 +1499,7 @@ pub fn valid(file: &File) -> bool {
         imports,
         fn_body: false,
         in_lazy: false,
+        shorthands: 0,
         ok: true,
     };
     v.leading_inner(file.items.iter().map(|i| matches!(i, Item::Inner(_))));
@@ -1656,6 +1662,8 @@ struct Validator {
     fn_body: bool,
     /// In a lazy comprehension, outside the closures in it (spec 7).
     in_lazy: bool,
+    /// How many closures in shorthand are around (spec 7).
+    shorthands: usize,
     ok: bool,
 }
 
@@ -1912,7 +1920,7 @@ impl Validator {
             }
             PipeFn::Dbg => self.builtin_free("dbg"),
         }
-        t.args.iter().flatten().for_each(|a| self.element(a));
+        t.args.iter().flatten().for_each(|a| self.argument(a));
     }
 
     /// A builtin macro is called only where no function takes its name.
@@ -2047,7 +2055,47 @@ impl Validator {
             [Expr::Comprehension { eager: false, bare: true, element, clauses, .. }] => {
                 self.comprehension(false, element, clauses)
             }
-            _ => args.iter().for_each(|a| self.element(a)),
+            _ => args.iter().for_each(|a| self.argument(a)),
+        }
+    }
+
+    /// An argument of a call, which may be a closure in shorthand, though
+    /// not one with an attribute: that argument starts with the attribute.
+    fn argument(&mut self, a: &Expr) {
+        match a {
+            Expr::Shorthand(body) => self.shorthand(body),
+            _ => self.element(a),
+        }
+    }
+
+    /// An argument of a builtin macro, which takes no attribute.
+    fn builtin_argument(&mut self, a: &Expr) {
+        match a {
+            Expr::Shorthand(body) => self.shorthand(body),
+            _ => self.mid(a),
+        }
+    }
+
+    /// A closure in shorthand: a `return` there is its own, and no `break`
+    /// leaves it. That its body starts with the dot is the printer's to
+    /// see (`Printed::misprinted`).
+    fn shorthand(&mut self, body: &Expr) {
+        self.breakables.push(None);
+        let lazy = std::mem::take(&mut self.in_lazy);
+        self.shorthands += 1;
+        self.mid(body);
+        self.shorthands -= 1;
+        self.in_lazy = lazy;
+        self.breakables.pop();
+    }
+
+    /// What a field or a method belongs to: the parameter of a shorthand
+    /// around, or a value. The parameter stands nowhere else.
+    fn member_of(&mut self, x: &Expr) {
+        match x {
+            Expr::It if self.shorthands == 0 => self.ok = false,
+            Expr::It => {}
+            _ => self.mid(x),
         }
     }
 
@@ -2255,12 +2303,8 @@ impl Validator {
                 self.ty(t);
                 self.mid(x);
             }
-            Expr::Paren(x)
-            | Expr::Unary(_, x)
-            | Expr::Ref { expr: x, .. }
-            | Expr::Try(x)
-            | Expr::Field(x, _)
-            | Expr::TupleField(x, _) => self.mid(x),
+            Expr::Paren(x) | Expr::Unary(_, x) | Expr::Ref { expr: x, .. } | Expr::Try(x) => self.mid(x),
+            Expr::Field(x, _) | Expr::TupleField(x, _) => self.member_of(x),
             Expr::Binary(_, a, b)
             | Expr::Assign(a, b)
             | Expr::Compound(_, a, b)
@@ -2301,7 +2345,7 @@ impl Validator {
             Expr::Builtin(name, args) => {
                 self.builtin_free(name);
                 for a in args {
-                    self.mid(a);
+                    self.builtin_argument(a);
                 }
             }
             Expr::Pipe(value, target) => {
@@ -2310,7 +2354,7 @@ impl Validator {
             }
             Expr::Method { recv, args_ty, args, .. } => {
                 args_ty.iter().for_each(|t| self.ty(t));
-                self.mid(recv);
+                self.member_of(recv);
                 self.arguments(args);
             }
             Expr::Closure { params, ret, body, .. } => {
@@ -2370,7 +2414,7 @@ impl Validator {
             Expr::Tuple(xs) | Expr::Array(xs) => xs.iter().for_each(|x| self.element(x)),
             Expr::Vec(xs) => {
                 self.builtin_free("vec");
-                xs.iter().for_each(|x| self.mid(x));
+                xs.iter().for_each(|x| self.builtin_argument(x));
             }
             // Only before an element or an argument.
             Expr::Attributed(..) => self.ok = false,
