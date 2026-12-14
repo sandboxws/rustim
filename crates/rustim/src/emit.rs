@@ -1577,9 +1577,11 @@ impl Emitter {
     }
 
     /// Say that `e` is written next where Rust reads a statement or a match
-    /// arm: at the start of a block, or after `=>`.
+    /// arm: at the start of a block, or after `=>`. `vec(... for ...)` or a
+    /// macro called with braces that is all of it is left as it is.
     fn at_block_start(&mut self, e: &Expr) {
-        self.block_start = (!self.eager(e)).then_some(self.out.len());
+        let braced = matches!(e.kind, ExprKind::MacroCall { body: MacroBody::Raw(_), .. });
+        self.block_start = (!self.eager(e) && !braced).then_some(self.out.len());
     }
 
     /// Whether an expression is `vec(... for ...)`, whose Rust is a block.
@@ -2722,12 +2724,22 @@ impl Emitter {
                 self.w(")");
             }
             ExprKind::MacroCall { path, body } => {
+                // At the start of a statement Rust takes a macro called with
+                // braces for all of it, and what follows for another
+                // statement: `(m! { a }) - 1`.
+                let wrap = matches!(body, MacroBody::Raw(_)) && self.block_start.take() == Some(self.out.len());
+                if wrap {
+                    self.w("(");
+                }
                 self.macro_path(path);
                 self.w("!");
                 match body {
                     MacroBody::Raw(text) => {
                         self.w(" ");
                         self.raw_text(text);
+                        if wrap {
+                            self.w(")");
+                        }
                     }
                     MacroBody::Args { open, args, seps } => {
                         let close = if *open == '(' { ")" } else { "]" };

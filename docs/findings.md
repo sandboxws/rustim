@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 48 | 48 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 49 | 49 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 29 | 29 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 32 | 30 | 2 |
-| **All** | **195** | **191** | **4** |
+| **All** | **196** | **192** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1177,6 +1177,26 @@ refused them. `rim` now refuses them in the body too. The spec and the
 page of RIM0011 now say so, and that indexing and `==`, which are
 implemented for the type itself, may use `Self`. Test: three errors in
 `golden.rs`, and an example on the page of RIM0011.
+
+### C49. A macro called with braces at the start of a statement is a statement of its own in Rust
+
+- [x] fixed: *Put a macro called with braces in parentheses where Rust would take it for a statement*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+fn is_one() -> bool = json! { 1 } == 1
+
+fn less(n: i32) -> i32
+  count! { a b } - n
+```
+
+At the start of a statement Rust takes a macro called with braces for all
+of it, unless `.` or `?` follows: `count! { a b } - n` was the statement
+`count! { a b }` and then `-n`, another program that may still compile, and
+`json! { 1 } == 1` did not parse. The macro now goes in parentheses there,
+as `vec(... for ...)` does (C40), unless it is all of the statement, where
+it may stand for statements and items. Test: `tests/generated/C49.rim`.
 
 ## R: valid Rustim, rejected
 
