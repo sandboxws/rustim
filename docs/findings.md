@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 47 | 47 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 28 | 28 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 29 | 29 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 28 | 26 | 2 |
-| **All** | **187** | **183** | **4** |
+| **All** | **188** | **184** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1597,6 +1597,27 @@ the element of a comprehension cannot be, and the program was refused.
 After `move` the element is now read as any value is: in a shorthand
 around, `.price` is its parameter, and outside one the dot is refused.
 Test: `tests/generated/R28.rim`.
+
+### R29. A trailing closure in the parentheses of `matches` or of a macro call is refused in a head
+
+- [x] fixed: *Read a trailing closure in the parentheses of matches or a macro in a head*
+
+*(Found in the fifth round, by the generated programs, 2026-12-13.)*
+
+```
+if matches(apply(n) x => x * 2, 0..=10)        // refused, RIM0016
+match twice!(apply(n) x => x + 1)               // refused, RIM0016
+```
+
+A trailing closure cannot stand in the head of `if`, `while`, `for` or
+`match`, where its block could not be told from the body, but inside
+parentheses there it is fine (spec 7). `rim` let it in the parentheses
+of a call and in parenthesized expressions, but not in those of
+`matches`, which it reads apart since its second argument is a pattern,
+nor in those of a macro call: both were refused as if the closure stood
+in the head itself. Brackets and braces are not parentheses, and there
+the closure is still refused, as the spec says. Test:
+`tests/generated/R29.rim`.
 
 ## B: robustness
 

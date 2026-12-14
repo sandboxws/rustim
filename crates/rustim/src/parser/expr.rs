@@ -693,28 +693,39 @@ impl Parser {
             Tok::Punct(open @ ("(" | "[")) => {
                 self.bump();
                 let close = if open == "(" { ")" } else { "]" };
-                let mut args = Vec::new();
-                let mut seps = Vec::new();
-                let raw_form = |d: Diag| match d.help {
-                    Some(_) => d,
-                    None => d.with_help("macro arguments that are not expressions need the raw form: `name! { ... }`"),
-                };
-                while !self.at(close) {
-                    let arg = self.expr().map_err(raw_form)?;
-                    args.push(arg);
-                    if self.eat(",") {
-                        seps.push(',');
-                    } else if self.eat(";") {
-                        seps.push(';');
-                    } else {
-                        break;
-                    }
-                }
-                self.expect(close).map_err(raw_form)?;
+                // Inside parentheses a trailing closure is no head's.
+                let outer_header = self.in_header;
+                self.in_header = outer_header && open == "[";
+                let args = self.macro_args(close);
+                self.in_header = outer_header;
+                let (args, seps) = args?;
                 Ok(MacroBody::Args { open: open.chars().next().unwrap(), args, seps })
             }
             _ => self.err("expected macro arguments"),
         }
+    }
+
+    /// The arguments of a macro up to `close`, and what separates them.
+    fn macro_args(&mut self, close: &str) -> PResult<(Vec<Expr>, Vec<char>)> {
+        let mut args = Vec::new();
+        let mut seps = Vec::new();
+        let raw_form = |d: Diag| match d.help {
+            Some(_) => d,
+            None => d.with_help("macro arguments that are not expressions need the raw form: `name! { ... }`"),
+        };
+        while !self.at(close) {
+            let arg = self.expr().map_err(raw_form)?;
+            args.push(arg);
+            if self.eat(",") {
+                seps.push(',');
+            } else if self.eat(";") {
+                seps.push(';');
+            } else {
+                break;
+            }
+        }
+        self.expect(close).map_err(raw_form)?;
+        Ok((args, seps))
     }
 
     /// Is the `(` at the cursor the start of closure parameters, as in `(a, b) => ...`?
@@ -1080,7 +1091,9 @@ impl Parser {
             "matches" if self.at_n(1, "(") => {
                 self.bump();
                 self.bump();
-                self.bracketed(|p| {
+                // Inside the parentheses a trailing closure is no head's.
+                let outer_header = std::mem::replace(&mut self.in_header, false);
+                let matches = self.bracketed(|p| {
                     let expr = p.expr()?;
                     p.expect(",")?;
                     let pat = p.pattern()?;
@@ -1088,7 +1101,9 @@ impl Parser {
                     p.eat(",");
                     p.expect(")")?;
                     Ok(p.mk(ExprKind::Matches { expr: Box::new(expr), pat, guard }, start))
-                })
+                });
+                self.in_header = outer_header;
+                matches
             }
             _ if self.at_n(1, "=>") => self.closure(String::new()),
             "self" | "Self" | "crate" | "super" => {
