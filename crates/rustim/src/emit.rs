@@ -47,6 +47,9 @@ struct Emitter {
     in_hidden_loop: bool,
     /// The functions of the file that return `!`: a call of one never ends.
     never_fns: Vec<String>,
+    /// Whether the file imports the standard library's `process` module
+    /// under its own name, which makes `process.exit` its function.
+    std_process: bool,
     /// In the body of a test, how many modules deep it is in that body. A
     /// test is written in its module but sits in `rim_tests` inside it: a
     /// path that goes past that module has one more `super`, and one that
@@ -120,6 +123,7 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
                 _ => None,
             })
             .collect(),
+        std_process: file.items.iter().any(|i| matches!(&i.kind, ItemKind::Use(tree) if imports_std_process(tree, &[]))),
         inner_targets: Vec::new(),
         it_names: Vec::new(),
         words: src
@@ -455,6 +459,27 @@ fn slug(name: &str) -> String {
 }
 
 /// Whether an attribute or a doc comment is of what it is in: `@!`, `//!`.
+/// Whether a `use` brings in the standard library's `process` module under
+/// its own name: `use std.process`, `use ::std.process`,
+/// `use std.{io, process}`, `use std.process.{self, exit}`.
+fn imports_std_process(tree: &UseTree, prefix: &[&str]) -> bool {
+    match tree {
+        UseTree::Path { segments, alias } => {
+            let mut full: Vec<&str> = prefix.iter().copied().chain(segments.iter().map(String::as_str)).collect();
+            if full.last() == Some(&"self") {
+                full.pop();
+            }
+            // `::std` is one name.
+            matches!(full.as_slice(), ["std" | "::std", "process"]) && alias.as_deref().is_none_or(|a| a == "process")
+        }
+        UseTree::Glob { .. } => false,
+        UseTree::Group { segments, children } => {
+            let prefix: Vec<&str> = prefix.iter().copied().chain(segments.iter().map(String::as_str)).collect();
+            children.iter().any(|c| imports_std_process(c, &prefix))
+        }
+    }
+}
+
 fn is_inner(m: &Meta) -> bool {
     matches!(m, Meta::Doc { inner: true, .. } | Meta::Attr { inner: true, .. })
 }
@@ -2345,13 +2370,23 @@ impl Emitter {
         self.w("}");
     }
 
-    /// Whether a statement is known never to end: a `return`; a call of the
-    /// builtin `panic`, `todo`, `unimplemented` or `unreachable`, of
-    /// `process.exit` or `process.abort`, or of a function of the file that
-    /// returns `!`; or a `loop` with no `break` in it. A function or a local
-    /// that takes a builtin's name, where the statement is, is not the
-    /// builtin.
+    /// Whether a statement, with no attribute on it, is known never to end
+    /// (spec 12).
     fn never_ends(&self, stmt: &Stmt) -> bool {
+        match &stmt.kind {
+            StmtKind::Expr(e) if stmt.attrs.is_empty() => self.expr_never_ends(e),
+            _ => false,
+        }
+    }
+
+    /// Whether an expression is known never to end: a `return`; a call of
+    /// the builtin `panic`, `todo`, `unimplemented` or `unreachable`, of the
+    /// standard library's `process.exit` or `process.abort`, or of a
+    /// function of the file that returns `!`; or a `loop` with no `break`
+    /// in it. Parentheses and generic arguments change nothing. A function
+    /// or a local that takes a builtin's name, where the statement is, is
+    /// not the builtin; a local named `process` is not the module.
+    fn expr_never_ends(&self, e: &Expr) -> bool {
         fn path(e: &Expr) -> Vec<&str> {
             match &e.kind {
                 ExprKind::Ident(name) => vec![name.as_str()],
@@ -2366,17 +2401,23 @@ impl Emitter {
         let panics = |name: &str| {
             matches!(name, "panic" | "todo" | "unimplemented" | "unreachable") && self.scopes.is_builtin_macro(name)
         };
-        let StmtKind::Expr(e) = &stmt.kind else { return false };
-        if !stmt.attrs.is_empty() {
-            return false;
-        }
+        let local = |name: &str| self.scopes.is_local(name);
         match &e.kind {
-            ExprKind::Call { callee, .. } => match path(callee).as_slice() {
-                [.., "process", "exit" | "abort"] => true,
-                [name] if panics(name) => true,
-                [name] => !self.scopes.is_local(name) && self.never_fns.iter().any(|f| f == name),
-                _ => false,
-            },
+            ExprKind::Paren(inner) => self.expr_never_ends(inner),
+            ExprKind::Call { callee, .. } => {
+                let callee = match &callee.kind {
+                    ExprKind::Generic { base, .. } => base,
+                    _ => callee,
+                };
+                match path(callee).as_slice() {
+                    ["std", "process", "exit" | "abort"] => !local("std"),
+                    ["::std", "process", "exit" | "abort"] => true,
+                    ["process", "exit" | "abort"] => self.std_process && !local("process"),
+                    [name] if panics(name) => true,
+                    [name] => !local(name) && self.never_fns.iter().any(|f| f == name),
+                    _ => false,
+                }
+            }
             ExprKind::MacroCall { path: callee, .. } => matches!(path(callee).as_slice(), [name] if panics(name)),
             ExprKind::Return(_) => true,
             // Read whole: a `break` anywhere in it may leave it.

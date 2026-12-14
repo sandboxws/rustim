@@ -589,11 +589,11 @@ Rust reserves starts with `test_`: `test "2 + 2"` is `fn test_2_2`. When
 that name is also the name of something the module defines, declares or
 imports by name, or of a function of Rust's prelude (`drop`, `size_of`,
 `size_of_val`, `align_of`, `align_of_val`), `_test` is added, because a
-function of the test module with that name would hide it from the test: `test "take"` in a module with
-a function `take` is `fn take_test`, and the test can call `take`. Then
-a `_` is added for as long as the name is the module's or an earlier
-test's: a name that two tests share gets a `_` on the second, and another
-on the third.
+function of the test module with that name would hide it from the test:
+`test "take"` in a module with a function `take` is `fn take_test`, and
+the test can call `take`. Then a `_` is added for as long as the name is
+the module's or an earlier test's: a name that two tests share gets a `_`
+on the second, and another on the third.
 
 ## 7. Statements and expressions
 
@@ -1118,11 +1118,18 @@ println("{double(n)}")
 - `?` works at the top level: `main` returns
   `Result<(), Box<dyn std::error::Error>>`, so an error ends the program
   with a message and a failing exit code. `Ok(())` ends the body, unless
-  the last statement, with no attribute on it, never ends: a `return`; a
-  call of the builtin `panic`, `todo`, `unimplemented` or `unreachable`
-  (section 9), of `process.exit` or `process.abort`, or of a function
-  defined at the top of the file that returns `!`; a `loop` with no
-  `break` in it.
+  the last statement, with no attribute on it, never ends:
+  - a `return`;
+  - a call of the builtin `panic`, `todo`, `unimplemented` or
+    `unreachable` (section 9);
+  - a call of `std.process.exit` or `std.process.abort`, or of
+    `process.exit` or `process.abort` where the file imports `std.process`
+    under its own name and no local is named `process`;
+  - a call of a function defined at the top of the file that returns `!`,
+    with generic arguments or without;
+  - a `loop` with no `break` in it.
+
+  Parentheses around the statement change nothing.
 - A bare `return` among the statements, outside closures, `async` blocks
   and items, is `return Ok(())`. One with a value returns it:
   `return Err("no input".into())`.

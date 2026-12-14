@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 37 | 37 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 38 | 38 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 18 | 18 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 19 | 17 | 2 |
-| **All** | **155** | **151** | **4** |
+| **All** | **156** | **152** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -903,6 +903,30 @@ the statements of a single-file program the body of `main`. The compiler
 told an item from a statement by the first word of the line, and an
 attribute or a doc comment there made it read the line as an item, outside
 any function. Now it looks past them, as it does in a block.
+
+### C38. A program that ends with `process.exit` of its own loses its `Ok(())`
+
+- [x] fixed: *Know a program's last process.exit by whose process it is*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+use std.process
+let process = Proc     // a local, whose method `exit` returns
+process.exit(0)        // main ended here, with no Ok(()): "expected Result, found ()"
+```
+
+`main` of a single-file program ends with no `Ok(())` after a call of
+`process.exit` or `process.abort`, which never return (E19). The compiler
+took any call whose path ended in `process.exit` for the standard
+library's: the `exit` method of a local named `process`, or a function of
+the program's own module `process`, left `main` without its `Ok(())`. The
+spec now says which calls: `std.process.exit` and `std.process.abort`, or
+`process.exit` and `process.abort` where the file imports `std.process`
+under its own name and no local is named `process`. It also says that
+parentheses and generic arguments change nothing: `(panic("x"))`, and
+`stop[i32](1)` of a function that returns `!`, had an `Ok(())` after them
+that rustc warned of.
 
 ## R: valid Rustim, rejected
 

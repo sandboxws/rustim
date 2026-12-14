@@ -398,6 +398,17 @@ fn a_script_that_never_ends_has_no_ok_at_the_end() {
         ("println(\"plain\")\n", true),
         // A function of the program's own called `panic` may return.
         ("fn panic(s: &str) = println(\"{s}\")\n\npanic(\"x\")\n", true),
+        // The standard library's `process`, written in full or imported.
+        ("println(\"a\")\n::std.process.abort()\n", false),
+        ("use std.{io, process}\nprocess.exit(0)\n", false),
+        ("use ::std.process\nprocess.abort()\n", false),
+        ("use std.process.{self, exit}\nprocess.exit(0)\n", false),
+        // Not a module of the program's own, nor a local, named `process`.
+        ("mod process\n  pub fn exit(code: i32) = println(\"{code}\")\n\nprocess.exit(1)\n", true),
+        ("use std.process\n\nlet process = 1\nprocess.exit(1)\n", true),
+        // Parentheses and generic arguments change nothing.
+        ("(panic(\"x\"))\n", false),
+        ("fn stop[T](v: T) -> !\n  panic(\"stop\")\n\nstop[i32](1)\n", false),
     ] {
         let rust = rustim::compile_script(src).unwrap_or_else(|d| panic!("{src}: {}", d.message)).rust;
         assert_eq!(rust.contains("Ok(())"), ok, "{src}\n{rust}");
