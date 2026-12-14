@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 19 | 19 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 42 | 42 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 23 | 23 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 24 | 24 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 25 | 23 | 2 |
-| **All** | **173** | **169** | **4** |
+| **All** | **174** | **170** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1363,6 +1363,28 @@ before the first `for`, where the parser did not yet know it was in a
 comprehension. Each now ends where a clause begins, in `rim` and in the
 tree-sitter grammar, where `return` and `break` without a value take the
 way a range with no end already had. Test: `tests/generated/R23.rim`.
+
+### R24. A loop label in the braces of a format string is not known there
+
+- [x] fixed: *Read the code in a format string's braces with the loop labels in scope*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+outer: for row in rows
+  ... f"{continue outer}"            // unexpected text after expression
+checked: do
+  println("negative{break checked "bad"}")
+```
+
+The code in the braces of a format string is parsed on its own, when the
+string is written out, with what the file declares and the lifetimes in
+scope. The loop labels were missing, and the parser tells `break outer`
+from `break value` by the labels it knows. So `{continue outer}` was
+refused, and in `{break checked}` the label became the value of the
+`break`, which Rust did not take. The code is now read with the labels in
+scope where the string is: those of the loops and labeled blocks around
+it, in the same function. Test: `tests/generated/R24.rim`.
 
 ## B: robustness
 

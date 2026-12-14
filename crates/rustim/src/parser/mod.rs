@@ -171,17 +171,24 @@ pub fn parse_script_with_comments(src: &str) -> Result<(File, Vec<Comment>), Dia
 
 /// Parse a single expression, as found inside a `{...}` of a format string.
 pub fn parse_expr_fragment(src: &str) -> Result<Expr, Diag> {
-    parse_expr_fragment_in(src, &Declared::default(), &[])
+    parse_expr_fragment_in(src, &Declared::default(), &[], &[])
 }
 
 /// Parse the code of a `{...}` of a format string as it is read where the
-/// string is: with what the file declares, and the lifetimes in scope.
-pub fn parse_expr_fragment_in(src: &str, declared: &Declared, lifetimes: &[String]) -> Result<Expr, Diag> {
+/// string is: with what the file declares, and the lifetimes and loop
+/// labels in scope, so that `{break outer}` leaves `outer`.
+pub fn parse_expr_fragment_in(
+    src: &str,
+    declared: &Declared,
+    lifetimes: &[String],
+    labels: &[String],
+) -> Result<Expr, Diag> {
     let toks = lex(src)?;
     let mut p = Parser::new(toks);
     p.declared_types.extend(declared.types.iter().cloned());
     p.declared_values.extend(declared.values.iter().cloned());
     p.lifetimes.push(lifetimes.to_vec());
+    p.labels.extend(labels.iter().cloned());
     p.body_depth = 1;
     let e = p.expr()?;
     match p.peek() {

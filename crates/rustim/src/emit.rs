@@ -66,6 +66,9 @@ struct Emitter {
     /// comprehension: their label, and whether it is a loop. A `break` that
     /// refers to one of them belongs to it, and not to the comprehension.
     inner_targets: Vec<(Option<String>, bool)>,
+    /// The labels in scope in the function being emitted, as the parser saw
+    /// them, for the code in the braces of a format string.
+    labels: Vec<String>,
     /// The parameter names of the `.name` shorthand closures being emitted.
     it_names: Vec<String>,
     /// Every word of the source text, for choosing names it does not use.
@@ -134,6 +137,7 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         std_process: file.items.iter().any(|i| matches!(&i.kind, ItemKind::Use(tree) if imports_std_process(tree, &[]))),
         program_items: !file.script.is_empty(),
         inner_targets: Vec::new(),
+        labels: Vec::new(),
         it_names: Vec::new(),
         words: src
             .split(|c: char| !(c.is_alphanumeric() || c == '_'))
@@ -1610,7 +1614,9 @@ impl Emitter {
             Some(body) => {
                 self.w(" ");
                 let ctx = if f.ret.is_some() { Ctx::Value } else { Ctx::Unit };
+                let labels = std::mem::take(&mut self.labels);
                 self.no_cond(|s| s.block(body, ctx));
+                self.labels = labels;
             }
             None => self.w(";"),
         }
@@ -2579,11 +2585,14 @@ impl Emitter {
         }
     }
 
+    /// Write a loop's label, which is in scope from here to the end of the
+    /// loop, its head included: the loop pops it.
     fn label(&mut self, label: &Option<String>) {
         if let Some(l) = label {
             self.w("'");
             self.w(l);
             self.w(": ");
+            self.labels.push(l.clone());
         }
     }
 
@@ -3004,11 +3013,13 @@ impl Emitter {
                 self.w(" ");
                 self.own_loop(label, |s| s.block(body, Ctx::Unit));
                 self.scopes.pop();
+                self.labels.truncate(self.labels.len() - usize::from(label.is_some()));
             }
             ExprKind::Loop { label, body } => {
                 self.label(label);
                 self.w("loop ");
                 self.own_loop(label, |s| s.block(body, Ctx::Unit));
+                self.labels.truncate(self.labels.len() - usize::from(label.is_some()));
             }
             ExprKind::For { label, pat, iter, body } => {
                 self.label(label);
@@ -3021,6 +3032,7 @@ impl Emitter {
                 self.scopes.declare_pattern(pat);
                 self.own_loop(label, |s| s.block(body, Ctx::Unit));
                 self.scopes.pop();
+                self.labels.truncate(self.labels.len() - usize::from(label.is_some()));
             }
             ExprKind::Block { prefix, block } => {
                 self.w(prefix);
@@ -3041,7 +3053,9 @@ impl Emitter {
                 self.w(label);
                 self.w(": ");
                 self.inner_targets.push((Some(label.clone()), false));
+                self.labels.push(label.clone());
                 self.block(block, ctx);
+                self.labels.pop();
                 self.inner_targets.pop();
             }
             ExprKind::Closure { prefix, params, ret, body } => {
@@ -3315,7 +3329,7 @@ impl Emitter {
     /// The code of a `{...}` of a format string, as an argument.
     fn lifted_argument(&mut self, code: &str, span: Span) {
         let src = unescape_fragment(code);
-        match parse_expr_fragment_in(&src, &self.declared, &self.lifetimes) {
+        match parse_expr_fragment_in(&src, &self.declared, &self.lifetimes, &self.labels) {
             Ok(e) => {
                 // Spans inside the fragment are relative to it; point
                 // everything at the string literal instead.
