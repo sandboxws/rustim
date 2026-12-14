@@ -23,6 +23,8 @@ pub(super) enum Place {
     Field,
     Variant,
     Param,
+    /// A field of a struct pattern.
+    FieldPat,
     Arm,
     Let,
     /// An `extern` block.
@@ -120,6 +122,12 @@ const FOREIGN: &[(&str, &str)] = &[
     ("@doc(alias = \"c.name\")", "#[doc(alias = \"c.name\")]"),
 ];
 
+const FIELD_PAT: &[(&str, &str)] = &[
+    ("@cfg(unix)", "#[cfg(unix)]"),
+    ("@cfg(not(windows))", "#[cfg(not(windows))]"),
+    ("@allow(unused_variables)", "#[allow(unused_variables)]"),
+];
+
 const TEST: &[(&str, &str)] = &[
     ("@should_panic", "#[should_panic]"),
     ("@should_panic(expected = \"no {value}\")", "#[should_panic(expected = \"no {value}\")]"),
@@ -143,14 +151,14 @@ impl Gen {
     /// first, then those on lines of their own, then those on its line.
     pub(super) fn attrs(&mut self, place: Place) -> Vec<Attr> {
         let mut out = Vec::new();
-        let documented = !matches!(place, Place::Param | Place::Arm | Place::Let);
+        let documented = !matches!(place, Place::Param | Place::FieldPat | Place::Arm | Place::Let);
         if documented && self.r.one_in(6) {
             for _ in 0..self.r.below(2) + 1 {
                 let d = *self.r.pick(DOCS);
                 out.push(Attr { rim: d, rust: d, on_line: false });
             }
         }
-        if place == Place::Type || !self.r.one_in(if place == Place::Param { 10 } else { 5 }) {
+        if place == Place::Type || !self.r.one_in(if matches!(place, Place::Param | Place::FieldPat) { 10 } else { 5 }) {
             return out;
         }
         let table: Vec<(&'static str, &'static str)> = match place {
@@ -161,6 +169,7 @@ impl Gen {
             Place::Use => [ANY, USE].concat(),
             Place::Field | Place::Variant => PART.to_vec(),
             Place::Param => PARAM.to_vec(),
+            Place::FieldPat => FIELD_PAT.to_vec(),
             Place::Arm => ARM.to_vec(),
             Place::Let => LET.to_vec(),
             Place::Extern => [ANY, EXTERN].concat(),
@@ -170,7 +179,7 @@ impl Gen {
         };
         for _ in 0..self.r.weighted(&[4, 2, 1]) + 1 {
             let (rim, rust) = *self.r.pick(&table);
-            let on_line = place == Place::Param || self.r.one_in(2);
+            let on_line = matches!(place, Place::Param | Place::FieldPat) || self.r.one_in(2);
             out.push(Attr { rim, rust, on_line });
         }
         out.sort_by_key(|a| a.on_line);

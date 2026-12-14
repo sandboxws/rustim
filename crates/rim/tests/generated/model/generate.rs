@@ -64,6 +64,8 @@ const INTEGERS: &[&str] =
     &["0", "1", "2", "7", "42", "1_000", "0xff", "0o17", "0b1010", "7u8", "300i64", "5usize", "9_u32"];
 const FLOATS: &[&str] = &["1.5", "2.0", "1e9", "2.5e-3", "3.0f32", "0.5_f64"];
 const CHARS: &[&str] = &["'a'", "'\\n'", "'\\u{1F600}'", "b'a'", "'\\''", "'\"'", "'{'", "'é'"];
+/// Literals of patterns besides numbers and strings.
+const PAT_LITERALS: &[&str] = &["'a'", "'\\n'", "b'a'", "b\"ab\"", "\"\"", "'é'"];
 const STRINGS: &[&str] = &[
     "\"text\"",
     "\"\"",
@@ -1088,6 +1090,11 @@ impl Gen {
                     ps.push(p);
                     names.extend(ns);
                 }
+                // `(a, ..)`, `(.., b)`, `(a, .., b)`.
+                if self.r.one_in(4) {
+                    let at = self.r.below(ps.len() + 1);
+                    ps.insert(at, Pat::Rest);
+                }
                 (Pat::Tuple(ps), names)
             }
             1 => {
@@ -1096,9 +1103,19 @@ impl Gen {
             }
             2 if !self.in_scope("x") => {
                 // The shorthand binds the field's name.
-                let (yp, mut names) = self.irrefutable_pat(0);
-                names.push("x".to_string());
-                (Pat::Struct(vec!["Point".into()], vec![("x".into(), None), ("y".into(), Some(yp))], false), names)
+                let (yp, _) = self.irrefutable_pat(0);
+                let path = self.top_path(&["Point"]);
+                let x = self.field_pat("x", None);
+                let fields = if self.r.one_in(3) {
+                    vec![x]
+                } else {
+                    let y = self.field_pat("y", Some(yp));
+                    vec![x, y]
+                };
+                let rest = fields.len() < 2;
+                let p = Pat::Struct(path, fields, rest);
+                let names = p.names();
+                (p, names)
             }
             3 => (Pat::Wild, vec![]),
             _ => self.bind_pat(),
@@ -1107,10 +1124,12 @@ impl Gen {
 
     fn refutable_pat(&mut self, depth: usize) -> (Pat, Vec<String>) {
         if depth == 0 {
-            return match self.r.below(5) {
+            return match self.r.below(7) {
                 0 => (Pat::Lit(Lit::Text(self.r.pick(INTEGERS).to_string())), vec![]),
                 1 => (Pat::Lit(Lit::Text(self.r.pick(STRINGS[..6].as_ref()).to_string())), vec![]),
                 2 => (Pat::Wild, vec![]),
+                3 => (Pat::Lit(Lit::Text(self.r.pick(PAT_LITERALS).to_string())), vec![]),
+                4 => (Pat::Lit(Lit::Bool(self.r.one_in(2))), vec![]),
                 _ => self.bind_pat(),
             };
         }
@@ -1119,9 +1138,12 @@ impl Gen {
         {
             return p;
         }
-        match self.r.below(13) {
+        match self.r.below(18) {
             0 => {
                 let (p, names) = self.refutable_pat(depth - 1);
+                // `Some(..)`.
+                let p = if self.r.one_in(6) { Pat::Rest } else { p };
+                let names = if matches!(p, Pat::Rest) { Vec::new() } else { names };
                 (Pat::TupleStruct(vec!["Some".into()], vec![p]), names)
             }
             1 => {
@@ -1130,23 +1152,33 @@ impl Gen {
             }
             2 => {
                 let (p, names) = self.refutable_pat(depth - 1);
-                (Pat::TupleStruct(vec!["Shape".into(), "Circle".into()], vec![p]), names)
+                let path = self.top_path(&["Shape", "Circle"]);
+                if self.r.one_in(5) {
+                    let field = self.field_pat("0", Some(p));
+                    return (Pat::Struct(path, vec![field], false), names);
+                }
+                (Pat::TupleStruct(path, vec![p]), names)
             }
-            3 => (Pat::Path(vec!["Shape".into(), "Empty".into()]), vec![]),
+            3 => (Pat::Path(self.top_path(&["Shape", "Empty"])), vec![]),
             4 => (Pat::Path(vec!["None".into()]), vec![]),
             5 => {
                 let alts = (0..self.r.below(2) + 2).map(|_| Pat::Lit(Lit::Text(self.r.pick(INTEGERS).to_string()))).collect();
                 (Pat::Or(alts), vec![])
             }
             6 => {
-                let (s, e) = *self.r.pick(&[
-                    (Some("1"), Some("5")),
-                    (Some("'a'"), Some("'z'")),
-                    (None, Some("9")),
-                    (Some("3"), None),
-                ]);
-                let inclusive = e.is_some() && self.r.one_in(2);
-                (Pat::Range { start: s.map(str::to_string), end: e.map(str::to_string), inclusive }, vec![])
+                let lit = |t: &str| Some(RangeEnd::Lit(t.to_string()));
+                let (start, end) = match self.r.below(8) {
+                    0 => (lit("1"), lit("5")),
+                    1 => (lit("'a'"), lit("'z'")),
+                    2 => (None, lit("9")),
+                    3 => (lit("3"), None),
+                    4 => (lit("-5"), lit("-1")),
+                    5 => (lit("b'a'"), lit("b'z'")),
+                    6 => (lit("0"), Some(RangeEnd::Path(self.const_path()))),
+                    _ => (Some(RangeEnd::Path(self.const_path())), if self.r.one_in(2) { None } else { lit("100") }),
+                };
+                let inclusive = end.is_some() && self.r.one_in(2);
+                (Pat::Range { start, end, inclusive }, vec![])
             }
             7 => {
                 let n = self.r.below(3) + 1;
@@ -1155,7 +1187,14 @@ impl Gen {
                 let rest_at = if self.r.one_in(2) { Some(self.r.below(n + 1)) } else { None };
                 for i in 0..=n {
                     if rest_at == Some(i) {
-                        ps.push(Pat::Rest);
+                        // `[first, rest @ ..]` binds what the `..` matches.
+                        if self.r.one_in(3) {
+                            let name = self.local_name();
+                            names.push(name.clone());
+                            ps.push(Pat::Bind { name, by_ref: false, mutable: false, sub: Some(Box::new(Pat::Rest)) });
+                        } else {
+                            ps.push(Pat::Rest);
+                        }
                     }
                     if i < n {
                         let (p, ns) = self.refutable_pat(depth - 1);
@@ -1172,20 +1211,104 @@ impl Gen {
                 let (p, mut names) = self.refutable_pat(depth - 1);
                 let name = self.local_name();
                 names.push(name.clone());
-                (Pat::Bind { name, by_ref: false, mutable: false, sub: Some(Box::new(p)) }, names)
+                let (by_ref, mutable) = (self.r.one_in(6), self.r.one_in(6));
+                (Pat::Bind { name, by_ref, mutable, sub: Some(Box::new(p)) }, names)
             }
             9 => (Pat::Neg(self.r.pick(&["1", "2.5"]).to_string()), vec![]),
             10 => {
                 let (p, names) = self.refutable_pat(depth - 1);
-                let fields = vec![("w".to_string(), Some(p)), ("h".to_string(), Some(Pat::Wild))];
-                (Pat::Struct(vec!["Shape".into(), "Rect".into()], fields, false), names)
+                let path = self.top_path(&["Shape", "Rect"]);
+                let w = self.field_pat("w", Some(p));
+                let fields = if self.r.one_in(3) {
+                    vec![w]
+                } else {
+                    let h = self.field_pat("h", Some(Pat::Wild));
+                    vec![w, h]
+                };
+                let rest = fields.len() < 2;
+                (Pat::Struct(path, fields, rest), names)
             }
             11 => {
                 let (p, names) = self.refutable_pat(depth - 1);
-                (Pat::Struct(vec!["Point".into()], vec![("y".into(), Some(p))], true), names)
+                let path = self.top_path(&["Point"]);
+                let y = self.field_pat("y", Some(p));
+                (Pat::Struct(path, vec![y], true), names)
+            }
+            12 => {
+                // Alternatives that bind nothing, of any kind: `None | Some(0)`.
+                let alts = (0..self.r.below(2) + 2).map(|_| self.refutable_pat(depth - 1).0.unbound()).collect();
+                (Pat::Or(alts), vec![])
+            }
+            // A constant, which a pattern compares with: of the file, of a
+            // module, of a type.
+            13 => match self.r.one_in(3).then(|| self.assoc_const()).flatten() {
+                Some(path) => (Pat::Path(path), vec![]),
+                None => (Pat::Path(self.const_path()), vec![]),
+            },
+            // The standard library's variants, by a path or not.
+            14 => {
+                let path = self
+                    .r
+                    .pick::<&[&str]>(&[
+                        &["std", "cmp", "Ordering", "Less"],
+                        &["", "std", "cmp", "Ordering", "Greater"],
+                        &["core", "cmp", "Ordering", "Equal"],
+                        &["Option", "None"],
+                    ])
+                    .to_vec();
+                (Pat::Path(modules::path_of(&path)), vec![])
+            }
+            15 => {
+                let (p, names) = self.refutable_pat(depth - 1);
+                let path = self
+                    .r
+                    .pick::<&[&str]>(&[
+                        &["Option", "Some"],
+                        &["", "core", "option", "Option", "Some"],
+                        &["std", "result", "Result", "Err"],
+                    ])
+                    .to_vec();
+                (Pat::TupleStruct(modules::path_of(&path), vec![p]), names)
             }
             _ => self.irrefutable_pat(depth),
         }
+    }
+
+    /// A field of a struct pattern: the shorthand, perhaps `ref` or `mut`,
+    /// or a pattern; now and then with an attribute.
+    fn field_pat(&mut self, name: &str, pat: Option<Pat>) -> FieldPat {
+        let shorthand = pat.is_none();
+        let attrs = self.attrs(Place::FieldPat);
+        FieldPat { attrs, by_ref: shorthand && self.r.one_in(6), mutable: shorthand && self.r.one_in(6), name: name.to_string(), pat }
+    }
+
+    /// A path to one of the file's types, or to a variant of one, from
+    /// where the code is: perhaps through `crate`, `self` or `super`.
+    fn top_path(&mut self, segs: &[&str]) -> Vec<String> {
+        let prefix: &[&str] = match self.r.below(8) {
+            0 => &["crate"],
+            1 if self.mod_path.is_empty() => &["self"],
+            2 if self.mod_path.len() == 1 => &["super"],
+            _ => &[],
+        };
+        modules::path_of(&[prefix, segs].concat())
+    }
+
+    /// A path to a constant from where the code is: `LIMIT`, `self.LIMIT`,
+    /// `crate.m0.LIMIT_0`, `super.LIMIT`, `i32.MIN`.
+    fn const_path(&mut self) -> Vec<String> {
+        let top = self.mod_path.is_empty();
+        let path: &[&str] = match self.r.below(8) {
+            0 if top => &["LIMIT"],
+            1 if top => &["self", "LIMIT"],
+            2 if top => &["m0", "LIMIT_0"],
+            3 if top => &["self", "m0", "LIMIT_0"],
+            4 if self.mod_path.len() == 1 => &["super", "LIMIT"],
+            5 => &["crate", "m0", "LIMIT_0"],
+            6 => &[*self.r.pick::<&str>(&["i32", "u8"]), *self.r.pick::<&str>(&["MIN", "MAX"])],
+            _ => &["crate", "LIMIT"],
+        };
+        modules::path_of(path)
     }
 }
 
@@ -1226,15 +1349,38 @@ impl Pat {
                 }
             }
             Pat::Struct(_, fields, _) => {
-                for (name, p) in fields {
-                    match p {
+                for f in fields {
+                    match &f.pat {
                         Some(p) => p.collect(out),
-                        None => out.push(name.clone()),
+                        None => out.push(f.name.clone()),
                     }
                 }
             }
             Pat::Ref { pat, .. } => pat.collect(out),
             _ => {}
+        }
+    }
+
+    /// The same pattern with no name bound in it: for the alternatives of
+    /// an or-pattern, which would have to bind the same ones.
+    fn unbound(self) -> Pat {
+        let all = |ps: Vec<Pat>| ps.into_iter().map(Pat::unbound).collect();
+        match self {
+            Pat::Bind { sub: Some(sub), .. } => sub.unbound(),
+            Pat::Bind { sub: None, .. } => Pat::Wild,
+            Pat::Tuple(ps) => Pat::Tuple(all(ps)),
+            Pat::TupleStruct(path, ps) => Pat::TupleStruct(path, all(ps)),
+            Pat::Slice(ps) => Pat::Slice(all(ps)),
+            Pat::Or(ps) => Pat::Or(all(ps)),
+            Pat::Struct(path, fields, rest) => {
+                let fields = fields
+                    .into_iter()
+                    .map(|f| FieldPat { pat: Some(f.pat.map_or(Pat::Wild, Pat::unbound)), by_ref: false, mutable: false, ..f })
+                    .collect();
+                Pat::Struct(path, fields, rest)
+            }
+            Pat::Ref { mutable, pat } => Pat::Ref { mutable, pat: Box::new(pat.unbound()) },
+            other => other,
         }
     }
 }

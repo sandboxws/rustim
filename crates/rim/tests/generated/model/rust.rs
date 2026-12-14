@@ -1027,20 +1027,32 @@ impl Printer {
                 self.w(")");
             }
             Pat::TupleStruct(path, ps) => {
-                self.path(path);
+                self.pat_path(path);
                 self.w("(");
                 self.pats(ps);
                 self.w(")");
             }
             Pat::Struct(path, fields, rest) => {
-                self.path(path);
+                self.pat_path(path);
                 self.w(" { ");
-                for (i, (name, pat)) in fields.iter().enumerate() {
+                for (i, f) in fields.iter().enumerate() {
                     if i > 0 {
                         self.w(", ");
                     }
-                    self.w(&ident(name));
-                    if let Some(pat) = pat {
+                    for a in &f.attrs {
+                        self.w(a.rust);
+                        self.w(" ");
+                    }
+                    if f.pat.is_none() {
+                        if f.by_ref {
+                            self.w("ref ");
+                        }
+                        if f.mutable {
+                            self.w("mut ");
+                        }
+                    }
+                    self.w(&ident(&f.name));
+                    if let Some(pat) = &f.pat {
                         self.w(": ");
                         self.pat(pat);
                     }
@@ -1050,7 +1062,7 @@ impl Printer {
                 }
                 self.w(" }");
             }
-            Pat::Path(path) => self.path(path),
+            Pat::Path(path) => self.pat_path(path),
             Pat::Slice(ps) => {
                 self.w("[");
                 self.pats(ps);
@@ -1062,11 +1074,11 @@ impl Printer {
             }
             Pat::Range { start, end, inclusive } => {
                 if let Some(s) = start {
-                    self.w(s);
+                    self.range_end(s);
                 }
                 self.w(if *inclusive { "..=" } else { ".." });
                 if let Some(e) = end {
-                    self.w(e);
+                    self.range_end(e);
                 }
             }
             Pat::Or(ps) => {
@@ -1077,6 +1089,22 @@ impl Printer {
                     self.pat(p);
                 }
             }
+        }
+    }
+
+    /// A path in a pattern. A test is written in its module and sits in
+    /// `rim_tests`: a path that goes past the module goes up once more.
+    fn pat_path(&mut self, segs: &[String]) {
+        if self.in_test && segs.first().is_some_and(|s| s == "super") {
+            self.w("super::");
+        }
+        self.path(segs);
+    }
+
+    fn range_end(&mut self, e: &RangeEnd) {
+        match e {
+            RangeEnd::Lit(t) => self.w(t),
+            RangeEnd::Path(p) => self.pat_path(p),
         }
     }
 

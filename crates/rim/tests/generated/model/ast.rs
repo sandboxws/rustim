@@ -522,14 +522,39 @@ pub enum Pat {
     /// `Shape.Circle(r)`, `Some(x)`.
     TupleStruct(Vec<String>, Vec<Pat>),
     /// `Point { x, y: 0, .. }`: a field without a pattern is the shorthand.
-    Struct(Vec<String>, Vec<(String, Option<Pat>)>, bool),
+    /// A field may have attributes; the `..` has none, as in Rust.
+    Struct(Vec<String>, Vec<FieldPat>, bool),
     /// `Shape.Empty`, `None`.
     Path(Vec<String>),
     Slice(Vec<Pat>),
     Ref { mutable: bool, pat: Box<Pat> },
-    /// `1..=5`, `'a'..='z'`, `..=9`, `3..`.
-    Range { start: Option<String>, end: Option<String>, inclusive: bool },
+    /// `1..=5`, `'a'..='z'`, `..=9`, `3..`, `0..=LIMIT`, `i32.MIN..=-1`.
+    Range { start: Option<RangeEnd>, end: Option<RangeEnd>, inclusive: bool },
     Or(Vec<Pat>),
+}
+
+/// A field of a struct pattern: `x`, `ref mut x`, `@cfg(unix) y: 0`.
+/// `ref` and `mut` go on the shorthand only.
+#[derive(Clone, Debug)]
+pub struct FieldPat {
+    pub attrs: Vec<Attr>,
+    pub by_ref: bool,
+    pub mutable: bool,
+    pub name: String,
+    pub pat: Option<Pat>,
+}
+
+impl FieldPat {
+    pub fn new(name: &str, pat: Option<Pat>) -> FieldPat {
+        FieldPat { attrs: Vec::new(), by_ref: false, mutable: false, name: name.to_string(), pat }
+    }
+}
+
+/// An end of a range pattern: a literal, `-1`, or a path to a constant.
+#[derive(Clone, Debug)]
+pub enum RangeEnd {
+    Lit(String),
+    Path(Vec<String>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

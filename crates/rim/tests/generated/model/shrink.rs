@@ -790,10 +790,8 @@ impl Edit {
                 }
             }
             Pat::Struct(_, fields, _) => {
-                for (_, q) in fields {
-                    if let Some(q) = q {
-                        self.pat(q);
-                    }
+                for q in fields.iter_mut().filter_map(|f| f.pat.as_mut()) {
+                    self.pat(q);
                 }
             }
             Pat::Ref { pat, .. } => self.pat(pat),
@@ -1249,8 +1247,13 @@ fn pat_replacements(p: &Pat) -> Vec<Pat> {
             }
         }
         Pat::Struct(path, fields, rest) => {
-            out.extend(fields.iter().filter_map(|(_, q)| q.as_ref().and_then(part)));
+            out.extend(fields.iter().filter_map(|f| f.pat.as_ref().and_then(part)));
             out.extend((0..fields.len()).map(|i| Pat::Struct(path.clone(), without(fields, i), *rest)));
+            // The same fields with no attribute, `ref` or `mut`.
+            if !fields.iter().all(|f| f.attrs.is_empty() && !f.by_ref && !f.mutable) {
+                let fields = fields.iter().map(|f| FieldPat::new(&f.name, f.pat.clone())).collect();
+                out.push(Pat::Struct(path.clone(), fields, *rest));
+            }
         }
         Pat::Ref { pat, .. } => out.extend(part(pat)),
         _ => {}
@@ -1815,7 +1818,7 @@ impl Validator {
                 ps.iter().for_each(|q| self.slices(q));
             }
             Pat::Tuple(ps) | Pat::TupleStruct(_, ps) | Pat::Or(ps) => ps.iter().for_each(|q| self.slices(q)),
-            Pat::Struct(_, fields, _) => fields.iter().filter_map(|(_, q)| q.as_ref()).for_each(|q| self.slices(q)),
+            Pat::Struct(_, fields, _) => fields.iter().filter_map(|f| f.pat.as_ref()).for_each(|q| self.slices(q)),
             Pat::Bind { sub: Some(q), .. } | Pat::Ref { pat: q, .. } => self.slices(q),
             _ => {}
         }

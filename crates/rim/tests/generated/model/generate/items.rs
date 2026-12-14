@@ -577,6 +577,23 @@ impl Gen {
         Some((d.name.clone(), d))
     }
 
+    /// A path to a constant of a type: `Self.MAX_1`, `Data0.lim1`.
+    pub(super) fn assoc_const(&mut self) -> Option<Vec<String>> {
+        let (head, def) = self.type_ref()?;
+        let consts: Vec<String> = def
+            .members
+            .iter()
+            .filter_map(|m| match m {
+                Member::Const { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        if consts.is_empty() {
+            return None;
+        }
+        Some(vec![head, self.r.pick(&consts).clone()])
+    }
+
     /// A value a type names: a constant, a unit variant, a unit struct.
     pub(super) fn type_value(&mut self) -> Option<Expr> {
         let (head, def) = self.type_ref()?;
@@ -733,11 +750,11 @@ impl Gen {
                 }
                 if !g.in_scope(&f.name) && !names.contains(&f.name) && g.r.one_in(2) {
                     names.push(f.name.clone());
-                    out.push((f.name.clone(), None));
+                    out.push(g.field_pat(&f.name, None));
                 } else {
                     let (p, ns) = sub(g);
                     names.extend(ns);
-                    out.push((f.name.clone(), Some(p)));
+                    out.push(g.field_pat(&f.name, Some(p)));
                 }
             }
             let rest = out.len() < fs.len() || g.r.one_in(4);
@@ -758,8 +775,25 @@ impl Gen {
             }
             (Pat::TupleStruct(path, ps), names)
         };
+        // Braces with numbered fields: `Pair { 0: a, .. }`.
+        let numbered_pat = |g: &mut Gen, path: Vec<String>, n: usize| {
+            let mut names = Vec::new();
+            let mut fields = Vec::new();
+            for i in 0..n {
+                if g.r.one_in(3) {
+                    continue;
+                }
+                let (p, ns) = sub(g);
+                names.extend(ns);
+                fields.push(g.field_pat(&i.to_string(), Some(p)));
+            }
+            let rest = fields.len() < n || g.r.one_in(4);
+            (Pat::Struct(path, fields, rest), names)
+        };
+        let numbered = self.r.one_in(4);
         match &def.shape {
             Shape::Fields(fs) => Some(fields_pat(self, vec![head], fs)),
+            Shape::Tuple(ts) if numbered => Some(numbered_pat(self, vec![head], ts.len())),
             Shape::Tuple(ts) => Some(tuple_pat(self, vec![head], ts.len())),
             // Spec 8: a single lowercase name is a new binding, even one the
             // file declares as a type; such a unit struct is matched with
@@ -773,6 +807,7 @@ impl Gen {
                 let path = vec![head, v.name.clone()];
                 Some(match &v.shape {
                     VariantShape::Unit => (Pat::Path(path), Vec::new()),
+                    VariantShape::Tuple(ts) if numbered => numbered_pat(self, path, ts.len()),
                     VariantShape::Tuple(ts) => tuple_pat(self, path, ts.len()),
                     VariantShape::Fields(fs) => fields_pat(self, path, fs),
                 })

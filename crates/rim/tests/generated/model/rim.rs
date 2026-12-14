@@ -1392,6 +1392,14 @@ impl Printer {
     }
 
     fn dotted(&mut self, path: &[String]) {
+        // `::std.cmp.Ordering`: from a crate.
+        let path = match path.split_first() {
+            Some((first, rest)) if first.is_empty() => {
+                self.w("::");
+                rest
+            }
+            _ => path,
+        };
         for (i, s) in path.iter().enumerate() {
             if i > 0 {
                 self.w(".");
@@ -1725,17 +1733,26 @@ impl Printer {
             Pat::Struct(path, fields, rest) => {
                 self.dotted(path);
                 self.w(" { ");
-                for (i, (name, pat)) in fields.iter().enumerate() {
+                for (i, f) in fields.iter().enumerate() {
                     if i > 0 {
                         self.w(", ");
                     }
-                    match pat {
+                    self.attrs(&f.attrs, 0);
+                    match &f.pat {
                         Some(p) => {
-                            self.w(&ident(name));
+                            self.w(&ident(&f.name));
                             self.w(": ");
                             self.pat(p);
                         }
-                        None => self.name(name),
+                        None => {
+                            if f.by_ref {
+                                self.w("ref ");
+                            }
+                            if f.mutable {
+                                self.w("mut ");
+                            }
+                            self.name(&f.name);
+                        }
                     }
                 }
                 if *rest {
@@ -1755,11 +1772,11 @@ impl Printer {
             }
             Pat::Range { start, end, inclusive } => {
                 if let Some(s) = start {
-                    self.w(s);
+                    self.range_end(s);
                 }
                 self.w(if *inclusive { "..=" } else { ".." });
                 if let Some(e) = end {
-                    self.w(e);
+                    self.range_end(e);
                 }
             }
             Pat::Or(ps) => {
@@ -1770,6 +1787,13 @@ impl Printer {
                     self.pat(p);
                 }
             }
+        }
+    }
+
+    fn range_end(&mut self, e: &RangeEnd) {
+        match e {
+            RangeEnd::Lit(t) => self.w(t),
+            RangeEnd::Path(p) => self.dotted(p),
         }
     }
 
