@@ -25,9 +25,9 @@ order of importance.
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
-| [F: rim fmt](#f-rim-fmt) | 6 | 6 | 0 |
+| [F: rim fmt](#f-rim-fmt) | 7 | 7 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 35 | 33 | 2 |
-| **All** | **209** | **205** | **4** |
+| **All** | **210** | **206** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2584,6 +2584,33 @@ its own, so the block went to column 2, out of the arm, and the result did
 not lex. A string over several lines is part of the line it starts on
 (spec 2), and so is the header that follows it: `fmt.rs` (around line 350)
 now measures the block from that line. Test: `tests/generated/F6.rim`.
+
+### F7. `rim fmt` moves a comment into a closure's body written as far left as its statement
+
+- [x] fixed: *Keep a comment out of a closure's body that its line comes after*
+
+*(Found in the fifth round, while the model was taught strings over several lines, 2026-12-14.)*
+
+```
+fn g(xs: Vec[i32]) -> i32
+  xs.iter().map(x =>
+  x + 1
+).sum()
+  /* the sum */
+```
+
+After `=>` at the end of a line inside brackets, the closure's body may be
+written anywhere, here as far left as the statement it is in, and it ends
+with the bracket. A comment that nothing in its block follows goes with the
+last statement line above it that is no deeper than the comment, and that
+line was `x + 1`, in the body. `rim fmt` put the comment in the body's
+column: written `// the sum`, the comment looked like part of the closure;
+written `/* the sum */`, the result did not lex, as a line of only a block
+comment takes part in the layout (R35). The line above now counts only if
+no line between it and the comment is less deep in the result (`fmt.rs`
+around line 590). Test:
+`a_comment_after_a_closure_body_as_far_left_as_its_statement_stays_out_of_the_body`
+in `crates/rustim/tests/fmt.rs`.
 
 ## E: editors, playground, docs
 

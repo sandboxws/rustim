@@ -449,3 +449,13 @@ fn a_comment_in_the_last_statement_of_a_block_stays_in_the_block() {
     assert!(rust.find("/* the last */").unwrap() < rust.find("fn g").unwrap(), "{rust}");
     assert_eq!(rustim::compile(&stable(src)).unwrap().rust, rust);
 }
+
+#[test]
+fn a_comment_after_a_closure_body_as_far_left_as_its_statement_stays_out_of_the_body() {
+    // The body of a closure may be as far left as the statement it is in,
+    // and its block ends with the bracket that closes the call.
+    let src = "fn g(xs: Vec[i32]) -> i32\n  xs.iter().map(x =>\n  x + 1\n).sum()\n  /* the sum */\n\nfn h() = 1\n";
+    let formatted = "fn g(xs: Vec[i32]) -> i32\n  xs.iter().map(x =>\n    x + 1\n  ).sum()\n  /* the sum */\n\nfn h() = 1\n";
+    assert_eq!(stable(src), formatted);
+    assert_eq!(stable(&src.replace("/* the sum */", "// the sum")), formatted.replace("/* the sum */", "// the sum"));
+}

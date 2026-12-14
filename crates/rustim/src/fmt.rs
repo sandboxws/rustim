@@ -593,11 +593,20 @@ impl<'a> Formatter<'a> {
         {
             return n.level;
         }
-        // Deeper than the code that follows: it closes the block above it.
-        let above = (0..line)
-            .rev()
-            .filter_map(|l| self.lines.get(&l))
-            .find(|info| info.starts_stmt && info.orig_indent <= col);
+        // Deeper than the code that follows: it closes the block above it,
+        // the block of a statement line no deeper than the comment that no
+        // line after it leaves. A closure's body may be written as far left
+        // as the statement it is in (spec 2), and its block ends with the
+        // bracket that closes the call.
+        let mut lowest = usize::MAX;
+        let mut above = None;
+        for info in (0..line).rev().filter_map(|l| self.lines.get(&l)) {
+            if info.starts_stmt && info.orig_indent <= col && info.level <= lowest {
+                above = Some(info);
+                break;
+            }
+            lowest = lowest.min(info.level);
+        }
         // Never less deep than the code that follows: there the comment
         // would be read as that code's on the next run, and move again.
         match (above, next) {
