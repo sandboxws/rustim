@@ -58,22 +58,7 @@ generated n="100000" seed="0":
 # The crates of tests/corpus/crates.tsv through `rim import`, downloaded to target/corpus/crates/ first; target/corpus/report.md says what stays Rust and why. Then those with a lock in tests/corpus/locks/ run their own tests as Rust and as Rustim. `RIM_CORPUS=serde,syn` takes only those; imports run on half the cores, or on `RIM_CORPUS_THREADS` threads.
 [group('dev')]
 corpus:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    dir=target/corpus/crates
-    mkdir -p "$dir"
-    sum() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
-    grep -v '^#' tests/corpus/crates.tsv | while IFS=$'\t' read -r name version sha; do
-        if [ -d "$dir/$name-$version" ]; then continue; fi
-        if [ -n "${RIM_CORPUS:-}" ] && [[ ",$RIM_CORPUS," != *",$name,"* ]]; then continue; fi
-        file="$dir/$name-$version.crate"
-        curl -sSfL -o "$file" "https://static.crates.io/crates/$name/$name-$version.crate"
-        if [ "$(sum "$file")" != "$sha" ]; then
-            echo "$name $version: the download is not the .crate that tests/corpus/crates.tsv names" >&2
-            exit 1
-        fi
-        tar -xzf "$file" -C "$dir"
-    done
+    tests/corpus/download.sh
     cargo test --release -p rustim-cli --test corpus -- --ignored --nocapture --test-threads=1
 
 # The playground: its compiler built for WebAssembly, and its tests.

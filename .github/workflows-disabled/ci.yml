@@ -94,6 +94,59 @@ jobs:
           name: fuzz-cases
           path: target/fuzz
 
+  # Generated programs checked against a model of the spec, then read by
+  # the tree-sitter grammar, as `just generated` runs them. A runner is
+  # all theirs: by default they take half the cores.
+  generated:
+    name: generated programs
+    runs-on: ubuntu-latest
+    env:
+      RIM_GENERATED: 100000
+      RIM_GENERATED_THREADS: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
+      - name: The compiler
+        run: cargo test --release -p rustim-cli --test generated -- --nocapture generated_programs
+      - name: The tree-sitter grammar
+        run: cargo test --release -p tree-sitter-rustim -- --nocapture generated_programs
+      - name: Failing generated cases
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-cases
+          path: target/generated
+
+  # The 100 most downloaded crates through `rim import`, and ten of them
+  # passing their own tests as Rust and as Rustim, as `just corpus` runs
+  # them. The report lists what stays Rust and why.
+  corpus:
+    name: corpus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
+      - name: The crates
+        run: tests/corpus/download.sh
+      - name: Import them
+        run: cargo test --release -p rustim-cli --test corpus -- --ignored --nocapture --test-threads=1
+        env:
+          RIM_CORPUS_THREADS: 4
+      - name: The report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: corpus-report
+          path: |
+            target/corpus/report.md
+            target/corpus/cases
+
   # The editors: the corpus and highlighting tests of the tree-sitter
   # grammar, and the VS Code extension in a real VS Code.
   editors:

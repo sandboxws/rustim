@@ -33,7 +33,8 @@ marketplace link to it.
 2. **Check.**
    - On Linux, `just ci` passes: the tests, clippy, the oldest Rust the
      `rust-version` names, the playground, the optimized speed and fuzz
-     tests of the README, and the tree-sitter grammar's tests. On Windows,
+     tests of the README, 100,000 generated programs, the corpus of
+     crates, and the tree-sitter grammar's tests. On Windows,
      `just test`, `just clippy` and `just vscode` pass. (The CI workflow
      that ran these is in `.github/workflows-disabled`.)
    - On a Mac, `just test` passes, with the components of Rust that the
