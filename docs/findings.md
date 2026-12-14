@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 9 | 9 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 31 | 29 | 2 |
-| **All** | **193** | **189** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 32 | 30 | 2 |
+| **All** | **194** | **190** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2808,7 +2808,27 @@ expression starts a clause, the grammar made `..=` complete, so the `if`
 after it was a clause. Both rules now give `..=` its end, as the
 tree-sitter grammar already did for expressions.
 
-####### E31. The spec sends the `@doc` attributes of an extension trait's function to the impl
+######## E32. The spec leaves out how an extension trait declares its functions' parameters
+
+- [x] fixed: *Say how an extension trait declares the parameters of its functions*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+trait Count for u8                  // trait Count { fn count(self, _: (u8, u8)); }
+  fn count(own mut self, (a, b): (u8, u8))
+    self += a + b
+```
+
+Rust refuses a pattern in a function without a body, a `mut` before a
+name or `self` included: "patterns aren't allowed in functions without
+bodies". `rim` declares each function in the trait with its parameters'
+names, without `mut`, and `_` for any other pattern, and keeps the
+patterns in the impl, where the body is. Spec 6 said nothing of it, and
+the model wrote `fn count(mut self, ...)` in the trait. The spec now says
+so.
+
+## E31. The spec sends the `@doc` attributes of an extension trait's function to the impl
 
 - [x] fixed: *Say that the @doc attributes of an extension trait's function are the trait's*
 

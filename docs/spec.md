@@ -491,6 +491,10 @@ impl Shout for str { fn shout(&self) -> String { format!("{}!", self.to_uppercas
   function go to the trait; other attributes (`@inline`) go to the function
   in the impl, and a `@cfg` goes to both. A `cfg` on the header goes to
   both halves; its other attributes are the trait's.
+- The trait declares each function without the patterns of its
+  parameters, which Rust allows only in a function with a body: a name
+  is declared without its `mut`, so `own mut self` is `self` there, and
+  any other pattern is `_`.
 - The trait has its name like any other. Another file brings the methods
   into scope with `use crate.text.Shout`.
 
