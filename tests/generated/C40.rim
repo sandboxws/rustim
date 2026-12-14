@@ -1,0 +1,18 @@
+// C40: `vec(... for ...)` is a block in Rust, and at the start of a
+// statement or of a match arm Rust takes a block for all of it:
+// `vec(x * 2 for x in xs) == ys` was `{ ... } == ys`, a block and then no
+// expression, and `vec(...)[0]` a block and then an array. It goes in
+// parentheses there.
+fn doubled_equals(xs: Vec[i32], ys: Vec[i32]) -> bool = vec(x * 2 for x in xs) == ys
+
+fn first_positive(xs: Vec[i32]) -> i32 = vec(x for x in xs if x > 0)[0]
+
+fn size(o: Option[Vec[i32]]) -> usize
+  match o
+    Some(v) -> vec(x for x in v if x > 0).len() + 1
+    None -> 0
+
+fn count_positive(xs: Vec[i32]) -> usize
+  let mut n = 0
+  vec(x for x in xs if x > 0)[..].iter().for_each(_ => n += 1)
+  n

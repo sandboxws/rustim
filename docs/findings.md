@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 39 | 39 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 40 | 40 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 23 | 23 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 25 | 23 | 2 |
-| **All** | **169** | **165** | **4** |
+| **All** | **170** | **166** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -945,6 +945,25 @@ reaches the end of `main` (E19). The compiler looked for the call through
 parentheses but not through a pipe, and wrote an `Ok(())` after it that
 rustc warned of. The spec now says that a pipe into one of these is a call
 of it.
+
+### C40. `vec(... for ...)` at the start of a statement or a match arm is a statement of its own in Rust
+
+- [x] fixed: *Put vec(... for ...) in parentheses where Rust would take it for a statement*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+fn doubled_equals(xs: Vec[i32], ys: Vec[i32]) -> bool = vec(x * 2 for x in xs) == ys
+fn first_positive(xs: Vec[i32]) -> i32 = vec(x for x in xs if x > 0)[0]
+```
+
+The eager form is a block in Rust, and at the start of a statement or of a
+match arm Rust takes a block for all of it. `{ ... } == ys` was a block,
+then `== ys`, which does not parse; `{ ... }[0]` a block, then the array
+`[0]`; `{ ... } - 1` a block, then `-1`; and `{ ... } || 1` a block, then
+a closure. Only a method call after it, `{ ... }.len()`, came out right.
+It now goes in parentheses there, unless it is all of the statement.
+Test: `tests/generated/C40.rim`.
 
 ## R: valid Rustim, rejected
 

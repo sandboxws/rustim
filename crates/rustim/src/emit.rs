@@ -38,6 +38,10 @@ struct Emitter {
     /// Set inside a lazy comprehension, which is a closure: `?`, `.await`
     /// and `return` there would not mean what they say.
     in_lazy: bool,
+    /// Where the expression of a statement or of a match arm starts, when
+    /// it is more than `vec(... for ...)`: a block written there would be
+    /// the whole statement or arm to Rust.
+    block_start: Option<usize>,
     /// Set in the statements of a single-file program, outside closures,
     /// async blocks and items: a bare `return` there leaves `main`, which
     /// returns a result.
@@ -115,6 +119,7 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         self_is_reference: false,
         operator_method: false,
         in_lazy: false,
+        block_start: None,
         script_main: false,
         in_hidden_loop: false,
         test_mods: None,
@@ -1454,6 +1459,13 @@ impl Emitter {
     /// `vec(element for pat in iter if cond ...)`: a loop that fills a `Vec`,
     /// so `?`, `.await` and `return` in it belong to the enclosing function.
     fn eager_comprehension(&mut self, element: &Expr, clauses: &[Clause]) {
+        // At the start of a statement or of a match arm, Rust would take the
+        // block for all of it, and what follows for another statement:
+        // `({ ... }) - 1`.
+        let wrap = self.block_start.take() == Some(self.out.len());
+        if wrap {
+            self.w("(");
+        }
         let out = self.fresh("out");
         let lazy = std::mem::take(&mut self.in_lazy);
         let hidden = std::mem::replace(&mut self.in_hidden_loop, true);
@@ -1523,8 +1535,18 @@ impl Emitter {
         self.indent -= 1;
         self.nl();
         self.w("}");
+        if wrap {
+            self.w(")");
+        }
         self.in_lazy = lazy;
         self.in_hidden_loop = hidden;
+    }
+
+    /// Whether an expression is `vec(... for ...)`, whose Rust is a block.
+    fn eager(&self, e: &Expr) -> bool {
+        let ExprKind::Call { callee, args, .. } = &e.kind else { return false };
+        matches!(&callee.kind, ExprKind::Ident(name) if name == "vec" && self.scopes.is_builtin_macro(name))
+            && matches!(args.as_slice(), [Expr { kind: ExprKind::Comprehension { .. }, .. }])
     }
 
     /// `Self` inside an operator on `self` would be a reference type.
@@ -2487,6 +2509,7 @@ impl Emitter {
                 self.scopes.declare_pattern(pat);
             }
             StmtKind::Expr(e) => {
+                self.block_start = (!self.eager(e)).then_some(self.out.len());
                 if tail_value {
                     self.expr(e, Ctx::Value);
                 } else {
@@ -2952,10 +2975,12 @@ impl Emitter {
                         ExprKind::Block { prefix: "", block } => self.block(block, ctx),
                         _ if ctx == Ctx::Unit && !block_like(&arm.body) => {
                             self.w("{ ");
+                            self.block_start = (!self.eager(&arm.body)).then_some(self.out.len());
                             self.expr(&arm.body, Ctx::Unit);
                             self.w("; }");
                         }
                         _ => {
+                            self.block_start = (!self.eager(&arm.body)).then_some(self.out.len());
                             self.expr(&arm.body, ctx);
                             self.w(",");
                         }
