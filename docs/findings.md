@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 23 | 21 | 2 |
-| **All** | **163** | **159** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 24 | 22 | 2 |
+| **All** | **164** | **160** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2296,3 +2296,25 @@ and took `x |> matches` for a call of a local named `matches`, though
 is not a function, RIM0013, saying why, and the page of the error shows
 the operator. The methods of such a local stay its own:
 `x |> matches.max`.
+
+### E24. The spec does not say how a comprehension's clauses nest, nor which names the translation takes
+
+- [x] fixed: *Say how a comprehension's clauses nest and how its names are chosen*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+vec(a * b for a in xs if a > 0 for b in ys if b != a if b > 1)
+users.iter().map(.tags.len())      // |it| ..., or |it2| ... when?
+```
+
+The spec gave the Rust of a comprehension with one `for` and one `if`. It
+did not say that `if` clauses in a row are one condition joined with
+`&&`, a let chain when one is an `if let`, or that each `for` of the
+eager form is a loop inside the one before. It did not give the Rust of
+the eager form with one `for` and no `if`, which reserves the Vec's
+capacity. Nor did it say which names the translation takes for its own
+variables: the shorthand's parameter was "a name that the file does not
+use", and `out` and `iter` were not mentioned. It now says all of it.
+Each name is the first of `it`, `it2`, ... that is no word of the file,
+in comments and strings too, and one inside another takes the same name.

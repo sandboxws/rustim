@@ -722,8 +722,11 @@ let firsts = pairs.iter().map(.0)
 - An argument of a call inside it that itself starts with `.` is a closure
   of its own: in `.tags.iter().filter(.len() > 1).count()` the inner dot is
   a tag.
-- The parameter gets a name that the file does not use (`it`, or `it2` if
-  `it` is taken), so it cannot capture a variable of yours.
+- The parameter is named with the first of `it`, `it2`, `it3`, ... that is
+  no word of the file, so it cannot capture a variable of yours. A word is
+  a run of letters, digits and `_` anywhere in the file, in comments and
+  strings too. A shorthand inside another takes the same name, which hides
+  the outer one where only the inner one is meant.
 - It is an ordinary closure in every other way. For more than one
   parameter, a pattern, or a block, write `x => ...`.
 
@@ -777,6 +780,7 @@ let pairs = vec((a, b) for a in 0..3 for b in "xy".chars() if a > 0)
 |---|---|
 | `(e for p in it)` | `IntoIterator::into_iter(it).map(\|p\| e)` |
 | `(e for p in it if c)` | `IntoIterator::into_iter(it).filter_map(\|p\| if c { Some(e) } else { None })` |
+| `vec(e for p in it)` | `{ let iter = IntoIterator::into_iter(it); let mut out = Vec::with_capacity(iter.size_hint().0); for p in iter { out.push(e); } out }` |
 | `vec(e for p in it if c)` | `{ let mut out = Vec::new(); for p in it { if c { out.push(e); } } out }` |
 
 - **The lazy form** has one `for` and any number of `if` clauses. It is an
@@ -806,7 +810,15 @@ let pairs = vec((a, b) for a in 0..3 for b in "xy".chars() if a > 0)
   and `continue` without a label in either form, since the loop is not
   yours to leave.
 - With a single `for` and no `if`, the eager form reserves the Vec's
-  capacity from the iterator's size hint, as `collect` would.
+  capacity from the iterator's size hint, as `collect` would. Otherwise
+  each `for` is a loop inside the one before it, and the `if` clauses after
+  a `for` are an `if` in its loop, around all that follows.
+- `if` clauses in a row are one condition, joined with `&&`: `if a if b` is
+  `if a && b`, and a let chain when one of them is an `if let`.
+- `out` and `iter` are named as the parameter of the closure shorthand is:
+  the first of `out`, `out2`, ... and of `iter`, `iter2`, ... that is no
+  word of the file. A comprehension inside another takes the same names,
+  which its block hides.
 
 There is no `[...]` or `{...}` form: `[` already means generics, indexing
 and array literals. Other collections are built from the lazy form, as in
