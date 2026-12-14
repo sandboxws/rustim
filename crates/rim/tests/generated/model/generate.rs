@@ -155,6 +155,34 @@ pub struct Gen {
     /// How many closures in shorthand the code being made is inside: a
     /// value there may be a member of the innermost one's parameter.
     shorthands: usize,
+    /// The type whose body or `impl` block is being made, as written there.
+    own_ty: Option<Type>,
+    /// In an operator implemented for a reference, where `Self` would mean
+    /// the reference: the code names the type instead (spec 6).
+    not_self: bool,
+}
+
+/// The signature of a function to make.
+enum Sig {
+    /// Any, a method's if `method` says so.
+    Any { method: bool },
+    /// An operator function's, with the receiver chosen already (spec 6).
+    Op(Op, Receiver),
+}
+
+/// What an operator function defines.
+#[derive(Clone, Copy)]
+enum Op {
+    /// `+`, `<<`, and the other symbols of `OPERATORS`.
+    Binary(&'static str),
+    /// `+=` and the rest: the symbol before the `=`.
+    Assign(&'static str),
+    /// `-` with no parameter, or `not`.
+    Unary(&'static str),
+    /// `[]`.
+    Index,
+    /// `==`.
+    Eq,
 }
 
 /// A trailing call as the call it stands for, before what would follow it.
@@ -196,6 +224,8 @@ pub fn file(seed: u64) -> File {
         pending_extern: None,
         in_block_fn: false,
         shorthands: 0,
+        own_ty: None,
+        not_self: false,
     };
     let mut items: Vec<Item> = g.inner(true).into_iter().map(Item::Inner).collect();
     items.extend(PRELUDE.iter().map(|&(rim, rust)| Item::Fixed { rim, rust }));
@@ -283,22 +313,59 @@ impl Gen {
     /// own join until it ends: a method if it has a receiver, a required
     /// method if it has no body.
     fn function(&mut self, name: String, public: Option<&'static str>, quals: Quals, method: bool, body: bool) -> Func {
+        self.function_of(name, public, quals, Sig::Any { method }, body)
+    }
+
+    /// A function of the signature `sig` asks for.
+    fn function_of(&mut self, name: String, public: Option<&'static str>, quals: Quals, sig: Sig, body: bool) -> Func {
         let outer = (self.lifetimes.len(), self.ty_params.len(), self.const_params.len());
         self.scopes.push(Vec::new());
         let (generics, preds) = self.generics();
-        let receiver = if method { Some(self.receiver()) } else { None };
+        let receiver = match &sig {
+            Sig::Any { method } => method.then(|| self.receiver()),
+            Sig::Op(_, r) => Some(r.clone()),
+        };
         if receiver.is_some() {
             self.bind("self");
         }
+        let count = match &sig {
+            Sig::Any { .. } => self.r.below(3),
+            Sig::Op(Op::Unary(_), _) => 0,
+            Sig::Op(..) => 1,
+        };
         let mut params = Vec::new();
-        for _ in 0..self.r.below(3) {
+        for _ in 0..count {
             let name = self.fresh();
-            let ty = self.sig_ty(2, false);
+            let ty = match &sig {
+                // `==` compares with a reference.
+                Sig::Op(Op::Eq, _) => {
+                    let lifetime = self.maybe_named_lifetime();
+                    Type::Ref { lifetime, mutable: false, inner: Box::new(self.sig_ty(2, false)) }
+                }
+                _ => self.sig_ty(2, false),
+            };
             let attrs = self.attrs(Place::Param);
             params.push(Param { attrs, pat: Pat::Bind { name: name.clone(), by_ref: false, mutable: false, sub: None }, ty });
             self.bind(&name);
         }
-        let ret = if self.r.one_in(3) { None } else { Some(self.sig_ty(2, true)) };
+        let ret = match &sig {
+            Sig::Any { .. } => {
+                if self.r.one_in(3) {
+                    None
+                } else {
+                    Some(self.sig_ty(2, true))
+                }
+            }
+            Sig::Op(Op::Assign(_), _) => None,
+            Sig::Op(Op::Eq, _) => Some(Type::Name("bool".into())),
+            // A reference to the element, `&mut` from `mut self`.
+            Sig::Op(Op::Index, r) => {
+                let lifetime = self.maybe_named_lifetime();
+                let mutable = matches!(r, Receiver::RefMut);
+                Some(Type::Ref { lifetime, mutable, inner: Box::new(self.sig_ty(2, true)) })
+            }
+            Sig::Op(..) => Some(self.sig_ty(2, true)),
+        };
         self.returns = ret.is_some();
         let outer_body = self.body(true);
         let body = if !body {

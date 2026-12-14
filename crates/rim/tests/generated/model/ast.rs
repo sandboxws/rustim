@@ -308,6 +308,10 @@ pub enum VariantShape {
 #[derive(Clone, Debug)]
 pub enum Member {
     Fn(Func),
+    /// A function named by an operator, in a type body or an `impl Type`
+    /// block: its name is the operator, `+`, `+=`, `not`, `[]` or `==`
+    /// (spec 6, "Operator functions").
+    Op(Func),
     /// `const NAME: T = v`, or without a value in a trait.
     Const { public: Option<&'static str>, name: String, ty: Type, value: Option<Expr> },
     /// `type Item: Clone` in a trait, `type Item = T` in an impl.
@@ -337,6 +341,9 @@ pub struct TraitDef {
     pub supers: Vec<Bound>,
     pub preds: Vec<Pred>,
     pub members: Vec<Member>,
+    /// `trait Shout for str`: an extension trait, which is the trait and
+    /// its impl for the type, and has functions with bodies alone (spec 6).
+    pub for_ty: Option<Type>,
 }
 
 /// A top-level `impl Type` or `impl Trait for Type`.
@@ -765,6 +772,125 @@ pub struct FieldInit {
     pub attr: Option<Attr>,
     pub name: String,
     pub value: Option<Expr>,
+}
+
+/// The binary operators a type may define, with their traits and methods:
+/// each is also an assignment operator, `+=` for `AddAssign` and
+/// `add_assign` (spec 6).
+pub const OPERATORS: &[(&str, &str, &str)] = &[
+    ("+", "Add", "add"),
+    ("-", "Sub", "sub"),
+    ("*", "Mul", "mul"),
+    ("/", "Div", "div"),
+    ("%", "Rem", "rem"),
+    ("&", "BitAnd", "bitand"),
+    ("|", "BitOr", "bitor"),
+    ("^", "BitXor", "bitxor"),
+    ("<<", "Shl", "shl"),
+    (">>", "Shr", "shr"),
+];
+
+/// The impl an operator function is, read off its signature by the table
+/// of spec 6.
+pub struct OpImpl {
+    /// `core::ops::Add`, `core::cmp::PartialEq`.
+    pub path: String,
+    /// The trait's argument: the parameter's type, without its `&` for `==`.
+    pub arg: Option<Type>,
+    pub method: String,
+    /// Implemented for a reference to the type: an operator that takes `self`.
+    pub for_ref: bool,
+    pub output: Option<Type>,
+    /// The method's receiver in Rust.
+    pub receiver: Receiver,
+}
+
+/// What an operator function means in Rust, or `None` when its signature
+/// is not one the table gives a meaning to.
+pub fn op_impl(f: &Func) -> Option<OpImpl> {
+    if f.public.is_some() || f.quals != Quals::default() {
+        return None;
+    }
+    let receiver = f.receiver.as_ref()?;
+    let param = match &f.params[..] {
+        [] => None,
+        [p] => Some(&p.ty),
+        _ => return None,
+    };
+    let by_value = matches!(receiver, Receiver::Own | Receiver::OwnMut);
+    let for_ref = matches!(receiver, Receiver::Ref);
+    let op = |path: String, method: &str, for_ref: bool, output: Option<Type>, receiver: Receiver| OpImpl {
+        path,
+        arg: param.cloned(),
+        method: method.to_string(),
+        for_ref,
+        output,
+        receiver,
+    };
+    // `own self` implements the operator for the type and `self` for a
+    // reference to it, which the method takes by value.
+    let taken = if for_ref { Receiver::Own } else { receiver.clone() };
+    let name = f.name.as_str();
+    if let Some((_, tr, m)) = OPERATORS.iter().find(|(s, ..)| *s == name)
+        && param.is_some()
+        && (by_value || for_ref)
+    {
+        return Some(op(format!("core::ops::{tr}"), m, for_ref, Some(f.ret.clone()?), taken));
+    }
+    if let Some((_, tr, m)) = OPERATORS.iter().find(|(s, ..)| format!("{s}=") == name) {
+        if param.is_none() || !matches!(receiver, Receiver::RefMut) || f.ret.is_some() {
+            return None;
+        }
+        return Some(op(format!("core::ops::{tr}Assign"), &format!("{m}_assign"), false, None, Receiver::RefMut));
+    }
+    if let Some((tr, m)) = match name {
+        "-" => Some(("Neg", "neg")),
+        "not" => Some(("Not", "not")),
+        _ => None,
+    } && param.is_none()
+        && (by_value || for_ref)
+    {
+        let mut o = op(format!("core::ops::{tr}"), m, for_ref, Some(f.ret.clone()?), taken);
+        o.arg = None;
+        return Some(o);
+    }
+    match name {
+        // `self` returns `&R` and is `Index`, `mut self` returns `&mut R`
+        // and is `IndexMut`; the `Output` is `R`.
+        "[]" if param.is_some() => match (receiver, &f.ret) {
+            (Receiver::Ref, Some(Type::Ref { mutable: false, inner, .. })) => {
+                Some(op("core::ops::Index".into(), "index", false, Some((**inner).clone()), Receiver::Ref))
+            }
+            (Receiver::RefMut, Some(Type::Ref { mutable: true, .. })) => {
+                Some(op("core::ops::IndexMut".into(), "index_mut", false, None, Receiver::RefMut))
+            }
+            _ => None,
+        },
+        "==" if matches!(receiver, Receiver::Ref) && matches!(&f.ret, Some(Type::Name(b)) if b == "bool") => {
+            let Some(Type::Ref { mutable: false, inner, .. }) = param else { return None };
+            let mut o = op("core::cmp::PartialEq".into(), "eq", false, None, Receiver::Ref);
+            o.arg = Some((**inner).clone());
+            Some(o)
+        }
+        _ => None,
+    }
+}
+
+/// The type a definition makes, with its own parameters as arguments:
+/// `Data0[a, T, N]`.
+pub fn own_type(name: &str, generics: &[GenericParam]) -> Type {
+    if generics.is_empty() {
+        return Type::Name(name.to_string());
+    }
+    let args = generics
+        .iter()
+        .map(|g| match g {
+            GenericParam::Lifetime(n, _) => GenericArg::Lifetime(Lifetime::Named(n.clone())),
+            GenericParam::Type(n, ..) => GenericArg::Type(Type::Name(n.clone())),
+            GenericParam::Const(n, ..) => GenericArg::Const(n.clone()),
+        })
+        .collect();
+    Type::Generic(vec![name.to_string()], args)
 }
 
 /// Whether an attribute before the expression's Rust belongs to all of it.

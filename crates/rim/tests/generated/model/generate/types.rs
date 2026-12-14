@@ -29,6 +29,31 @@ pub(super) const ITEM: Place = Place { sig: true, impls: false, ret: false, anon
 /// A signature, outside the places where `impl` may stand.
 pub(super) const SIG: Place = Place { sig: true, impls: false, ret: false, anon: true };
 
+/// Whether the arguments of a type have an anonymous lifetime.
+fn has_anon(t: &Type) -> bool {
+    matches!(t, Type::Generic(_, args) if args.iter().any(|a| matches!(a, GenericArg::Lifetime(Lifetime::Anon { .. }))))
+}
+
+/// A type's anonymous lifetimes as they are written in a signature, where
+/// `_` may be one, or elsewhere, where `_` is a type to infer and only
+/// `'_` is the lifetime (spec 4).
+fn anon_where(t: Type, sig: bool) -> Type {
+    match t {
+        Type::Generic(segs, args) => Type::Generic(
+            segs,
+            args.into_iter()
+                .map(|a| match a {
+                    GenericArg::Lifetime(Lifetime::Anon { underscore }) => {
+                        GenericArg::Lifetime(Lifetime::Anon { underscore: underscore && sig })
+                    }
+                    a => a,
+                })
+                .collect(),
+        ),
+        t => t,
+    }
+}
+
 /// Inside a function type or a bound, where `impl` cannot stand.
 fn inner(place: Place) -> Place {
     Place { impls: false, ret: false, ..place }
@@ -105,7 +130,13 @@ impl Gen {
             return Type::Infer;
         }
         if self.self_ty.is_some() && self.r.one_in(8) {
-            return Type::Name("Self".into());
+            // Where `Self` would mean a reference, the type as written
+            // (spec 6), where its anonymous lifetimes may stand.
+            match &self.own_ty {
+                Some(t) if self.not_self && (place.anon || !has_anon(t)) => return anon_where(t.clone(), place.sig),
+                _ if self.not_self => {}
+                _ => return Type::Name("Self".into()),
+            }
         }
         if let Some(t) = self.assoc_ty() {
             return t;
@@ -283,6 +314,11 @@ impl Gen {
     pub(super) fn named_lifetime(&mut self) -> Lifetime {
         let names = self.lifetimes.clone();
         Lifetime::Named(self.r.pick(&names).clone())
+    }
+
+    /// Now and then one of the lifetimes declared around, for a reference.
+    pub(super) fn maybe_named_lifetime(&mut self) -> Option<Lifetime> {
+        (!self.lifetimes.is_empty() && self.r.one_in(4)).then(|| self.named_lifetime())
     }
 
     /// A name for a new lifetime, not one already in scope.

@@ -257,6 +257,54 @@ fn without_default(g: &GenericParam) -> GenericParam {
     }
 }
 
+/// The parameters of an impl that takes those of a function after those
+/// around it, as a nested `impl` does: lifetimes first, without defaults.
+fn joined_params(outer: &[GenericParam], inner: &[GenericParam]) -> Vec<GenericParam> {
+    let lifetime = |g: &&GenericParam| matches!(g, GenericParam::Lifetime(..));
+    let all = || outer.iter().chain(inner);
+    all().filter(lifetime).chain(all().filter(|g| !lifetime(g))).map(without_default).collect()
+}
+
+fn is_cfg(a: &Attr) -> bool {
+    a.rust.starts_with("#[cfg(")
+}
+
+fn is_doc(a: &Attr) -> bool {
+    a.rust.starts_with("///")
+}
+
+/// Whether an attribute of a function of an extension trait is the trait's:
+/// its doc comments and `@doc` attributes, `@deprecated` and `@must_use`.
+/// A `cfg` is both halves'; the others are the impl's (spec 6).
+fn of_trait(a: &Attr) -> bool {
+    is_doc(a) || ["#[doc", "#[deprecated", "#[must_use"].iter().any(|p| a.rust.starts_with(p))
+}
+
+/// A function of an extension trait as the trait declares it, without a
+/// body, or as the impl has it (spec 6). The declaration takes no pattern:
+/// a name without its `mut`, `own mut self` as `self`, and `_` for others.
+fn extension_half(f: &Func, declared: bool) -> Func {
+    let attrs = f.attrs.iter().filter(|a| is_cfg(a) || of_trait(a) == declared).copied().collect();
+    if !declared {
+        return Func { attrs, ..f.clone() };
+    }
+    let receiver = f.receiver.clone().map(|r| if matches!(r, Receiver::OwnMut) { Receiver::Own } else { r });
+    let params = f
+        .params
+        .iter()
+        .map(|p| {
+            let pat = match &p.pat {
+                Pat::Bind { name, by_ref: false, sub: None, .. } => {
+                    Pat::Bind { name: name.clone(), by_ref: false, mutable: false, sub: None }
+                }
+                _ => Pat::Wild,
+            };
+            Param { pat, ..p.clone() }
+        })
+        .collect();
+    Func { attrs, receiver, params, body: Body::Decl, ..f.clone() }
+}
+
 /// An expression that ends in a block of its own, as a statement.
 fn block_like(e: &Expr) -> bool {
     matches!(
@@ -507,6 +555,8 @@ impl Printer {
         for m in ms {
             match m {
                 Member::Fn(f) => self.func(f),
+                // An impl of its own, which `op_impl` writes.
+                Member::Op(_) => continue,
                 Member::Const { public, name, ty, value } => {
                     self.public(*public);
                     self.w(&format!("const {name}: "));
@@ -535,9 +585,10 @@ impl Printer {
         self.w("}\n");
     }
 
-    /// The type, then one inherent impl for the functions and constants of
-    /// its body and one impl per nested `impl`, each with the parameters of
-    /// the type without their defaults and its `where` clause, and its
+    /// The type, then the impls of its operator functions in the order
+    /// written, one inherent impl for the other functions and constants of
+    /// its body, and one impl per nested `impl`, each with the parameters
+    /// of the type without their defaults and its `where` clause, and its
     /// `cfg` (spec 6).
     fn type_def(&mut self, t: &TypeDef) {
         self.attrs(&t.docs);
@@ -614,7 +665,13 @@ impl Printer {
                 .collect();
             me = format!("{me}<{}>", args.join(", "));
         }
-        if !t.members.is_empty() {
+        let me_ty = own_type(&t.name, &t.generics);
+        for m in &t.members {
+            if let Member::Op(f) = m {
+                self.op_impl(t.cfg, &[], &t.generics, &t.preds, &me_ty, f);
+            }
+        }
+        if t.members.iter().any(|m| !matches!(m, Member::Op(_))) {
             if let Some(c) = t.cfg {
                 self.attr(c);
             }
@@ -659,24 +716,125 @@ impl Printer {
             self.bounds(&t.supers);
         }
         self.preds(&t.preds);
-        self.members(&t.members);
-    }
-
-    fn impl_def(&mut self, i: &ImplDef) {
-        self.attrs(&i.attrs);
-        if i.is_unsafe {
+        let Some(ty) = &t.for_ty else {
+            self.members(&t.members);
+            return;
+        };
+        // An extension trait (spec 6): the trait declares the functions,
+        // and its impl for the type, right after it, has their bodies.
+        let declared: Vec<Member> = t
+            .members
+            .iter()
+            .map(|m| match m {
+                Member::Fn(f) => Member::Fn(extension_half(f, true)),
+                _ => panic!("an extension trait with more than functions: {m:?}"),
+            })
+            .collect();
+        self.members(&declared);
+        let cfgs: Vec<Attr> = t.attrs.iter().filter(|a| is_cfg(a)).copied().collect();
+        self.attrs(&cfgs);
+        if t.is_unsafe {
             self.w("unsafe ");
         }
         self.w("impl");
-        self.generics(&i.generics);
+        self.generics(&t.generics.iter().map(without_default).collect::<Vec<_>>());
         self.w(" ");
-        if let Some(tr) = &i.trait_ref {
-            self.trait_ref(tr);
-            self.w(" for ");
+        self.ty(&own_type(&t.name, &t.generics));
+        self.w(" for ");
+        self.ty(ty);
+        self.preds(&t.preds);
+        let bodies: Vec<Member> = t
+            .members
+            .iter()
+            .map(|m| match m {
+                Member::Fn(f) => Member::Fn(extension_half(f, false)),
+                _ => unreachable!("checked above"),
+            })
+            .collect();
+        self.members(&bodies);
+    }
+
+    /// The impl, then one per operator function, each with the block's
+    /// attributes; its doc comments go on the first impl written (spec 6).
+    fn impl_def(&mut self, i: &ImplDef) {
+        let ops: Vec<&Func> = i
+            .members
+            .iter()
+            .filter_map(|m| match m {
+                Member::Op(f) => Some(f),
+                _ => None,
+            })
+            .collect();
+        let inherent = ops.is_empty() || i.members.iter().any(|m| !matches!(m, Member::Op(_)));
+        if inherent {
+            self.attrs(&i.attrs);
+            if i.is_unsafe {
+                self.w("unsafe ");
+            }
+            self.w("impl");
+            self.generics(&i.generics);
+            self.w(" ");
+            if let Some(tr) = &i.trait_ref {
+                self.trait_ref(tr);
+                self.w(" for ");
+            }
+            self.ty(&i.self_ty);
+            self.preds(&i.preds);
+            self.members(&i.members);
         }
-        self.ty(&i.self_ty);
-        self.preds(&i.preds);
-        self.members(&i.members);
+        for (n, f) in ops.into_iter().enumerate() {
+            let docs = n == 0 && !inherent;
+            let attrs: Vec<Attr> = i.attrs.iter().filter(|a| docs || !is_doc(a)).cloned().collect();
+            self.op_impl(None, &attrs, &i.generics, &i.preds, &i.self_ty, f);
+        }
+    }
+
+    /// The impl an operator function is (spec 6): the attributes of the
+    /// type or the block around it, then the function's `cfg`; the
+    /// parameters and `where` clauses of both. Its other attributes and
+    /// its doc comments stay on the method.
+    fn op_impl(&mut self, cfg: Option<&str>, attrs: &[Attr], generics: &[GenericParam], preds: &[Pred], me: &Type, f: &Func) {
+        let Some(op) = op_impl(f) else { panic!("an operator function the table does not allow: {f:?}") };
+        if let Some(c) = cfg {
+            self.attr(c);
+        }
+        self.attrs(attrs);
+        let (cfgs, rest): (Vec<Attr>, Vec<Attr>) = f.attrs.iter().cloned().partition(is_cfg);
+        self.attrs(&cfgs);
+        self.w("impl");
+        self.generics(&joined_params(generics, &f.generics));
+        self.w(&format!(" {}", op.path));
+        if let Some(t) = &op.arg {
+            self.w("<");
+            self.ty(t);
+            self.w(">");
+        }
+        self.w(" for ");
+        if op.for_ref {
+            self.w("&");
+        }
+        self.ty(me);
+        self.preds(&[preds, &f.preds].concat());
+        self.w(" { ");
+        if let Some(t) = &op.output {
+            self.w("type Output = ");
+            self.ty(t);
+            self.w("; ");
+        }
+        let method = Func {
+            attrs: rest,
+            name: op.method.clone(),
+            public: None,
+            quals: Quals::default(),
+            generics: Vec::new(),
+            receiver: Some(op.receiver),
+            params: f.params.clone(),
+            ret: f.ret.clone(),
+            preds: Vec::new(),
+            body: f.body.clone(),
+        };
+        self.func(&method);
+        self.w(" }\n");
     }
 
     fn self_param(&mut self, r: &Receiver) {

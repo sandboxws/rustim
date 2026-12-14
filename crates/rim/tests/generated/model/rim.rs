@@ -690,11 +690,21 @@ impl Printer {
     /// A function whose first line is at `indent`, where the caller has
     /// put the cursor.
     fn func(&mut self, f: &Func, indent: usize) {
+        self.func_named(f, indent, false);
+    }
+
+    /// A function; one named by an operator when `op` says so, whose name
+    /// is the operator as it is, `not` too (spec 6).
+    fn func_named(&mut self, f: &Func, indent: usize, op: bool) {
         self.attrs(&f.attrs, indent);
         self.public(f.public);
         self.quals(&f.quals);
         self.w("fn ");
-        self.name(&f.name);
+        if op {
+            self.w(&f.name);
+        } else {
+            self.name(&f.name);
+        }
         self.generics(&f.generics);
         self.w("(");
         if let Some(r) = &f.receiver {
@@ -746,6 +756,7 @@ impl Printer {
         self.indent(indent);
         match m {
             Member::Fn(f) => self.func(f, indent),
+            Member::Op(f) => self.func_named(f, indent, true),
             Member::Const { public, name, ty, value } => {
                 self.public(*public);
                 self.w(&format!("const {name}: "));
@@ -911,6 +922,10 @@ impl Printer {
         if !t.supers.is_empty() {
             self.w(": ");
             self.bounds(&t.supers);
+        }
+        if let Some(ty) = &t.for_ty {
+            self.w(" for ");
+            self.ty(ty, TyCtx::Top);
         }
         self.preds(&t.preds);
         self.w("\n");

@@ -475,7 +475,7 @@ fn member_probes<'a>(
     let mut types = Vec::new();
     for m in members {
         match m {
-            Member::Fn(f) => out.push(Probe::of_fn(f, generics, preds)),
+            Member::Fn(f) | Member::Op(f) => out.push(Probe::of_fn(f, generics, preds)),
             Member::Const { ty, .. } => types.push(ty),
             Member::Type { value: Some(t), .. } => types.push(t),
             Member::Type { value: None, .. } => {}
@@ -526,7 +526,12 @@ fn item_probes<'a>(items: &'a [model::ast::Item], out: &mut Vec<Probe<'a>>) {
                     member_probes(out, &merged(&t.generics, &imp.generics), &preds, &imp.members);
                 }
             }
-            Item::Trait(tr) => member_probes(out, &merged(&tr.generics, &[]), &tr.preds, &tr.members),
+            Item::Trait(tr) => {
+                member_probes(out, &merged(&tr.generics, &[]), &tr.preds, &tr.members);
+                if let Some(t) = &tr.for_ty {
+                    out.push(Probe::new(merged(&tr.generics, &[]), tr.preds.clone(), vec![t]));
+                }
+            }
             Item::Impl(imp) => {
                 out.push(Probe::new(imp.generics.clone(), imp.preds.clone(), vec![&imp.self_ty]));
                 member_probes(out, &imp.generics, &imp.preds, &imp.members);

@@ -370,11 +370,17 @@ impl Edit {
         if t.public.is_some() || t.is_unsafe {
             options.push(TraitDef { public: None, is_unsafe: false, ..t.clone() });
         }
+        if t.for_ty.is_some() {
+            options.push(TraitDef { for_ty: None, ..t.clone() });
+        }
         if let Some(c) = self.pick(options) {
             *t = c;
             return;
         }
         self.params(&mut t.generics, &mut t.preds);
+        if let Some(ty) = &mut t.for_ty {
+            self.ty(ty);
+        }
         for m in &mut t.members {
             self.member(m);
         }
@@ -411,6 +417,7 @@ impl Edit {
     fn member(&mut self, m: &mut Member) {
         match m {
             Member::Fn(f) => self.func(f),
+            Member::Op(f) => self.func_in(f, true),
             Member::Const { ty, value, .. } => {
                 self.ty(ty);
                 if let Some(e) = value {
@@ -446,6 +453,13 @@ impl Edit {
     }
 
     fn func(&mut self, f: &mut Func) {
+        self.func_in(f, false);
+    }
+
+    /// A function; an operator function when `op` says so, whose receiver,
+    /// parameters and result the table of spec 6 fixes: changing its
+    /// receiver could put `Self` where it would mean a reference.
+    fn func_in(&mut self, f: &mut Func, op: bool) {
         let mut options = Vec::new();
         for i in 0..f.generics.len() {
             let mut g = f.clone();
@@ -483,6 +497,10 @@ impl Edit {
             Some(Receiver::Ref) => options.push(Func { receiver: None, ..f.clone() }),
             Some(_) => options.push(Func { receiver: Some(Receiver::Ref), ..f.clone() }),
             None => {}
+        }
+        if op {
+            options.retain(|g| g.params.len() == f.params.len() && g.ret.is_some() == f.ret.is_some() && g.receiver.is_some());
+            options.retain(|g| std::mem::discriminant(g.receiver.as_ref().unwrap()) == std::mem::discriminant(f.receiver.as_ref().unwrap()));
         }
         if let Some(g) = self.pick(options) {
             *f = g;
@@ -1573,6 +1591,13 @@ impl Validator {
             Item::Trait(t) => {
                 v.params(&t.generics, &t.preds);
                 v.bounds(&t.supers);
+                if let Some(ty) = &t.for_ty {
+                    v.ty(ty);
+                    // Functions with bodies alone (spec 6, RIM0012).
+                    if !t.members.iter().all(|m| matches!(m, Member::Fn(f) if !matches!(f.body, Body::Decl))) {
+                        v.ok = false;
+                    }
+                }
                 t.members.iter().for_each(|m| v.member(m));
             }
             Item::Impl(i) => {
@@ -1874,6 +1899,12 @@ impl Validator {
     fn member(&mut self, m: &Member) {
         match m {
             Member::Fn(f) => self.func(f),
+            Member::Op(f) => {
+                if op_impl(f).is_none() {
+                    self.ok = false;
+                }
+                self.func(f);
+            }
             Member::Const { ty, value, .. } => {
                 self.ty(ty);
                 if let Some(e) = value {

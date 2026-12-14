@@ -253,6 +253,7 @@ impl Gen {
             _ => true,
         };
         if body {
+            self.own_ty = Some(own_type(&def.name, &def.generics));
             for _ in 0..self.r.weighted(&[3, 4, 3, 1]) {
                 self.self_ty = Some(SelfTy::Def(Box::new(def.clone())));
                 let m = self.member(true);
@@ -265,6 +266,7 @@ impl Gen {
             }
         }
         self.self_ty = None;
+        self.own_ty = None;
         self.clear_generics();
         def
     }
@@ -272,6 +274,9 @@ impl Gen {
     /// A constant or a function of a type body or of an impl. Those of an
     /// inherent impl may be public and have qualifiers.
     fn member(&mut self, inherent: bool) -> Member {
+        if inherent && self.r.one_in(6) {
+            return self.op_member();
+        }
         let public = if inherent { self.visibility() } else { None };
         if self.r.one_in(4) {
             return self.const_member(public, true);
@@ -280,6 +285,41 @@ impl Gen {
         let method = !self.r.one_in(4);
         let name = self.fn_name();
         Member::Fn(self.function(name, public, quals, method, true))
+    }
+
+    /// A function named by an operator (spec 6): never public, without
+    /// qualifiers, its receiver chosen first, since in an operator
+    /// implemented for a reference the code names the type, not `Self`.
+    fn op_member(&mut self) -> Member {
+        let symbol = OPERATORS[self.r.below(OPERATORS.len())].0;
+        let op = match self.r.weighted(&[6, 3, 2, 2, 2]) {
+            0 => Op::Binary(symbol),
+            1 => Op::Assign(symbol),
+            2 => Op::Unary(if self.r.one_in(2) { "-" } else { "not" }),
+            3 => Op::Index,
+            _ => Op::Eq,
+        };
+        let receiver = match op {
+            Op::Binary(_) | Op::Unary(_) => match self.r.weighted(&[3, 1, 3]) {
+                0 => Receiver::Own,
+                1 => Receiver::OwnMut,
+                _ => Receiver::Ref,
+            },
+            Op::Assign(_) => Receiver::RefMut,
+            Op::Index if self.r.one_in(3) => Receiver::RefMut,
+            Op::Index | Op::Eq => Receiver::Ref,
+        };
+        let name = match op {
+            Op::Binary(s) | Op::Unary(s) => s.to_string(),
+            Op::Assign(s) => format!("{s}="),
+            Op::Index => "[]".into(),
+            Op::Eq => "==".into(),
+        };
+        let for_ref = matches!((op, &receiver), (Op::Binary(_) | Op::Unary(_), Receiver::Ref));
+        let outer = std::mem::replace(&mut self.not_self, for_ref);
+        let f = self.function_of(name, None, Quals::default(), Sig::Op(op, receiver), true);
+        self.not_self = outer;
+        Member::Op(f)
     }
 
     fn const_member(&mut self, public: Option<&'static str>, value: bool) -> Member {
@@ -466,6 +506,23 @@ impl Gen {
             let l = self.named_lifetime();
             supers.push(Bound::Lifetime(l));
         }
+        // An extension trait (spec 6): for a type, with functions that have
+        // bodies alone.
+        if self.r.one_in(3) {
+            let for_ty = self.ty_in(1, ITEM);
+            self.self_ty = Some(SelfTy::Trait(Vec::new()));
+            let mut members = Vec::new();
+            for _ in 0..self.r.weighted(&[3, 2, 1]) + 1 {
+                let quals = Quals { is_unsafe: self.r.one_in(8), is_async: self.r.one_in(10), ..Quals::default() };
+                let name = self.fn_name();
+                let method = !self.r.one_in(4);
+                members.push(Member::Fn(self.function(name, None, quals, method, true)));
+            }
+            self.self_ty = None;
+            self.clear_generics();
+            let attrs = self.attrs(Place::Item);
+            return TraitDef { attrs, public, is_unsafe, name, generics, supers, preds, members, for_ty: Some(for_ty) };
+        }
         let mut assoc: Vec<&str> = ASSOC_TYPES.to_vec();
         let mut members = Vec::new();
         let mut types = Vec::new();
@@ -497,7 +554,7 @@ impl Gen {
         self.self_ty = None;
         self.clear_generics();
         let attrs = self.attrs(Place::Item);
-        TraitDef { attrs, public, is_unsafe, name, generics, supers, preds, members }
+        TraitDef { attrs, public, is_unsafe, name, generics, supers, preds, members, for_ty: None }
     }
 
     /// An impl at the top of the file, of a type the file defines: its own
@@ -545,6 +602,7 @@ impl Gen {
         let preds = if all_declared && self.r.one_in(2) { def.preds.clone() } else { Vec::new() };
         let self_ty = if args.is_empty() { named(&def.name) } else { Type::Generic(vec![def.name.clone()], args) };
         self.self_ty = Some(SelfTy::Def(Box::new(def)));
+        self.own_ty = Some(self_ty.clone());
         let (is_unsafe, trait_ref, members) = if self.r.one_in(2) {
             let (u, t, m) = self.implemented();
             (u, Some(t), m)
@@ -553,6 +611,7 @@ impl Gen {
             (false, None, members)
         };
         self.self_ty = None;
+        self.own_ty = None;
         self.clear_generics();
         let attrs = self.attrs(Place::Item);
         ImplDef { attrs, is_unsafe, generics, trait_ref, self_ty, preds, members }
@@ -569,7 +628,9 @@ impl Gen {
         if let Some(d) = own
             && (self.types.is_empty() || self.r.one_in(2))
         {
-            return Some(("Self".into(), d));
+            // Where `Self` would mean a reference, the type's name (spec 6).
+            let head = if self.not_self { d.name.clone() } else { "Self".into() };
+            return Some((head, d));
         }
         if self.types.is_empty() {
             return None;
