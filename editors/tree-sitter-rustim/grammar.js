@@ -35,6 +35,8 @@ const PREC = {
   field: 17,
 };
 
+const IDENTIFIER = /(r#)?[_\p{XID_Start}][_\p{XID_Continue}]*/;
+
 const commaSep = rule => optional(commaSep1(rule));
 const commaSep1 = rule => seq(rule, repeat(seq(',', rule)), optional(','));
 
@@ -57,36 +59,43 @@ module.exports = grammar({
     $._union_kw,
     $._safe_kw,
     $._block_end,
-    $._pointer_star,
+    $._matches_kw,
+    $._range_end_mark,
+    $._raw_kw,
     $.block_comment,
+    $._layout_done,
     $._error_sentinel,
   ],
 
-  extras: $ => [/\s/, $.line_comment, $.block_comment],
+  extras: $ => [/\s/, $.line_comment, $.block_comment, $._layout_done],
 
   word: $ => $.identifier,
+
+  // `fetch.await`: the `.` after a path may start `.await`.
+  inline: $ => [$._pipe_target],
 
   conflicts: $ => [
     [$._expression, $.struct_expression, $.break_expression],
     [$._expression, $.struct_expression],
-    [$._type_no_bounds, $.lifetime_name, $.tuple_struct_pattern],
-    [$.lifetime_name, $._expression],
-    [$._type_no_bounds, $.lifetime_name, $.pattern_path],
-    [$._type_no_bounds, $.lifetime_name],
+    [$._bound_type, $.lifetime_name, $.tuple_struct_pattern],
+    [$._name, $._expression],
+    [$._expression, $.break_expression, $._break_label],
+    [$._bound_type, $.lifetime_name, $.pattern_path],
+    [$._bound_type, $.lifetime_name],
     [$.function_modifiers, $.foreign_mod_item],
     [$.range_expression],
     [$.return_expression],
     [$.break_expression],
-    [$._type_no_bounds, $._pattern, $.binding_pattern],
+    [$._bound_type, $._pattern, $.binding_pattern],
     [$.tuple_type, $.tuple_pattern],
     [$.inferred_type, $._pattern],
-    [$._type_no_bounds, $._pattern],
+    [$._bound_type, $._pattern],
     [$.closure_expression],
-    [$._type_no_bounds, $.type_binding],
+    [$._bound_type, $.type_binding],
     [$._pattern, $.binding_pattern],
-    [$._type_no_bounds, $.macro_pattern],
-    [$._type_no_bounds, $.tuple_struct_pattern],
-    [$._type_no_bounds, $.pattern_path],
+    [$._bound_type, $.macro_pattern],
+    [$._bound_type, $.tuple_struct_pattern],
+    [$._bound_type, $.pattern_path],
     [$.const_item, $._label],
     [$._expression, $._label, $.break_expression],
     // `(name: loop ...)` is a labelled loop, `(x: u8) => x` a parameter.
@@ -106,7 +115,7 @@ module.exports = grammar({
 
     line_comment: _ => token(seq('//', /[^\n]*/)),
 
-    identifier: _ => /(r#)?[_\p{XID_Start}][_\p{XID_Continue}]*/,
+    identifier: _ => IDENTIFIER,
 
     // ---- Attributes ----------------------------------------------------------
 
@@ -118,7 +127,17 @@ module.exports = grammar({
         seq('=', field('value', $._expression)),
       )),
     ),
-    attribute_path: $ => prec.right(seq(optional('::'), $.identifier, repeat(seq(choice('.', '::'), $.identifier)))),
+    // No space inside: `@rustfmt.skip ::std.f64.consts.PI` is the path
+    // `rustfmt.skip` and then a value.
+    attribute_path: $ => prec.right(seq(
+      optional('::'),
+      $.identifier,
+      repeat(seq(
+        // Before a `.` that starts the next argument: `f(@a.b .x)`.
+        choice(token.immediate(prec(1, '.')), token.immediate(prec(1, '::'))),
+        alias(token.immediate(IDENTIFIER), $.identifier),
+      )),
+    )),
 
     _immediate_paren_tree: $ => seq(token.immediate('('), repeat($._token), ')'),
     token_tree: $ => choice(
@@ -213,7 +232,8 @@ module.exports = grammar({
     where_predicate: $ => seq(field('left', $._type), ':', field('bounds', $.bounds)),
 
     bounds: $ => prec.right(seq($._bound, repeat(seq('+', $._bound)))),
-    _bound: $ => choice($._type_no_bounds, $.maybe_bound, $.use_bound),
+    // `?` after a bound is the whole type's: `&dyn A + B?` is optional.
+    _bound: $ => choice($._bound_type, $.maybe_bound, $.use_bound),
     maybe_bound: $ => seq('?', $._type_no_bounds),
     use_bound: $ => seq('use', token.immediate('['), commaSep($._type_argument), ']'),
 
@@ -388,13 +408,13 @@ module.exports = grammar({
     // ---- Types ---------------------------------------------------------------
 
     _type: $ => choice($._type_no_bounds, $.result_type, $.dyn_type, $.impl_type),
-    _type_no_bounds: $ => choice(
+    _type_no_bounds: $ => choice($._bound_type, $.optional_type),
+    _bound_type: $ => choice(
       $.identifier,
       $.self_type,
       $.scoped_type,
       $.generic_type,
       $.function_trait_type,
-      $.optional_type,
       $.reference_type,
       $.pointer_type,
       $.array_type,
@@ -413,11 +433,12 @@ module.exports = grammar({
     lifetime: _ => choice("'_", 'static'),
 
     scoped_type: $ => prec(PREC.field, seq(
-      optional(field('path', choice($._type_no_bounds, $.crate, $.super, $.self))),
+      optional(field('path', choice($._bound_type, $.crate, $.super, $.self))),
       choice('.', '::'),
       field('name', $.identifier),
     )),
-    generic_type: $ => prec(PREC.call, seq(field('type', $._type_no_bounds), field('arguments', $.type_arguments))),
+    // Nothing goes on after a `?`: `T?.Item` and `Vec?[u8]` are no types.
+    generic_type: $ => prec(PREC.call, seq(field('type', $._bound_type), field('arguments', $.type_arguments))),
     type_arguments: $ => seq(token.immediate('['), commaSep1($._type_argument), ']'),
     _type_argument: $ => choice($._type, $.type_binding, $._literal, $.negative_literal, $.const_argument),
     const_argument: $ => seq('{', $._expression, '}'),
@@ -426,20 +447,23 @@ module.exports = grammar({
       optional($.type_arguments),
       choice(seq('=', field('type', choice($._type, $._literal))), seq(':', field('bounds', $.bounds))),
     ),
-    // `Fn(A) -> B`.
+    // `Fn(A) -> B`. A `?` at the end is the return type's: `Fn(A) -> B?`.
     function_trait_type: $ => prec.right(PREC.call, seq(
-      field('trait', $._type_no_bounds),
+      field('trait', $._bound_type),
       seq(token.immediate('('), commaSep($._type), ')'),
-      optional(seq('->', field('return_type', $._type_no_bounds))),
+      optional($._trait_return),
     )),
-    // `&T?` is an optional reference.
-    optional_type: $ => prec(PREC.cast, seq($._type_no_bounds, '?')),
+    _trait_return: $ => prec.right(seq('->', field('return_type', $._type_no_bounds))),
+    // `?` applies to everything on its left: `&T?` is an optional reference,
+    // and `&dyn A + B?` an optional reference to `dyn A + B`.
+    optional_type: $ => prec(PREC.cast, seq(choice($._type_no_bounds, $.dyn_type, $.impl_type), '?')),
     result_type: $ => prec.left(seq(field('ok', $._type), '!', field('error', $._type))),
     // `&T`, `&mut T`, `&a T`, `&a mut T`.
     reference_type: $ => prec.right(PREC.unary, choice(
       seq(
         '&',
-        optional(field('lifetime', choice($.lifetime, $.lifetime_name, alias('_', $.lifetime)))),
+        // `&_ ! E` is a reference to an inferred type: `'_` keeps its `'`.
+        optional(field('lifetime', choice($.lifetime, $.lifetime_name))),
         optional('mut'),
         field('type', choice($._type_no_bounds, $.dyn_type, $.impl_type)),
       ),
@@ -450,16 +474,32 @@ module.exports = grammar({
       ),
     )),
     lifetime_name: $ => $.identifier,
-    // The scanner tells this `*` from a dereference by the word after it.
     pointer_type: $ => prec.right(PREC.unary, seq(
-      alias($._pointer_star, '*'),
+      '*',
       choice('const', 'mut'),
-      field('type', choice($._type_no_bounds, $.dyn_type)),
+      field('type', choice($._type_no_bounds, $.dyn_type, $.impl_type)),
+    )),
+    // Where a type and a value may both stand, `*const x` is the value, as
+    // `&x` is: `[*const 1]` dereferences a `const` block.
+    _pointer_type_only: $ => prec.right(PREC.unary, choice(
+      seq('*', 'mut', field('type', choice($._type_no_bounds, $.dyn_type, $.impl_type))),
+      seq('*', 'const', field('type', choice(
+        $.dyn_type,
+        $.impl_type,
+        $.function_type,
+        $.never_type,
+        $.higher_ranked_type,
+        alias($._reference_type_only, $.reference_type),
+        alias($._pointer_type_only, $.pointer_type),
+      ))),
     )),
     array_type: $ => seq('[', field('element', $._type), optional(seq(';', field('length', $._expression))), ']'),
     tuple_type: $ => seq('(', commaSep($._type), ')'),
+    // Rust's qualifiers of a function pointer: a `repeat` of them would
+    // take the `const` of `(const const 1)`.
     function_type: $ => prec.right(seq(
-      optional($.function_modifiers),
+      optional('unsafe'),
+      optional($.extern_modifier),
       'fn',
       seq(token.immediate('('), commaSep(seq(repeat($.attribute), choice($.parameter, $.variadic_parameter, $._type))), ')'),
       optional(seq('->', field('return_type', $._type_no_bounds))),
@@ -480,12 +520,13 @@ module.exports = grammar({
       choice('.', '::'),
       field('name', $.identifier),
     ),
-    macro_type: $ => prec(PREC.field, seq($._type_no_bounds, token.immediate('!'), $.token_tree)),
+    macro_type: $ => prec(PREC.field, seq($._bound_type, token.immediate('!'), $.token_tree)),
 
     // ---- Patterns ---------------------------------------------------------
 
     _pattern: $ => choice(
       $.identifier,
+      $.self_type,
       '_',
       $.rest_pattern,
       $._literal_pattern,
@@ -526,16 +567,20 @@ module.exports = grammar({
       commaSep(seq(repeat($.attribute), choice($.field_pattern, $.rest_pattern))),
       '}',
     ),
-    field_pattern: $ => seq(
-      optional('ref'),
-      optional('mut'),
-      field('name', $.identifier),
-      optional(seq(':', field('pattern', $._pattern))),
+    field_pattern: $ => choice(
+      seq(
+        optional('ref'),
+        optional('mut'),
+        field('name', $.identifier),
+        optional(seq(':', field('pattern', $._pattern))),
+      ),
+      seq(field('name', $.integer_literal), ':', field('pattern', $._pattern)),
     ),
     slice_pattern: $ => seq('[', commaSep($._pattern), ']'),
     reference_pattern: $ => prec.right(seq('&', optional('mut'), $._pattern)),
     binding_pattern: $ => seq(choice(seq('ref', optional('mut')), 'mut'), $.identifier),
-    captured_pattern: $ => prec.right(seq($.identifier, '@', $._pattern)),
+    // `&mut x @ p` is `&mut (x @ p)`, as in Rust.
+    captured_pattern: $ => prec.right(1, seq(choice($.identifier, $.binding_pattern), '@', $._pattern)),
     range_pattern: $ => prec.right(PREC.range, choice(
       seq($._range_bound, '..', optional($._range_bound)),
       seq($._range_bound, '..=', $._range_bound),
@@ -655,7 +700,24 @@ module.exports = grammar({
     )),
     await_expression: $ => prec(PREC.field, seq($._expression, '.', 'await')),
 
-    call_expression: $ => prec(PREC.call, seq(field('function', $._expression), field('arguments', $.arguments))),
+    call_expression: $ => choice(
+      prec(PREC.call, seq(field('function', $._expression), field('arguments', $.arguments))),
+      // `matches(x, Some(n) if n > 1)` is always the macro, and its second
+      // argument is a pattern.
+      prec(PREC.call, seq(
+        field('function', alias($._matches_kw, $.identifier)),
+        field('arguments', alias($._matches_arguments, $.arguments)),
+      )),
+    ),
+    _matches_arguments: $ => seq(
+      token.immediate('('),
+      repeat($.attribute),
+      $._expression,
+      ',',
+      $.guarded_pattern,
+      optional(','),
+      ')',
+    ),
     arguments: $ => seq(
       token.immediate('('),
       optional(choice(
@@ -665,14 +727,17 @@ module.exports = grammar({
       )),
       ')',
     ),
-    _argument: $ => choice($._expression, $.comprehension_body, $.guarded_pattern),
-    // `matches(x, Some(n) if n > 1)`.
-    guarded_pattern: $ => seq($._expression, 'if', $._condition),
+    _argument: $ => choice($._expression, $._pattern_only, $.comprehension_body),
+    // `Some(n) if n > 1` in `matches(x, Some(n) if n > 1)`.
+    guarded_pattern: $ => seq($._pattern, optional(seq('if', $._condition))),
 
     // `f(x) y => ...`: the closure is the last argument.
     trailing_closure_call: $ => prec.right(PREC.closure, seq(
       field('function', choice(
         $.identifier,
+        $.self,
+        $.self_type,
+        $.implicit_field_expression,
         $.field_expression,
         $.scoped_identifier,
         $.call_expression,
@@ -703,9 +768,11 @@ module.exports = grammar({
     // `leak[&static str]()`, `collect[Vec[u8] ! Error]()`.
     _index_element: $ => choice($._expression, $._type_only),
     _type_only: $ => choice(
+      $.never_type,
+      $.higher_ranked_type,
       $.dyn_type,
       $.impl_type,
-      $.pointer_type,
+      alias($._pointer_type_only, $.pointer_type),
       $.function_type,
       $.const_argument,
       alias("'_", $.lifetime),
@@ -714,7 +781,14 @@ module.exports = grammar({
     ),
     _reference_type_only: $ => prec.right(PREC.unary, choice(
       seq('&', field('lifetime', $.lifetime), optional('mut'), field('type', $._type)),
-      seq('&', field('lifetime', $.lifetime_name), optional('mut'), field('type', $._type)),
+      seq('&', field('lifetime', alias($._name, $.lifetime_name)), optional('mut'), field('type', $._type)),
+      // `&raw mut dyn Iterator`, for a lifetime named `raw`.
+      seq('&', field('lifetime', alias($._raw_kw, $.lifetime_name)), 'mut', field('type', choice(
+        $.dyn_type,
+        $.impl_type,
+        $.function_type,
+        alias($._reference_type_only, $.reference_type),
+      ))),
       seq('&', optional('mut'), field('type', choice(
         $.dyn_type,
         $.impl_type,
@@ -750,27 +824,57 @@ module.exports = grammar({
       optional('ref'),
       optional('mut'),
       field('field', choice($.identifier, $.integer_literal)),
-      optional(seq(':', field('value', $._expression))),
+      optional(seq(':', field('value', choice($._expression, $._pattern_only)))),
     ),
     base_field_initializer: $ => seq('..', optional($._expression)),
 
     unary_expression: $ => prec(PREC.unary, seq(choice('-', '*', '!'), $._expression)),
-    reference_expression: $ => prec(PREC.unary, seq(
-      '&',
-      optional('mut'),
-      field('value', $._expression),
+    reference_expression: $ => prec(PREC.unary, choice(
+      seq('&', optional('mut'), field('value', choice($._expression, alias($._ref_binding, $.binding_pattern)))),
+      seq('&', 'mut', field('value', alias($._mut_binding, $.binding_pattern))),
+      seq('&', field('value', alias($._named_trailing_call, $.trailing_closure_call))),
     )),
+    // Where a type may stand too, `&f _` may be a reference type with the
+    // lifetime `f`: both read the name the same way until `=>` tells them
+    // apart, as in `(&f _ => 1)`. A closure after a bare name starts with
+    // a name, `_` or `move` (spec 7).
+    _name: $ => $.identifier,
+    _named_trailing_call: $ => prec.right(PREC.closure, seq(
+      field('function', $._name),
+      field('closure', alias($._bare_closure, $.closure_expression)),
+    )),
+    _bare_closure: $ => prec.right(PREC.closure, seq(
+      choice(
+        field('parameters', choice($.identifier, alias('_', $.inferred))),
+        seq(
+          'move',
+          field('parameters', choice(
+            $.identifier,
+            alias('_', $.inferred),
+            $.parenthesized_expression,
+            $.tuple_expression,
+            $.unit_expression,
+          )),
+          optional(seq('->', field('return_type', $._type))),
+        ),
+      ),
+      '=>',
+      field('body', choice($._expression, $.block)),
+    )),
+    // `&ref x` and `&mut mut x` in a closure's parameters. `&mut x` is a
+    // reference to `x`.
+    _ref_binding: $ => seq('ref', optional('mut'), $.identifier),
+    _mut_binding: $ => seq('mut', $.identifier),
     // `&raw const x`, `&raw mut x`. `raw` is a name anywhere else.
     raw_reference_expression: $ => prec(PREC.unary, seq(
       '&',
-      alias($.identifier, 'raw'),
+      alias($._raw_kw, 'raw'),
       choice('const', 'mut'),
       field('value', $._expression),
     )),
 
     binary_expression: $ => {
       const table = [
-        [PREC.pipe, '|>'],
         [PREC.or, 'or'],
         [PREC.and, 'and'],
         [PREC.compare, choice('==', '!=', '<', '<=', '>', '>=')],
@@ -783,6 +887,10 @@ module.exports = grammar({
       ];
       return choice(
         prec(PREC.not, seq(field('operator', 'not'), field('right', $._expression))),
+        // The right side of `|>` is a path or a call of one, and may end in
+        // `?` or `.await`: in `if let Some(n) = text |> parse and n > 0` the
+        // pipe ends at `and`.
+        prec.left(PREC.pipe, seq(field('left', $._expression), field('operator', '|>'), field('right', $._pipe_target))),
         ...table.map(([precedence, operator]) => prec.left(precedence, seq(
           field('left', $._expression),
           field('operator', operator),
@@ -795,13 +903,62 @@ module.exports = grammar({
 
     range_expression: $ => choice(
       prec.left(PREC.range, seq($._expression, choice('..', '..='), $._expression)),
+      // `..[1, 2]`, `0..(n)`: brackets right after `..` start its end. The
+      // scanner marks them, for a `..` that ends the range would take them
+      // as an index or a call of it.
+      prec.left(PREC.range, seq($._expression, '..', $._range_end_mark, $._expression)),
       // `1.. if x > 2` in a comprehension: what follows may be a clause.
       prec.dynamic(-1, prec(PREC.range, seq($._expression, '..'))),
       prec.right(PREC.range, seq(choice('..', '..='), $._expression)),
+      prec.right(PREC.range, seq('..', $._range_end_mark, $._expression)),
       prec.dynamic(-1, prec(PREC.range, '..')),
     ),
 
     try_expression: $ => prec(PREC.try, seq($._expression, '?')),
+    // The rules of a pipe's right side are their own, so that the parser
+    // never has to choose between them and an expression's. What comes
+    // after a part of it goes on with it, not with the whole pipe.
+    _pipe_target: $ => choice(
+      $._pipe_path,
+      alias($._pipe_call, $.call_expression),
+      alias($._pipe_trailing, $.trailing_closure_call),
+      alias($._pipe_try, $.try_expression),
+      alias($._pipe_await, $.await_expression),
+    ),
+    _pipe_path: $ => choice(
+      $.identifier,
+      $.self,
+      $.self_type,
+      $.super,
+      $.crate,
+      alias($._pipe_field, $.field_expression),
+      alias($._pipe_scoped, $.scoped_identifier),
+      alias($._pipe_index, $.index_expression),
+      alias($._pipe_generic, $.generic_function),
+    ),
+    _pipe_field: $ => prec(PREC.field, seq(
+      field('value', $._pipe_path),
+      '.',
+      field('field', choice($.identifier, alias(token.immediate(/[0-9]+/), $.integer_literal))),
+    )),
+    _pipe_scoped: $ => prec(PREC.field, choice(
+      seq(field('path', $._pipe_path), '::', field('name', $.identifier)),
+      seq('::', field('name', $.identifier)),
+    )),
+    _pipe_index: $ => prec(PREC.field, seq(
+      field('value', $._pipe_path), token.immediate('['), commaSep1($._index_element), ']',
+    )),
+    _pipe_generic: $ => prec(PREC.field, seq(
+      field('function', $._pipe_path), '::', token.immediate('['), commaSep1($._index_element), ']',
+    )),
+    _pipe_call: $ => prec(PREC.field, seq(field('function', $._pipe_path), field('arguments', $.arguments))),
+    // `x |> retry(3) n => n * 2`: a call with a trailing closure.
+    _pipe_trailing: $ => prec.right(PREC.closure, seq(
+      field('function', choice($._pipe_path, alias($._pipe_call, $.call_expression))),
+      field('closure', $.closure_expression),
+    )),
+    _pipe_try: $ => prec(PREC.field, seq($._pipe_target, '?')),
+    _pipe_await: $ => prec(PREC.field, seq($._pipe_target, '.', 'await')),
 
     assignment_expression: $ => prec.right(PREC.assign, seq(
       field('left', $._expression),
@@ -831,9 +988,12 @@ module.exports = grammar({
       '=>',
       field('body', choice($._expression, $.block)),
     )),
-    _element: $ => choice($._expression, $.typed_parameter, $.binding_pattern, $._type_only),
+    // The parameters of a closure are read as values, and the patterns
+    // that are none go where an element goes: `(Some(ref x), y @ 1..) => x`.
+    _element: $ => choice($._expression, $._pattern_only, $.typed_parameter, $._type_only),
+    _pattern_only: $ => choice($.binding_pattern, $.captured_pattern),
     typed_parameter: $ => seq(
-      field('pattern', choice($._expression, $.binding_pattern)),
+      field('pattern', choice($._expression, $._pattern_only)),
       ':',
       field('type', $._type),
     ),
@@ -860,8 +1020,18 @@ module.exports = grammar({
       'let',
       field('pattern', $._pattern),
       '=',
-      field('value', prec.left(PREC.and, $._expression)),
+      field('value', choice(prec.left(PREC.and, $._expression), alias($._let_range, $.range_expression))),
     ),
+    // `if let r = 0..n and n > 2`: the end of the range ends before `and`,
+    // and a range without one before `if`: `(x for x in xs if let _ = .. if c)`.
+    _let_range: $ => prec.left(PREC.and, choice(
+      seq($._expression, choice('..', '..='), $._expression),
+      seq($._expression, '..', $._range_end_mark, $._expression),
+      seq($._expression, '..'),
+      seq(choice('..', '..='), $._expression),
+      seq('..', $._range_end_mark, $._expression),
+      '..',
+    )),
     let_chain: $ => prec.left(PREC.and, choice(
       seq($.let_chain, 'and', $.let_condition),
       seq($.let_chain, 'and', $._expression),
@@ -915,9 +1085,13 @@ module.exports = grammar({
       prec.dynamic(-1, prec(PREC.flow, 'return')),
     ),
     break_expression: $ => choice(
-      prec.right(PREC.flow, seq('break', optional(field('label', $.identifier)), $._expression)),
+      prec.right(PREC.flow, seq('break', $._expression)),
+      // A label is read as a value is, until what follows tells them
+      // apart: `break outer &mut x`. Where both read, the value is likelier.
+      prec.dynamic(-1, prec.right(PREC.flow, seq('break', field('label', $._break_label), $._expression))),
       prec.dynamic(-1, prec(PREC.flow, seq('break', optional(field('label', $.identifier))))),
     ),
+    _break_label: $ => $.identifier,
     continue_expression: $ => prec.right(PREC.flow, seq('continue', optional($.identifier))),
 
     parenthesized_expression: $ => seq('(', $._element, ')'),
@@ -964,7 +1138,10 @@ module.exports = grammar({
     )),
     macro_list: $ => seq(
       token.immediate('['),
-      optional(choice(elements1($, $._expression), seq($._expression, ';', $._expression))),
+      optional(choice(
+        elements1($, seq(repeat($.attribute), $._expression)),
+        seq($._expression, ';', $._expression),
+      )),
       ']',
     ),
   },

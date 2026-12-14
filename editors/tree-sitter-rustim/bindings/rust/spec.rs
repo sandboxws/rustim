@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Rules of the appendix that group other rules and make no node.
-const GROUPINGS: &[&str] = &[
-    "dot", "line", "statement", "item", "path", "function_modifier", "any_parameter", "bound", "type_line",
+pub(crate) const GROUPINGS: &[&str] = &[
+    "dot", "line", "statement", "item", "path", "function_modifier", "any_parameter", "bound", "bound_type", "type_line",
     "type_member", "use_tree", "type", "type_no_bounds", "type_argument", "pattern", "range_bound", "expression",
     "closure_parameters", "closure_parameter", "pipeline", "range", "operation", "binary_operator", "prefix",
     "postfix", "argument", "index_element", "primary", "literal", "condition", "match_line", "label",
@@ -38,14 +38,14 @@ const NOT_RULES: &[(&str, &str)] = &[
     ("macro_pattern", "read here, where a pattern is not told from an expression; the language has no macros in patterns"),
 ];
 
-struct Rule {
-    name: String,
+pub(crate) struct Rule {
+    pub(crate) name: String,
     /// The names it uses: rules in lowercase, tokens in capitals.
     uses: Vec<String>,
 }
 
 /// The rules in the `ebnf` blocks of the spec.
-fn rules(spec: &str) -> Vec<Rule> {
+pub(crate) fn rules(spec: &str) -> Vec<Rule> {
     let mut text = String::new();
     let mut inside = false;
     for line in spec.lines() {

@@ -32,6 +32,9 @@ pub const FOLDS_QUERY: &str = include_str!("../../queries/folds.scm");
 mod spec;
 
 #[cfg(test)]
+mod generated;
+
+#[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
 

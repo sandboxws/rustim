@@ -54,6 +54,8 @@
 ((type_parameter name: (identifier) @label)
   (#match? @label "^[a-z]"))
 (lifetime_name (identifier) @label)
+; `&raw mut dyn T`, where `raw` is a lifetime, has no name inside.
+(lifetime_name) @label
 (lifetime) @label
 ((bounds (identifier) @label)
   (#match? @label "^[a-z]"))

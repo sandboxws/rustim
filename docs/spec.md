@@ -539,7 +539,9 @@ impl.
 ### Attributes
 
 `@name(...)` is an outer attribute and `@!name(...)` an inner one. The path
-uses dots; the arguments are passed through untouched.
+uses dots and holds no space, and the `(` of the arguments follows it
+directly: `@rustfmt.skip ::std.f64.consts.PI` is the attribute
+`@rustfmt.skip` before a value. The arguments are passed through untouched.
 
 ```
 @!allow(dead_code)
@@ -1579,7 +1581,7 @@ block       = INDENT line { line } DEDENT ;
 statement   = item | let_declaration | expression ;
 
 attribute      = ( "@" | "@!" ) ( attribute_path [ "(" TOKENS ")" | "=" expression ] | "unsafe" "(" TOKENS ")" ) ;
-attribute_path = IDENT { dot IDENT } ;
+attribute_path = [ "::" ] IDENT { "." IDENT } ;
 ```
 
 At the top of a file a statement is an item, except in a single-file
@@ -1621,7 +1623,7 @@ const_parameter = "const" IDENT ":" type [ "=" ( literal | negative_literal | ID
 where_clause    = "where" where_predicate { "," where_predicate } ;
 where_predicate = type ":" bounds ;
 bounds          = bound { "+" bound } ;
-bound           = type_no_bounds | maybe_bound | use_bound ;
+bound           = bound_type | maybe_bound | use_bound ;
 maybe_bound     = "?" type_no_bounds ;
 use_bound       = "use" "[" { type_argument // "," } "]" ;
 
@@ -1679,8 +1681,9 @@ result_type = type "!" type ;
 dyn_type    = "dyn" bounds ;
 impl_type   = "impl" bounds ;
 
-type_no_bounds = IDENT | self_type | scoped_type | generic_type | function_trait_type
-               | optional_type | reference_type | pointer_type | array_type | tuple_type
+type_no_bounds = bound_type | optional_type ;
+bound_type     = IDENT | self_type | scoped_type | generic_type | function_trait_type
+               | reference_type | pointer_type | array_type | tuple_type
                | function_type | higher_ranked_type | qualified_type | macro_type
                | never_type | inferred_type | lifetime ;
 
@@ -1690,25 +1693,25 @@ inferred_type = "_" ;
 lifetime      = "static" | "'_" ;
 lifetime_name = IDENT ;
 
-scoped_type    = [ type_no_bounds | "crate" | "super" | "self" ] dot IDENT ;
-generic_type   = type_no_bounds type_arguments ;
+scoped_type    = [ bound_type | "crate" | "super" | "self" ] dot IDENT ;
+generic_type   = bound_type type_arguments ;
 type_arguments = "[" type_argument { "," type_argument } [ "," ] "]" ;
 type_argument  = type | type_binding | literal | negative_literal | const_argument ;
 const_argument = "{" expression "}" ;
 type_binding   = IDENT [ type_arguments ] ( "=" ( type | literal ) | ":" bounds ) ;
 
-function_trait_type = type_no_bounds "(" { type // "," } ")" [ "->" type_no_bounds ] ;
-optional_type       = type_no_bounds "?" ;
+function_trait_type = bound_type "(" { type // "," } ")" [ "->" type_no_bounds ] ;
+optional_type       = ( type_no_bounds | dyn_type | impl_type ) "?" ;
 reference_type      = "&" [ lifetime | lifetime_name ] [ "mut" ] ( type_no_bounds | dyn_type | impl_type ) ;
-pointer_type        = "*" ( "const" | "mut" ) ( type_no_bounds | dyn_type ) ;
+pointer_type        = "*" ( "const" | "mut" ) ( type_no_bounds | dyn_type | impl_type ) ;
 array_type          = "[" type [ ";" expression ] "]" ;
 tuple_type          = "(" { type // "," } ")" ;
-function_type       = [ function_modifiers ] "fn"
+function_type       = [ "unsafe" ] [ extern_modifier ] "fn"
                       "(" { { attribute } ( parameter | variadic_parameter | type ) // "," } ")"
                       [ "->" type_no_bounds ] ;
 higher_ranked_type  = "for" type_parameters type_no_bounds ;
 qualified_type      = "(" type "as" type ")" dot IDENT ;
-macro_type          = type_no_bounds "!" "{" TOKENS "}" ;
+macro_type          = bound_type "!" "{" TOKENS "}" ;
 ```
 
 `?` applies to everything on its left, `&` included, so `&T?` is an
@@ -1718,7 +1721,7 @@ optional reference, and `T ! E` binds loosest (section 4). The `(` of a function
 ### A.6 Patterns
 
 ```ebnf
-pattern = IDENT | "_" | rest_pattern | literal | negative_literal | pattern_path
+pattern = IDENT | "Self" | "_" | rest_pattern | literal | negative_literal | pattern_path
         | tuple_pattern | tuple_struct_pattern | struct_pattern | slice_pattern
         | reference_pattern | binding_pattern | captured_pattern | range_pattern
         | or_pattern ;
@@ -1736,7 +1739,7 @@ field_pattern        = [ "ref" ] [ "mut" ] IDENT [ ":" pattern ] | INTEGER ":" p
 slice_pattern        = "[" { pattern // "," } "]" ;
 reference_pattern    = "&" [ "mut" ] pattern ;
 binding_pattern      = ( "ref" [ "mut" ] | "mut" ) IDENT ;
-captured_pattern     = IDENT "@" pattern ;
+captured_pattern     = ( IDENT | binding_pattern ) "@" pattern ;
 range_pattern        = range_bound ( ".." [ range_bound ] | "..=" range_bound ) | ( ".." | "..=" ) range_bound ;
 range_bound          = literal | negative_literal | IDENT | pattern_path ;
 or_pattern           = pattern "|" pattern ;
@@ -1790,7 +1793,7 @@ scoped_identifier     = [ postfix ] "::" IDENT ;
 call_expression       = postfix arguments ;
 arguments             = "(" [ argument { "," argument } [ "," ] | expression ";" expression ] ")" ;
 argument              = { attribute } ( expression | comprehension_body | guarded_pattern ) ;
-guarded_pattern       = pattern "if" condition ;
+guarded_pattern       = pattern [ "if" condition ] ;
 index_expression      = postfix "[" index_element { "," index_element } [ "," ] "]" ;
 generic_function      = postfix "::" "[" index_element { "," index_element } [ "," ] "]" ;
 index_element         = expression | type ;
@@ -1883,7 +1886,9 @@ Four rules that the grammar above does not say:
 - An `implicit_field_expression` stands at the start of a call argument,
   and makes the argument a closure (section 7, Closure shorthand). The
   value that `matches` tests is no such argument.
-- A `guarded_pattern` is an argument of `matches`.
+- The second argument of `matches` is a `guarded_pattern`, and no other
+  argument is one: it is read as a pattern even where an expression could
+  be read, as in `matches(x, v @ 1..=9)`.
 
 Whether `a[b]` is an `index_expression` on a value or a path with generic
 arguments is decided by what `a` is (section 5).
@@ -1892,7 +1897,8 @@ arguments is decided by what `a` is (section 5).
 
 ```ebnf
 macro_invocation = postfix "!" [ arguments | macro_list | "{" TOKENS "}" | RAW ] ;
-macro_list       = "[" [ expression { "," expression } [ "," ] | expression ";" expression ] "]" ;
+macro_list       = "[" [ { attribute } expression { "," { attribute } expression } [ "," ]
+                       | expression ";" expression ] "]" ;
 macro_definition = "macro_rules" "!" IDENT ( RAW | token_tree ) ;
 token_tree       = "(" TOKENS ")" | "[" TOKENS "]" | "{" TOKENS "}" ;
 raw_block        = "rust" RAW ;
@@ -1917,7 +1923,7 @@ rule of one grammar that the other does not have, fails them.
 | `attribute` | [interop.rim:4](../tests/golden/interop.rim#L4) |
 | `attribute_path` | [interop.rim:4](../tests/golden/interop.rim#L4) |
 | `visibility_modifier` | [interop.rim:9](../tests/golden/interop.rim#L9) |
-| `function_modifiers` | [interop.rim:15](../tests/golden/interop.rim#L15) |
+| `function_modifiers` | [interop.rim:46](../tests/golden/interop.rim#L46) |
 | `extern_modifier` | [interop.rim:15](../tests/golden/interop.rim#L15) |
 | `function_item` | [expressions.rim:3](../tests/golden/expressions.rim#L3) |
 | `operator_name` | [items.rim:131](../tests/golden/items.rim#L131) |
@@ -2009,7 +2015,7 @@ rule of one grammar that the other does not have, fails them.
 | `scoped_identifier` | [expressions.rim:55](../tests/golden/expressions.rim#L55) |
 | `call_expression` | [expressions.rim:46](../tests/golden/expressions.rim#L46) |
 | `arguments` | [expressions.rim:46](../tests/golden/expressions.rim#L46) |
-| `guarded_pattern` | [macros.rim:62](../tests/golden/macros.rim#L62) |
+| `guarded_pattern` | [items.rim:40](../tests/golden/items.rim#L40) |
 | `index_expression` | [expressions.rim:48](../tests/golden/expressions.rim#L48) |
 | `generic_function` | [expressions.rim:61](../tests/golden/expressions.rim#L61) |
 | `trailing_closure_call` | [expressions.rim:205](../tests/golden/expressions.rim#L205) |

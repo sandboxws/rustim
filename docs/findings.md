@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 37 | 35 | 2 |
-| **All** | **216** | **212** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 45 | 44 | 1 |
+| **All** | **224** | **221** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -2829,7 +2829,6 @@ grammar read it as section 4 does, and so does the respeller.
 fn() -> u8?                  // compiler: fn() -> Option<u8>
 fn() -> u8 ! E               // compiler: Result<fn() -> u8, E>
 impl Fn(u8) -> u8?           // compiler: impl Fn(u8) -> Option<u8>
-                             // tree-sitter: an optional of `Fn(u8) -> u8`
 Box[dyn FnMut() -> u8 ! E]   // compiler: Box<dyn FnMut() -> Result<u8, E>>
                              // tree-sitter: a Result of `dyn FnMut() -> u8`
 ```
@@ -2839,14 +2838,14 @@ loosest. Read so, `fn() -> u8?` is an optional function pointer, and
 `impl Fn(u8) -> u8 ! E` a `Result` of an `impl`. The compiler reads the
 return type of a function pointer with its `?` and without its `!`
 (`ty_opt` in `parser/ty.rs`), and the return type of `Fn(...)` with both
-(`ty`); the tree-sitter grammar reads the return type of `Fn(...)` with
-neither. The respeller writes what the compiler reads (P1). The spec should
+(`ty`); the tree-sitter grammar reads the return type of `Fn(...)` with its
+`?`, since the fix of E11, and without its `!`. The respeller writes what the compiler reads (P1). The spec should
 say which grouping is meant, and both parsers follow it. Until then the
 generated programs put these in parentheses.
 
 ### E11. Tree-sitter reads `?` after `dyn` and `impl` as part of the last bound
 
-- [ ] open: to be fixed with the tree-sitter stage of the generated programs
+- [x] fixed: *Parse every generated program with tree-sitter*
 
 *(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
 
@@ -2859,7 +2858,11 @@ reads `a` as `Option<&dyn Debug>`, the everyday `Option<&dyn Error>`, and
 `c` as `Box<Option<dyn A + B>>`. The tree-sitter grammar reads each `?` as
 part of the last bound (`dyn Debug?`, `dyn A + B?`), because a bound is any
 `_type_no_bounds` and `optional_type` is one of them. So does A.5's
-grammar, which lets `bound` be any `type_no_bounds`.
+grammar, which lets `bound` be any `type_no_bounds`. A.5 now has a
+`bound_type`, which is a `type_no_bounds` with no `?` at its end, and a
+bound is one: a `?` after the bounds is the whole type's. The grammar
+follows it. A `?` after the return type of `Fn(...)` stays the return
+type's, as the compiler has it (E10).
 
 ### E12. The spec does not say what a nested `impl` takes from the type, and with what
 
@@ -3085,8 +3088,8 @@ but a struct pattern of A.6 took names only, while Rust takes
 `Pair { 0, .. }` and `Pair { mut 0, .. }`, which bind no name, and wrote
 them as they were, which rustc refuses. A.6 now gives a numbered field
 with a pattern after it, and the compiler refuses one without, saying how
-to write it. Tree-sitter takes no number there yet: A5 compares its
-grammar with the compiler's.
+to write it. Tree-sitter took no number there; it does since *Parse every
+generated program with tree-sitter*.
 
 ### E23. A pipe followed by an operator, or into `matches`, gets a message about something else
 
@@ -3405,3 +3408,164 @@ an `async` block that stands as a statement was a statement too: `async {
 let x = load(); x + 1; }`. `rim` makes it the block's value wherever the
 block stands, as it does for a closure's body: the block is a future, and
 that line gives its value. The spec now says so.
+
+### E38. Appendix A has no `ref` or `mut` before the `@` of a pattern
+
+- [x] fixed: *Parse every generated program with tree-sitter*
+
+*(Found in the fifth round, while tree-sitter was given the generated programs, 2026-12-14.)*
+
+```
+match value
+  ref mut n @ 1..=9 -> bump(n)
+  _ -> ()
+```
+
+Rust binds `ref n @ p`, `ref mut n @ p` and `mut n @ p`, and so does the
+compiler, which writes them as they are. A.6 gave `captured_pattern = IDENT
+"@" pattern`, a bare name only, and tree-sitter, which follows the
+appendix, failed on the others. Both now take a `binding_pattern` before
+the `@`.
+
+### E39. Appendix A has no `Self` as a pattern
+
+- [x] fixed: *Parse every generated program with tree-sitter*
+
+*(Found in the fifth round, while tree-sitter was given the generated programs, 2026-12-14.)*
+
+```
+struct Marker
+
+  fn is_marker(self) -> bool
+    match self
+      Self -> true
+```
+
+`Self` matches the value of a unit struct, in Rust and in the compiler.
+A.6 gave `Self` only as the start of a `pattern_path`, as in `Self.Circle`,
+and tree-sitter failed on it alone. A.6 now lists `"Self"` among the
+patterns, and so does the grammar.
+
+### E40. Appendix A makes the pattern of `matches` take a guard
+
+- [x] fixed: *Parse every generated program with tree-sitter*
+
+*(Found in the fifth round, while tree-sitter was given the generated programs, 2026-12-14.)*
+
+```
+let digit = matches(c, d @ '0'..='9')
+```
+
+A.7 gave `guarded_pattern = pattern "if" condition` and said that a
+`guarded_pattern` is an argument of `matches`, so without a guard the
+second argument of `matches` was an expression, and tree-sitter failed on
+`d @ '0'..='9'`, which is none. The compiler reads that argument as a
+pattern, with a guard or without. A.7 now makes the guard optional and says
+that the second argument of `matches` is a `guarded_pattern`, and no other
+argument is one. Tree-sitter reads `matches(` as the macro, always.
+
+### E41. Appendix A has no attributes in a macro's `[...]` list
+
+- [x] fixed: *Parse every generated program with tree-sitter*
+
+*(Found in the fifth round, while tree-sitter was given the generated programs, 2026-12-14.)*
+
+```
+let v = smallvec![@cfg(unix) 1, 2]
+```
+
+An argument of a call takes attributes (A.7), and so does an element of a
+macro's `(...)` list, which holds a call's arguments. The compiler takes
+them in a `[...]` list too and writes them as they are. A.8's `macro_list`
+took bare expressions, and tree-sitter failed. Both now take attributes
+there.
+
+### E42. The spec does not say that an attribute's path holds no space
+
+- [x] fixed: *Parse every generated program with tree-sitter*
+
+*(Found in the fifth round, while tree-sitter was given the generated programs, 2026-12-14.)*
+
+```
+let pi = round(@rustfmt.skip ::std.f64.consts.PI)
+```
+
+`rim` reads the path of an attribute up to the first space, and its
+arguments only from a `(` right after the path, so this is `@rustfmt.skip`
+before the value `::std.f64.consts.PI`. Spec 6 said only that the path
+uses dots, and tree-sitter read `rustfmt.skip ::std` as one path and
+failed. The spec now says so. A.4 gives the `::` that may start the path
+and joins its names with `.` only, as the compiler does, and tree-sitter
+reads a path with no space in it.
+
+### E43. Appendix A has no `*const impl Trait`
+
+- [x] fixed: *Parse every generated program with tree-sitter*
+
+*(Found in the fifth round, while tree-sitter was given the generated programs, 2026-12-14.)*
+
+```
+fn show(p: *const impl Debug)
+```
+
+A reference takes an `impl` type, `&impl Debug`, and so does a pointer, in
+Rust and in the compiler. A.5's `pointer_type` took `dyn` types only, and
+tree-sitter failed. Both now take `impl` types after `*const` and `*mut`.
+
+### E44. Appendix A gives a function pointer every modifier of a function
+
+- [x] fixed: *Parse every generated program with tree-sitter*
+
+*(Found in the fifth round, while tree-sitter was given the generated programs, 2026-12-14.)*
+
+```
+fn call(f: unsafe extern "C" fn(i32) -> i32) -> i32   // a function pointer
+let one = (const const 1)                              // a const block's const block
+```
+
+A.5 began a function pointer type with `function_modifiers`, which hold
+`async`, `const` and `safe` too (A.4), any number of them in any order.
+Rust's function pointers take `unsafe` and then `extern`, nothing else, and
+the compiler refuses `const fn()` and `async fn()`. Tree-sitter followed
+A.5 and took the first `const` of `(const const 1)` for the start of a
+type. A.5 now gives `[ "unsafe" ] [ extern_modifier ] "fn"`, and so does
+the grammar. The compiler still lets `unsafe unsafe fn()` through (C52).
+
+### E45. Tree-sitter fails on, or misreads, fifteen forms of the generated programs
+
+- [x] fixed: *Parse every generated program with tree-sitter*
+
+*(Found in the fifth round, while tree-sitter was given the generated programs, 2026-12-14.)*
+
+The tree-sitter grammar is a second parser of the language, the one the
+editors use. Given the generated programs, it failed on these forms, or
+read them otherwise than the compiler and Appendix A do:
+
+| Form | What tree-sitter read |
+|---|---|
+| a string in a `rust` block that runs on to a line less indented than the block | the end of the block at that line |
+| `..[1, 2]` and `0..(n)` | `(..)[1, 2]` and `(0..)(n)` |
+| `size_of[!]()`, `take[for[a] fn(&a u8)](g)` | an error |
+| `(Some(ref x), y @ 1..) => x`, and other closure parameters that are patterns | an error |
+| `Self x => x + 1`, `items.map(.then x => x)` | an error: no trailing closure after `Self` or a `.name` |
+| `if let r = 0..n and n > 2` | `n and n > 2` as the end of the range |
+| `if let Some(n) = text \|> parse and n > 0` | `parse and n > 0` as the right side of the pipe |
+| `fn f(x: &_ ! E)` | `_` as a lifetime, and an error |
+| `safe step => step + 1`, with a local `safe` | the `safe` of `safe fn`, and an error |
+| `table[*const 1]` | the start of a pointer type, and an error |
+| `size_of[&src mut dyn Tr]()` | `&raw mut`, with `src` for `raw`, and an error |
+| `size_of[&raw mut dyn Tr]()`, with a lifetime `raw` | an error |
+| `(&Some _ => 1)` | an error |
+| `break outer &mut x` | an error |
+| a line of only `rust /` and a deeper line, with a local `rust` | a `rust` block |
+
+Each now reads as the compiler reads it, and `test/corpus` holds each.
+Where a type and a value may both stand, inside brackets, the grammar reads
+a value when one can be read: `size_of[*const u8]()` holds `*` and a
+`const` block, as `size_of[&u8]()` holds a reference, while `*mut u8`,
+`*const dyn Tr` and `&static str` can only be types. `raw` is a name unless
+`const` or `mut` follows it, and `safe` unless `fn` or `static` does.
+`editors/tree-sitter-rustim/bindings/rust/generated.rs` parses the programs
+that the compiler is checked with, and from 10,000 of them on, checks that
+together they use every rule of Appendix A that makes a node; `just
+generated` runs it after the compiler's test.

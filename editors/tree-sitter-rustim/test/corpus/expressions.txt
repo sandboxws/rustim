@@ -440,7 +440,7 @@ let f = '"'
 Generic arguments that are only types
 ====================
 
-let a = size_of[*const u8]()
+let a = size_of[*mut u8]()
 let b = into[Box[dyn Error + Send]](e)
 let c = leak[&static str](s)
 let d = it.collect[Vec[u8] ! Error]()
@@ -546,3 +546,467 @@ if let Ok(n) = parse(s) and n > 1
         (identifier)
         (arguments
           (identifier))))))
+
+====================
+Inside brackets, *const x and &x are values
+====================
+
+let a = size_of[*const u8]()
+let b = cast[*const dyn Shape](p)
+let c = table[*const 1]
+let d = size_of[&u8]()
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (index_expression
+        (identifier)
+        (unary_expression
+          (const_block
+            (identifier))))
+      (arguments)))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (index_expression
+        (identifier)
+        (pointer_type
+          (dyn_type
+            (bounds
+              (identifier)))))
+      (arguments
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (index_expression
+      (identifier)
+      (unary_expression
+        (const_block
+          (integer_literal)))))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (index_expression
+        (identifier)
+        (reference_expression
+          (identifier)))
+      (arguments))))
+
+====================
+The right side of a pipe is a path or a call of one
+====================
+
+if let Some(n) = text |> parse and n > 0
+  go(n)
+let v = line |> parse?
+let w = url |> fetch.await
+let x = p |> self.0.scale
+let y = xs |> Vec[u8].from
+let z = x |> retry(3) n => n * 2
+
+---
+
+(source_file
+  (if_expression
+    (let_chain
+      (let_condition
+        (tuple_struct_pattern
+          (identifier)
+          (identifier))
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (binary_expression
+        (identifier)
+        (integer_literal)))
+    (block
+      (call_expression
+        (identifier)
+        (arguments
+          (identifier)))))
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (identifier)
+      (try_expression
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (identifier)
+      (await_expression
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (identifier)
+      (field_expression
+        (field_expression
+          (self)
+          (integer_literal))
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (identifier)
+      (field_expression
+        (index_expression
+          (identifier)
+          (identifier))
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (identifier)
+      (trailing_closure_call
+        (call_expression
+          (identifier)
+          (arguments
+            (integer_literal)))
+        (closure_expression
+          (identifier)
+          (binary_expression
+            (identifier)
+            (integer_literal)))))))
+
+====================
+The second argument of matches is a pattern
+====================
+
+let a = matches(x, v @ 1..=9)
+let b = matches(opt, Some(_))
+let c = matches(x, Some(n) if n > 1)
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (identifier)
+        (guarded_pattern
+          (captured_pattern
+            (identifier)
+            (range_pattern
+              (integer_literal)
+              (integer_literal)))))))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (identifier)
+        (guarded_pattern
+          (tuple_struct_pattern
+            (identifier))))))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (identifier)
+        (guarded_pattern
+          (tuple_struct_pattern
+            (identifier)
+            (identifier))
+          (binary_expression
+            (identifier)
+            (integer_literal)))))))
+
+====================
+The end of a range starts with a bracket, and a range in a let chain
+====================
+
+let a = ..[1, 2]
+let b = 0..(n)
+if let r = 0..n and n > 2
+  use_it(r)
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (range_expression
+      (array_expression
+        (integer_literal)
+        (integer_literal))))
+  (let_declaration
+    (identifier)
+    (range_expression
+      (integer_literal)
+      (parenthesized_expression
+        (identifier))))
+  (if_expression
+    (let_chain
+      (let_condition
+        (identifier)
+        (range_expression
+          (integer_literal)
+          (identifier)))
+      (binary_expression
+        (identifier)
+        (integer_literal)))
+    (block
+      (call_expression
+        (identifier)
+        (arguments
+          (identifier))))))
+
+====================
+A label and a value after break
+====================
+
+outer: loop
+  break outer &mut x
+
+---
+
+(source_file
+  (loop_expression
+    (identifier)
+    (block
+      (break_expression
+        (identifier)
+        (reference_expression
+          (identifier))))))
+
+====================
+Closure parameters that are patterns, and a closure after a name
+====================
+
+let f = (Some(ref x), y @ 1..) => x
+let g = (&ref x) => x
+let h = &Some move (a, b) => a
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (closure_expression
+      (tuple_expression
+        (call_expression
+          (identifier)
+          (arguments
+            (binding_pattern
+              (identifier))))
+        (captured_pattern
+          (identifier)
+          (range_pattern
+            (integer_literal))))
+      (identifier)))
+  (let_declaration
+    (identifier)
+    (closure_expression
+      (parenthesized_expression
+        (reference_expression
+          (binding_pattern
+            (identifier))))
+      (identifier)))
+  (let_declaration
+    (identifier)
+    (reference_expression
+      (trailing_closure_call
+        (identifier)
+        (closure_expression
+          (tuple_expression
+            (identifier)
+            (identifier))
+          (identifier))))))
+
+====================
+Trailing closures after Self and after a dot
+====================
+
+let w = Self x => x + 1
+let r = items.map(.then x => x)
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (trailing_closure_call
+      (self_type)
+      (closure_expression
+        (identifier)
+        (binary_expression
+          (identifier)
+          (integer_literal)))))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (field_expression
+        (identifier)
+        (identifier))
+      (arguments
+        (trailing_closure_call
+          (implicit_field_expression
+            (identifier))
+          (closure_expression
+            (identifier)
+            (identifier)))))))
+
+====================
+Attributes inside brackets
+====================
+
+let a = f(@rustfmt.skip ::std.f64.consts.PI)
+let v = smallvec![@cfg(unix) 1, 2]
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (attribute
+          (attribute_path
+            (identifier)
+            (identifier)))
+        (field_expression
+          (field_expression
+            (field_expression
+              (scoped_identifier
+                (identifier))
+              (identifier))
+            (identifier))
+          (identifier)))))
+  (let_declaration
+    (identifier)
+    (macro_invocation
+      (identifier)
+      (macro_list
+        (attribute
+          (attribute_path
+            (identifier))
+          (token_tree
+            (raw_token)))
+        (integer_literal)
+        (integer_literal)))))
+
+====================
+Async and const blocks, raw references and a match with no arms
+====================
+
+let a = async move
+  fetch().await
+let k = const size_of[u64]()
+let p = &raw mut const [0; 4]
+let n = match never {}
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (async_block
+      (block
+        (await_expression
+          (call_expression
+            (identifier)
+            (arguments))))))
+  (let_declaration
+    (identifier)
+    (const_block
+      (call_expression
+        (index_expression
+          (identifier)
+          (identifier))
+        (arguments))))
+  (let_declaration
+    (identifier)
+    (raw_reference_expression
+      (const_block
+        (array_expression
+          (integer_literal)
+          (integer_literal)))))
+  (let_declaration
+    (identifier)
+    (match_expression
+      (identifier)
+      (empty_match_block))))
+
+====================
+Types inside brackets, and values that start as types do
+====================
+
+let a = size_of[!]()
+let b = take[for[a] fn(&a u8)](g)
+let c = size_of[&src mut dyn Tr]()
+let d = size_of[&raw mut dyn Tr]()
+let e = (&Some _ => 1)
+let f = (const const 1)
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (index_expression
+        (identifier)
+        (never_type))
+      (arguments)))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (index_expression
+        (identifier)
+        (higher_ranked_type
+          (type_parameters
+            (type_parameter
+              (identifier)))
+          (function_type
+            (reference_type
+              (lifetime_name
+                (identifier))
+              (identifier)))))
+      (arguments
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (index_expression
+        (identifier)
+        (reference_type
+          (lifetime_name
+            (identifier))
+          (dyn_type
+            (bounds
+              (identifier)))))
+      (arguments)))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (index_expression
+        (identifier)
+        (reference_type
+          (lifetime_name)
+          (dyn_type
+            (bounds
+              (identifier)))))
+      (arguments)))
+  (let_declaration
+    (identifier)
+    (parenthesized_expression
+      (reference_expression
+        (trailing_closure_call
+          (identifier)
+          (closure_expression
+            (inferred)
+            (integer_literal))))))
+  (let_declaration
+    (identifier)
+    (parenthesized_expression
+      (const_block
+        (const_block
+          (integer_literal))))))

@@ -248,3 +248,79 @@ fn show[T, U](t: T, u: U) -> String
           (identifier))))
     (block
       (string_literal))))
+
+====================
+A comment that starts a line inside brackets
+====================
+
+let v = run(pair(1,
+  /* second */ 2
+  )) x => x
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (trailing_closure_call
+      (call_expression
+        (identifier)
+        (arguments
+          (call_expression
+            (identifier)
+            (arguments
+              (integer_literal)
+              (block_comment)
+              (integer_literal)))))
+      (closure_expression
+        (identifier)
+        (identifier)))))
+
+====================
+rust and safe as names
+====================
+
+let rust = 1
+rust /
+  2
+rust /* raw */
+  let y = 1;
+safe step => step + 1
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (integer_literal))
+  (binary_expression
+    (identifier)
+    (integer_literal))
+  (raw_block
+    (block_comment)
+    (raw_text))
+  (trailing_closure_call
+    (identifier)
+    (closure_expression
+      (identifier)
+      (binary_expression
+        (identifier)
+        (integer_literal)))))
+
+====================
+A string in raw Rust runs on to a line less indented than the block
+====================
+
+rust
+  const K: &str = "p
+q";
+let after = 1
+
+---
+
+(source_file
+  (raw_block
+    (raw_text))
+  (let_declaration
+    (identifier)
+    (integer_literal)))

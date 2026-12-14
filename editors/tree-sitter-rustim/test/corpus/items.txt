@@ -335,10 +335,10 @@ fn first(xs: &[Box[dyn Shape + Send]]) -> &dyn Shape?
                   (bounds
                     (identifier)
                     (identifier)))))))))
-    (reference_type
-      (dyn_type
-        (bounds
-          (optional_type
+    (optional_type
+      (reference_type
+        (dyn_type
+          (bounds
             (identifier)))))
     (block
       (identifier))))
@@ -384,3 +384,118 @@ unsafe fn danger(p: *const u8) -> u8 = unsafe *p
     (unsafe_expression
       (unary_expression
         (identifier)))))
+
+====================
+Numbered fields, a binding before @, and Self in patterns
+====================
+
+fn first(p: Pair) -> i32
+  match p
+    Pair { 0: first, .. } -> first
+    ref mut whole @ Pair { .. } -> 0
+
+struct Unit
+
+  fn is(self) -> bool
+    match self
+      Self -> true
+
+---
+
+(source_file
+  (function_item
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (identifier)))
+    (identifier)
+    (block
+      (match_expression
+        (identifier)
+        (match_block
+          (match_arm
+            (struct_pattern
+              (identifier)
+              (field_pattern
+                (integer_literal)
+                (identifier))
+              (rest_pattern))
+            (identifier))
+          (match_arm
+            (captured_pattern
+              (binding_pattern
+                (identifier))
+              (struct_pattern
+                (identifier)
+                (rest_pattern)))
+            (integer_literal))))))
+  (struct_item
+    (identifier)
+    (type_body
+      (function_item
+        (identifier)
+        (parameters
+          (self_parameter
+            (self)))
+        (identifier)
+        (block
+          (match_expression
+            (self)
+            (match_block
+              (match_arm
+                (self_type)
+                (boolean_literal)))))))))
+
+====================
+A ? after dyn or a return type, pointers to impl, function pointers and &_
+====================
+
+fn f(a: &dyn A + B?, b: *const impl Tr, c: unsafe extern "C" fn(), d: Box[dyn Fn(u8) -> u8?], e: &_ ! E)
+  ()
+
+---
+
+(source_file
+  (function_item
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (optional_type
+          (reference_type
+            (dyn_type
+              (bounds
+                (identifier)
+                (identifier))))))
+      (parameter
+        (identifier)
+        (pointer_type
+          (impl_type
+            (bounds
+              (identifier)))))
+      (parameter
+        (identifier)
+        (function_type
+          (extern_modifier
+            (string_literal))))
+      (parameter
+        (identifier)
+        (generic_type
+          (identifier)
+          (type_arguments
+            (dyn_type
+              (bounds
+                (function_trait_type
+                  (identifier)
+                  (identifier)
+                  (optional_type
+                    (identifier))))))))
+      (parameter
+        (identifier)
+        (result_type
+          (reference_type
+            (inferred_type))
+          (identifier))))
+    (block
+      (unit_expression))))

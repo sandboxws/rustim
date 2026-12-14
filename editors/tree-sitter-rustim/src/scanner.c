@@ -24,8 +24,11 @@ enum TokenType {
   UNION_KW,
   SAFE_KW,
   BLOCK_END,
-  POINTER_STAR,
+  MATCHES_KW,
+  RANGE_END_MARK,
+  RAW_KW,
   BLOCK_COMMENT,
+  LAYOUT_DONE,
   ERROR_SENTINEL,
 };
 
@@ -43,9 +46,13 @@ typedef struct {
   // where the token ended: it tells whether `last` is still the last one.
   uint8_t last;
   uint16_t column;
-  // After a comment that started a line: the indentation of that line,
-  // which is the indentation of the code after the comment.
+  // After a comment that started a line, with code after it on the line:
+  // the indentation of that line, which is the indentation of the code, and
+  // the code's first character and its column. The layout of that code is
+  // given at the code, and takes no room, so this holds for the scans there.
   uint16_t line_indent;
+  uint16_t line_first;
+  uint16_t line_first_column;
 } Scanner;
 
 static inline void advance(TSLexer *lexer) { lexer->advance(lexer, false); }
@@ -74,7 +81,7 @@ static uint16_t get(const char *buffer, unsigned at) {
   return (uint16_t)((uint8_t)buffer[at] | ((uint8_t)buffer[at + 1] << 8));
 }
 
-#define HEADER 5
+#define HEADER 9
 
 unsigned tree_sitter_rustim_external_scanner_serialize(void *payload, char *buffer) {
   Scanner *scanner = payload;
@@ -82,6 +89,8 @@ unsigned tree_sitter_rustim_external_scanner_serialize(void *payload, char *buff
   buffer[size++] = (char)scanner->last;
   size = put(buffer, size, scanner->column);
   size = put(buffer, size, scanner->line_indent);
+  size = put(buffer, size, scanner->line_first);
+  size = put(buffer, size, scanner->line_first_column);
   for (uint8_t i = 0; i < scanner->depth && size + 2 <= TREE_SITTER_SERIALIZATION_BUFFER_SIZE; i++) {
     size = put(buffer, size, scanner->indents[i]);
   }
@@ -94,12 +103,16 @@ void tree_sitter_rustim_external_scanner_deserialize(void *payload, const char *
   scanner->last = NOTHING;
   scanner->column = 0;
   scanner->line_indent = NO_LINE;
+  scanner->line_first = 0;
+  scanner->line_first_column = 0;
   if (length < HEADER) {
     return;
   }
   scanner->last = (uint8_t)buffer[0];
   scanner->column = get(buffer, 1);
   scanner->line_indent = get(buffer, 3);
+  scanner->line_first = get(buffer, 5);
+  scanner->line_first_column = get(buffer, 7);
   for (unsigned i = HEADER; i + 1 < length && scanner->depth < MAX_DEPTH; i += 2) {
     scanner->indents[scanner->depth++] = get(buffer, i);
   }
@@ -306,6 +319,26 @@ static bool code(TSLexer *lexer, Reading *reading, unsigned nesting) {
       bool fits = length < sizeof word;
       word[fits ? length : 0] = 0;
       call = fits && !after_path ? format_index(word) : -1;
+    }
+    if (c == '/' && lexer->lookahead == '*') {
+      // A comment in the code, which stays on its line: `{m! { a /* } */ }}`.
+      take(lexer, reading);
+      unsigned comments = 1;
+      while (comments > 0 && !is_line_end(lexer)) {
+        int32_t d = lexer->lookahead;
+        take(lexer, reading);
+        if (d == '/' && lexer->lookahead == '*') {
+          take(lexer, reading);
+          comments++;
+        } else if (d == '*' && lexer->lookahead == '/') {
+          take(lexer, reading);
+          comments--;
+        }
+      }
+      if (comments > 0) {
+        return false;
+      }
+      continue;
     }
     if (c == '\'' && !is_line_end(lexer)) {
       // A character of the code: `'"'`, `'\''`, `'\x41'`, `'\u{1F600}'`.
@@ -542,6 +575,23 @@ static bool keyword_ahead(TSLexer *lexer) {
 
 // A word that is a keyword only here. `read` is its first letter if that
 // was read already, or 0.
+// The rest of a block comment, after its `/`. Comments nest.
+static void comment_rest(TSLexer *lexer) {
+  advance(lexer);
+  int depth = 1;
+  while (!lexer->eof(lexer) && depth > 0) {
+    int32_t c = lexer->lookahead;
+    advance(lexer);
+    if (c == '/' && lexer->lookahead == '*') {
+      advance(lexer);
+      depth++;
+    } else if (c == '*' && lexer->lookahead == '/') {
+      advance(lexer);
+      depth--;
+    }
+  }
+}
+
 static bool soft_keyword(TSLexer *lexer, const bool *valid, int32_t read) {
   int32_t first = read ? read : lexer->lookahead;
   enum TokenType found;
@@ -564,14 +614,38 @@ static bool soft_keyword(TSLexer *lexer, const bool *valid, int32_t read) {
       found = TEST_KW;
       break;
     case 'r': {
+      uint32_t column = lexer->get_column(lexer) - (read ? 1 : 0);
+      // `&raw const x`, `&raw mut x`. Before them `raw` is a name:
+      // `&src mut T` carries the lifetime `src`.
+      if (valid[RAW_KW] && starts_with_word(lexer, read ? "aw" : "raw")) {
+        lexer->mark_end(lexer);
+        spaces(lexer);
+        bool raw = lexer->lookahead == 'c' ? starts_with_word(lexer, "const") : starts_with_word(lexer, "mut");
+        if (!raw) {
+          return false;
+        }
+        found = RAW_KW;
+        break;
+      }
       // `rust` alone on its line, maybe with a comment, and followed by
       // lines deeper than it: otherwise it is the name `rust`.
-      uint32_t column = lexer->get_column(lexer) - (read ? 1 : 0);
       if (!valid[RUST_KW] || !starts_with_word(lexer, read ? "ust" : "rust")) {
         return false;
       }
       lexer->mark_end(lexer);
       spaces(lexer);
+      // Only comments follow it on the line: `rust / 2` divides.
+      while (lexer->lookahead == '/') {
+        advance(lexer);
+        if (lexer->lookahead == '/') {
+          break;
+        }
+        if (lexer->lookahead != '*') {
+          return false;
+        }
+        comment_rest(lexer);
+        spaces(lexer);
+      }
       if (lexer->lookahead != '\n' && lexer->lookahead != '\r' && lexer->lookahead != '/' && !lexer->eof(lexer)) {
         return false;
       }
@@ -619,6 +693,17 @@ static bool soft_keyword(TSLexer *lexer, const bool *valid, int32_t read) {
       }
       found = UNION_KW;
       break;
+    case 'm':
+      // `matches(`: the macro, always.
+      if (!valid[MATCHES_KW] || !starts_with_word(lexer, "matches")) {
+        return false;
+      }
+      lexer->mark_end(lexer);
+      if (lexer->lookahead != '(') {
+        return false;
+      }
+      found = MATCHES_KW;
+      break;
     case 's':
       // `safe fn`, `safe static`.
       if (!valid[SAFE_KW] || !starts_with_word(lexer, "safe")) {
@@ -626,7 +711,7 @@ static bool soft_keyword(TSLexer *lexer, const bool *valid, int32_t read) {
       }
       lexer->mark_end(lexer);
       spaces(lexer);
-      if (lexer->lookahead != 'f' && lexer->lookahead != 's') {
+      if (!(lexer->lookahead == 'f' ? starts_with_word(lexer, "fn") : starts_with_word(lexer, "static"))) {
         return false;
       }
       found = SAFE_KW;
@@ -640,15 +725,147 @@ static bool soft_keyword(TSLexer *lexer, const bool *valid, int32_t read) {
 
 // ---- Raw text and comments ----------------------------------------------------
 
+// Whether a string or a block comment of raw Rust is open at the end of a
+// line, as the compiler reads it (`StringLines` in its lexer): the lines it
+// runs on to are its text, however they are indented.
+typedef struct {
+  int comments;  // how many block comments are open
+  bool string;   // a string is open
+  bool raw;      // and it is raw,
+  int hashes;    // with this many `#`s
+} RawScan;
+
+// The last characters of the line read so far, for the `r` and the `#`s
+// before a quote: `r#"`.
+typedef struct {
+  int32_t before;  // the character before the `#`s
+  int hashes;      // how many `#`s are just before
+} Behind;
+
+static int32_t take_raw(TSLexer *lexer, Behind *behind) {
+  int32_t c = lexer->lookahead;
+  advance(lexer);
+  if (c == '#') {
+    behind->hashes++;
+  } else {
+    behind->before = c;
+    behind->hashes = 0;
+  }
+  return c;
+}
+
+static inline bool line_goes_on(TSLexer *lexer) { return !lexer->eof(lexer) && lexer->lookahead != '\n'; }
+
+// The rest of a line of raw Rust, read as the compiler reads it.
+static void raw_line(TSLexer *lexer, RawScan *scan) {
+  Behind behind = {0, 0};
+  while (line_goes_on(lexer)) {
+    Behind at = behind;
+    int32_t c = take_raw(lexer, &behind);
+    int32_t next = lexer->lookahead;
+    if (scan->string) {
+      if (c == '\\' && !scan->raw) {
+        if (line_goes_on(lexer)) {
+          take_raw(lexer, &behind);
+        }
+      } else if (c == '"') {
+        int found = 0;
+        while (found < scan->hashes && lexer->lookahead == '#') {
+          take_raw(lexer, &behind);
+          found++;
+        }
+        if (found == scan->hashes) {
+          scan->string = false;
+        }
+      }
+      continue;
+    }
+    if (scan->comments > 0) {
+      if (c == '/' && next == '*') {
+        take_raw(lexer, &behind);
+        scan->comments++;
+      } else if (c == '*' && next == '/') {
+        take_raw(lexer, &behind);
+        scan->comments--;
+      }
+      continue;
+    }
+    if (c == '/' && next == '/') {
+      while (line_goes_on(lexer)) {
+        advance(lexer);
+      }
+      return;
+    }
+    if (c == '/' && next == '*') {
+      take_raw(lexer, &behind);
+      scan->comments = 1;
+      continue;
+    }
+    if (c == '"') {
+      scan->string = true;
+      scan->raw = at.before == 'r';
+      scan->hashes = scan->raw ? at.hashes : 0;
+      continue;
+    }
+    if (c != '\'' || !line_goes_on(lexer)) {
+      continue;
+    }
+    // A character, `'a'` or `'\n'`; anything else is a lifetime.
+    if (next == '\\') {
+      take_raw(lexer, &behind);
+      if (line_goes_on(lexer)) {
+        take_raw(lexer, &behind);
+      }
+      while (line_goes_on(lexer) && lexer->lookahead != '\'') {
+        take_raw(lexer, &behind);
+      }
+      if (line_goes_on(lexer)) {
+        take_raw(lexer, &behind);
+      }
+      continue;
+    }
+    if (next == '\'') {
+      continue;
+    }
+    int32_t inside = take_raw(lexer, &behind);
+    if (lexer->lookahead == '\'') {
+      take_raw(lexer, &behind);
+      continue;
+    }
+    // A lifetime: what was read after the quote is read as code.
+    if (inside == '/' && lexer->lookahead == '/') {
+      while (line_goes_on(lexer)) {
+        advance(lexer);
+      }
+      return;
+    }
+    if (inside == '/' && lexer->lookahead == '*') {
+      take_raw(lexer, &behind);
+      scan->comments = 1;
+    } else if (inside == '"') {
+      scan->string = true;
+      scan->raw = false;
+      scan->hashes = 0;
+    }
+  }
+}
+
 // The rest of this line and the lines after it that are indented deeper
 // than `base`: the body of `rust`, or of `name!`. Blank lines inside it
-// are part of it.
+// are part of it, and so is every line that a string or a block comment
+// runs on to.
 static void raw_text(TSLexer *lexer, uint16_t base) {
+  RawScan scan = {0, false, false, 0};
   for (;;) {
-    while (!lexer->eof(lexer) && lexer->lookahead != '\n') {
-      advance(lexer);
-    }
+    raw_line(lexer, &scan);
     lexer->mark_end(lexer);
+    if (scan.string || scan.comments > 0) {
+      if (lexer->eof(lexer)) {
+        return;
+      }
+      advance(lexer);
+      continue;
+    }
     uint16_t indent = 0;
     for (;;) {
       if (lexer->eof(lexer)) {
@@ -670,21 +887,9 @@ static void raw_text(TSLexer *lexer, uint16_t base) {
   }
 }
 
-// The rest of a block comment, after its `/`. Comments nest.
+// The rest of a block comment, after its `/`, as a token.
 static void block_comment(TSLexer *lexer) {
-  advance(lexer);
-  int depth = 1;
-  while (!lexer->eof(lexer) && depth > 0) {
-    int32_t c = lexer->lookahead;
-    advance(lexer);
-    if (c == '/' && lexer->lookahead == '*') {
-      advance(lexer);
-      depth++;
-    } else if (c == '*' && lexer->lookahead == '/') {
-      advance(lexer);
-      depth--;
-    }
-  }
+  comment_rest(lexer);
   lexer->mark_end(lexer);
 }
 
@@ -796,6 +1001,14 @@ static bool give(TSLexer *lexer, enum TokenType token) {
   return true;
 }
 
+// The code after a comment that started its line is laid out: a token of
+// no text, which the grammar skips, keeps that for the scans after it, so
+// that no later one takes itself for that code.
+static bool layout_done(Scanner *scanner, TSLexer *lexer, const bool *valid) {
+  scanner->line_indent = NO_LINE;
+  return valid[LAYOUT_DONE] && give(lexer, LAYOUT_DONE);
+}
+
 static bool give_dedent(Scanner *scanner, TSLexer *lexer, uint16_t column) {
   scanner->depth--;
   scanner->last = DEDENT_GIVEN;
@@ -808,11 +1021,20 @@ bool tree_sitter_rustim_external_scanner_scan(void *payload, TSLexer *lexer, con
   bool recovering = valid[ERROR_SENTINEL];
   bool layout = valid[NEWLINE] || valid[INDENT] || valid[DEDENT] || valid[RAW_TEXT];
 
-  uint16_t column = scanner->last != NOTHING || valid[DEDENT] ? (uint16_t)lexer->get_column(lexer) : 0;
+  bool kept = scanner->last != NOTHING || scanner->line_indent != NO_LINE;
+  uint16_t column = kept || valid[DEDENT] ? (uint16_t)lexer->get_column(lexer) : 0;
   uint8_t last = scanner->column == column ? scanner->last : NOTHING;
-  uint16_t line_indent = last == COMMENT_GIVEN ? scanner->line_indent : NO_LINE;
+  uint16_t line_indent = scanner->column == column ? scanner->line_indent : NO_LINE;
+  uint16_t line_first = scanner->line_first;
+  uint16_t line_first_column = scanner->line_first_column;
   scanner->last = NOTHING;
   scanner->line_indent = NO_LINE;
+
+  // `..[1, 2]`: the brackets start the end of the range.
+  if (valid[RANGE_END_MARK] && !recovering && (lexer->lookahead == '[' || lexer->lookahead == '(')) {
+    lexer->mark_end(lexer);
+    return give(lexer, RANGE_END_MARK);
+  }
 
   // Between the elements of a list in brackets, the end of a block stands
   // for the comma: `Point {\n  x: match n\n    0 -> 1\n  y: 2 }`.
@@ -821,8 +1043,12 @@ bool tree_sitter_rustim_external_scanner_scan(void *payload, TSLexer *lexer, con
   // A token of the layout has no text: it ends here, where it starts.
   lexer->mark_end(lexer);
   Next next = look_ahead(lexer, layout || block_end);
-  if (line_indent != NO_LINE && !next.line_ended) {
-    // The code after a comment that started the line.
+  // The code after a comment that started the line. Its first character,
+  // and where it is, tell it from a later scan that starts where the
+  // comment ended. A `/` was read.
+  bool after_comment = line_indent != NO_LINE && !next.line_ended && (uint16_t)next.first == line_first &&
+                       (uint16_t)(lexer->get_column(lexer) - (next.first == '/' ? 1 : 0)) == line_first_column;
+  if (after_comment) {
     next.line_ended = true;
     next.indent = line_indent;
   }
@@ -836,7 +1062,9 @@ bool tree_sitter_rustim_external_scanner_scan(void *payload, TSLexer *lexer, con
     return give(lexer, RAW_TEXT);
   }
 
-  // A block comment comes before what follows it is looked at.
+  // A block comment comes before what follows it is looked at. When it
+  // starts a line with code after it, the code is laid out where it starts,
+  // with the line's indentation.
   if (next.block_comment) {
     if (next.consumed) {
       return false;
@@ -844,7 +1072,22 @@ bool tree_sitter_rustim_external_scanner_scan(void *payload, TSLexer *lexer, con
     block_comment(lexer);
     scanner->last = COMMENT_GIVEN;
     scanner->column = (uint16_t)lexer->get_column(lexer);
-    scanner->line_indent = next.line_ended ? next.indent : NO_LINE;
+    if (next.line_ended) {
+      // The token has ended: what follows is only looked at.
+      spaces(lexer);
+      int32_t first = lexer->lookahead;
+      uint16_t first_column = (uint16_t)lexer->get_column(lexer);
+      bool code = !lexer->eof(lexer) && first != '\n' && first != '\r';
+      if (first == '/') {
+        advance(lexer);
+        code = lexer->lookahead != '/';
+      }
+      if (code && layout) {
+        scanner->line_indent = next.indent;
+        scanner->line_first = (uint16_t)first;
+        scanner->line_first_column = first_column;
+      }
+    }
     return give(lexer, BLOCK_COMMENT);
   }
 
@@ -862,11 +1105,17 @@ bool tree_sitter_rustim_external_scanner_scan(void *payload, TSLexer *lexer, con
   }
 
   if (layout && next.line_ended) {
+    if (after_comment) {
+      scanner->line_indent = line_indent;
+      scanner->line_first = line_first;
+      scanner->line_first_column = line_first_column;
+      scanner->column = column;
+    }
     if (!next.at_end && next.indent >= current && (valid[NEWLINE] || valid[INDENT]) && next.first != '/') {
       // `else` goes on with an `if` of this block, not of a block inside it.
       bool follows = next.indent == current || !valid[INDENT];
       if (continues(lexer, follows, &read)) {
-        return false;
+        return after_comment && layout_done(scanner, lexer, valid);
       }
     }
     if (valid[INDENT] && !next.at_end && next.indent > current && scanner->depth < MAX_DEPTH) {
@@ -881,6 +1130,10 @@ bool tree_sitter_rustim_external_scanner_scan(void *payload, TSLexer *lexer, con
     bool closes = c == ')' || c == ']' || c == '}' || c == ';' || c == ',';
     if (valid[DEDENT] && scanner->depth > 0 && (next.indent < current || (closes && !next.at_end))) {
       return give_dedent(scanner, lexer, column);
+    }
+    scanner->line_indent = NO_LINE;
+    if (after_comment && !recovering) {
+      return layout_done(scanner, lexer, valid);
     }
   } else if (layout && !recovering && (c == ')' || c == ']' || c == '}')) {
     // Still on the line. A closing bracket ends the blocks that were
@@ -900,17 +1153,8 @@ bool tree_sitter_rustim_external_scanner_scan(void *payload, TSLexer *lexer, con
     return read == 't' && !recovering && soft_keyword(lexer, valid, read);
   }
 
-  // `*const T`, `*mut T`: the `*` of a pointer type.
-  if (c == '*' && valid[POINTER_STAR] && !recovering) {
-    advance(lexer);
-    lexer->mark_end(lexer);
-    spaces(lexer);
-    bool pointer = lexer->lookahead == 'c' ? starts_with_word(lexer, "const") : starts_with_word(lexer, "mut");
-    return pointer && give(lexer, POINTER_STAR);
-  }
-
   // `r` starts a raw string, or the word `rust`.
-  if (c == 'r' && (valid[STRING_LITERAL] || valid[RUST_KW])) {
+  if (c == 'r' && (valid[STRING_LITERAL] || valid[RUST_KW] || valid[RAW_KW])) {
     advance(lexer);
     if (lexer->lookahead == '"' || lexer->lookahead == '#') {
       return valid[STRING_LITERAL] && string(lexer, true) && give(lexer, STRING_LITERAL);
@@ -924,7 +1168,7 @@ bool tree_sitter_rustim_external_scanner_scan(void *payload, TSLexer *lexer, con
     return string(lexer, false) && give(lexer, STRING_LITERAL);
   }
 
-  if (!recovering && (valid[TEST_KW] || valid[UNION_KW] || valid[SAFE_KW])) {
+  if (!recovering && (valid[TEST_KW] || valid[UNION_KW] || valid[SAFE_KW] || valid[MATCHES_KW])) {
     return soft_keyword(lexer, valid, 0);
   }
   return false;
