@@ -73,6 +73,12 @@ struct Emitter {
     labels: Vec<String>,
     /// The parameter names of the `.name` shorthand closures being emitted.
     it_names: Vec<String>,
+    /// How many `break`s have been written, those in the braces of format
+    /// strings too, which the parser leaves as text.
+    breaks: usize,
+    /// The loops written with a `break` in them: one with none never ends
+    /// (spec 12).
+    breaking_loops: Vec<Span>,
     /// Every word of the source text, for choosing names it does not use.
     words: std::collections::HashSet<String>,
     errors: Vec<Diag>,
@@ -141,6 +147,8 @@ pub fn emit_with_comments(file: &File, src: &str, comments: Vec<Comment>) -> Res
         inner_targets: Vec::new(),
         labels: Vec::new(),
         it_names: Vec::new(),
+        breaks: 0,
+        breaking_loops: Vec::new(),
         words: src
             .split(|c: char| !(c.is_alphanumeric() || c == '_'))
             .filter(|w| !w.is_empty())
@@ -2462,7 +2470,8 @@ impl Emitter {
     /// function of the file that returns `!`; or a `loop` with no `break`
     /// in it. Parentheses and generic arguments change nothing. A function
     /// or a local that takes a builtin's name, where the statement is, is
-    /// not the builtin; a local named `process` is not the module.
+    /// not the builtin; a local named `process` is not the module. Asked
+    /// once the expression is written.
     fn expr_never_ends(&self, e: &Expr) -> bool {
         fn path(e: &Expr) -> Vec<&str> {
             match &e.kind {
@@ -2498,8 +2507,10 @@ impl Emitter {
             }
             ExprKind::MacroCall { path: callee, .. } => matches!(path(callee).as_slice(), [name] if panics(name)),
             ExprKind::Return(_) => true,
-            // Read whole: a `break` anywhere in it may leave it.
-            ExprKind::Loop { body, .. } => !format!("{body:?}").contains("Break {"),
+            // A `break` anywhere in it may leave it. The loop has been
+            // written, and with it the code in the braces of its format
+            // strings.
+            ExprKind::Loop { .. } => !self.breaking_loops.contains(&e.span),
             _ => false,
         }
     }
@@ -3049,7 +3060,11 @@ impl Emitter {
             ExprKind::Loop { label, body } => {
                 self.label(label);
                 self.w("loop ");
+                let breaks = self.breaks;
                 self.own_loop(label, |s| s.block(body, Ctx::Unit));
+                if self.breaks > breaks {
+                    self.breaking_loops.push(e.span);
+                }
                 self.labels.truncate(self.labels.len() - usize::from(label.is_some()));
             }
             ExprKind::For { label, pat, iter, body } => {
@@ -3148,6 +3163,7 @@ impl Emitter {
                 }
             }
             ExprKind::Break { label, value } => {
+                self.breaks += 1;
                 self.check_hidden_loop("break", label, e.span);
                 let wrap = self.jump_opens(value.is_some());
                 self.w("break");

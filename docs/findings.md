@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 46 | 46 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 47 | 47 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 28 | 28 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 27 | 25 | 2 |
-| **All** | **185** | **181** | **4** |
+| **All** | **186** | **182** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1128,6 +1128,29 @@ for it, with the help to drop the `f`, or to put the value after a
 string that says where it goes. A raw string is a format string still,
 as in Rust. Test: two errors in `golden.rs`, and an example on the page
 of RIM0017.
+
+### C47. A program that ends with a loop whose only `break` is in a format string loses its `Ok(())`
+
+- [x] fixed: *See a break in the braces of a format string in a program's last loop*
+
+*(Found in the fifth round, by the generated programs, 2026-12-13.)*
+
+```
+let mut n = 0
+loop
+  n += 1
+  println("{n}: {if n < 3 then "go" else break}")   // no Ok(()) after the loop
+```
+
+A program's `main` ends with `Ok(())` unless its last statement never
+ends, and a `loop` with no `break` in it never ends (spec 12). `rim`
+looked for the `break` in the loop as the parser read it, which leaves
+the code in the braces of a format string as text, so a `break` there
+went unseen: the loop was taken to run for ever, `Ok(())` was left out,
+and rustc refused `main` with E0308, since a loop that can end has the
+type `()`. The spec needed no change: the braces hold ordinary code.
+`rim` now counts the `break`s it writes, those in the braces too, and
+asks of the loop once it is written. Test: `tests/generated/scripts/C47.rim`.
 
 ## R: valid Rustim, rejected
 
