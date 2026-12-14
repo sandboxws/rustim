@@ -1040,9 +1040,11 @@ rust
 ```
 
 Text inside string literals in a `rust` block is kept exactly, relative to the
-block's left edge. A string that runs over several lines keeps every line as
-it is, also one that starts to the left of the block or holds only spaces.
-The same goes for a macro body written as an indented block.
+block's left edge, where its least indented line outside a string starts.
+Each line of a string that runs over several lines loses the spaces left of
+that edge and keeps the rest: a line that starts to the left of the block
+loses the spaces it has, and one that holds only spaces, or nothing, is kept
+too. The same goes for a macro body written as an indented block.
 
 A crate may also mix `.rim` and `.rs` files freely. `mod legacy` finds
 `legacy.rs` exactly as it would find `legacy.rim`.

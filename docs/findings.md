@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 32 | 30 | 2 |
-| **All** | **199** | **195** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 33 | 31 | 2 |
+| **All** | **200** | **196** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -3027,3 +3027,25 @@ names, without `mut`, and `_` for any other pattern, and keeps the
 patterns in the impl, where the body is. Spec 6 said nothing of it, and
 the model wrote `fn count(mut self, ...)` in the trait. The spec now says
 so.
+
+### E33. The spec says that a line of a string left of a `rust` block is kept as it is
+
+- [x] fixed: *Say what the lines of a string in a rust block keep*
+
+*(Found in the fifth round, while the model was taught raw Rust, 2026-12-13.)*
+
+```
+rust
+  const K: &str = "p
+    q
+ r";
+```
+
+Spec 10 kept the text of strings in a `rust` block relative to the
+block's left edge, and then said that a line of a string that starts to
+the left of the block is kept as it is, which reads as keeping its own
+spaces: ` r` here. `rim` takes the spaces left of the edge from each line
+of a string, and all of a line's spaces when it has fewer, so that the
+string here is `"p\n  q\nr"` wherever the block stands. The spec now says
+so, and where the edge is: where the least indented line outside a string
+starts.
