@@ -9,10 +9,12 @@
 //! means it.
 //!
 //! The run is the same every time. `RIM_GENERATED=100000` runs that many
-//! cases (the default is small enough for every test run), and
-//! `RIM_GENERATED_SEED` starts somewhere else. A failing case is made as
-//! small as it will go and written to `target/generated/case-<n>/`. The
-//! cases in `tests/generated/` are bugs found this way, and run first.
+//! cases (the default is small enough for every test run),
+//! `RIM_GENERATED_SEED` starts somewhere else, and `RIM_GENERATED_THREADS`
+//! sets how many threads check them (half the cores by default). A failing
+//! case is made as small as it will go and written to
+//! `target/generated/case-<n>/`. The cases in `tests/generated/` are bugs
+//! found this way, and run first.
 
 #[allow(dead_code)]
 #[path = "../../src/import/normalize.rs"]
@@ -791,7 +793,7 @@ fn run(cases: u64, seed: u64) {
     let failed = AtomicUsize::new(failures.len());
     let lines = AtomicU64::new(0);
     let found = Mutex::new(Vec::new());
-    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
+    let workers = model::workers();
     std::thread::scope(|scope| {
         for _ in 0..workers {
             let work = || {

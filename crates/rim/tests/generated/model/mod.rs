@@ -31,3 +31,10 @@ impl Case {
 pub fn case(seed: u64) -> Case {
     Case::new(generate::file(seed))
 }
+
+/// How many threads a run checks its cases on: `RIM_GENERATED_THREADS`, or
+/// half the cores, at most 16, so that the machine stays usable meanwhile.
+pub fn workers() -> usize {
+    let half = std::thread::available_parallelism().map_or(4, |n| n.get()) / 2;
+    std::env::var("RIM_GENERATED_THREADS").ok().and_then(|n| n.parse().ok()).unwrap_or(half.min(16)).max(1)
+}

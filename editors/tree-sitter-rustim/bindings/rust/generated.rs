@@ -5,7 +5,8 @@
 //!
 //! The run is the same every time, and the programs are those that the
 //! compiler is checked with, from the same `RIM_GENERATED` and
-//! `RIM_GENERATED_SEED`. A program that does not parse is made as small as
+//! `RIM_GENERATED_SEED`, on as many threads (`RIM_GENERATED_THREADS`, half
+//! the cores by default). A program that does not parse is made as small as
 //! it goes and written to `target/generated/tree-sitter-<n>/`.
 
 #[allow(dead_code)]
@@ -121,7 +122,7 @@ fn generated_programs_parse_and_use_every_rule() {
     let lines = AtomicU64::new(0);
     let found = Mutex::new(Vec::new());
     let seen = Mutex::new(BTreeSet::new());
-    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
+    let workers = model::workers();
     std::thread::scope(|scope| {
         for _ in 0..workers {
             let work = || {

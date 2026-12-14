@@ -49,7 +49,7 @@ speed:
 fuzz n="300000":
     RIM_FUZZ={{ n }} cargo test --release -p rustim --test fuzz
 
-# `n` generated programs checked against a model of the spec, then read by the tree-sitter grammar; a case that fails is written to target/generated/.
+# `n` generated programs checked against a model of the spec, then read by the tree-sitter grammar; a case that fails is written to target/generated/. They run on half the cores, or on `RIM_GENERATED_THREADS` threads.
 [group('dev')]
 generated n="100000" seed="0":
     RIM_GENERATED={{ n }} RIM_GENERATED_SEED={{ seed }} cargo test --release -p rustim-cli --test generated -- --nocapture generated_programs
