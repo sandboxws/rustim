@@ -124,8 +124,40 @@ impl Gen {
                 return;
             }
         };
+        // A pipe is a call of its target (spec 7).
+        let call = if self.r.one_in(3) { self.piped(call) } else { call };
         let call = if self.r.one_in(5) { Expr::Paren(Box::new(call)) } else { call };
         stmts.push(Stmt::Expr(call));
+    }
+
+    /// A call written as a pipe, `a |> f(b)` for `f(a, b)`, where it has an
+    /// argument to pipe.
+    fn piped(&mut self, call: Expr) -> Expr {
+        let (mut func, mut args) = match call {
+            Expr::Call(f, args) if !args.is_empty() => match *f {
+                Expr::Path(segs) => (PipeFn::Path(segs), args),
+                Expr::Local(name) => (PipeFn::Local(name), args),
+                f => return Expr::Call(Box::new(f), args),
+            },
+            Expr::Method { recv, name, args_ty, args } if !args.is_empty() => (PipeFn::Method { recv, name, args_ty }, args),
+            other => return other,
+        };
+        // An attribute goes before an argument, not before the value of a
+        // pipe.
+        let value = match args.remove(0) {
+            Expr::Attributed(_, x) => *x,
+            x => x,
+        };
+        let args = if args.is_empty() && self.r.one_in(2) { None } else { Some(args) };
+        // With no call after it, `g3[T]` is an index: `g3::[T]` (spec 5).
+        if args.is_none()
+            && let PipeFn::Path(segs) = &mut func
+        {
+            for s in segs.iter_mut().filter(|s| !s.args.is_empty()) {
+                s.turbofish = true;
+            }
+        }
+        Expr::Pipe(Box::new(value), Box::new(PipeTarget { func, args, tries: 0 }))
     }
 
     /// `exit` and its code, or `abort`.

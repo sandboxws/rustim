@@ -117,6 +117,7 @@ impl Gen {
         let mut p = self.path(&[&name, "default"], &[]);
         if let Expr::Path(segs) = &mut p {
             segs[0].args = args;
+            segs[0].turbofish = self.r.one_in(4);
         }
         Some((p, 0))
     }
@@ -663,6 +664,7 @@ impl Gen {
             let consts = def.generics.iter().any(|g| matches!(g, GenericParam::Const(..)));
             if !lifetimes && !consts && let Expr::Path(s) = &mut e {
                 s[0].args = args;
+                s[0].turbofish = self.r.one_in(4);
             }
         }
         Some((e, n))

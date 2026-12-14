@@ -632,6 +632,25 @@ impl Edit {
                     self.expr(a);
                 }
             }
+            Expr::Pipe(value, target) => {
+                self.expr(value);
+                match &mut target.func {
+                    PipeFn::Path(segs) => {
+                        for t in segs.iter_mut().flat_map(|s| &mut s.args) {
+                            self.ty(t);
+                        }
+                    }
+                    PipeFn::Method { args_ty, .. } => {
+                        for t in args_ty {
+                            self.ty(t);
+                        }
+                    }
+                    PipeFn::Local(_) | PipeFn::Dbg => {}
+                }
+                for a in target.args.iter_mut().flatten() {
+                    self.expr(a);
+                }
+            }
             Expr::Closure { params, ret, body, .. } => {
                 self.closure_params(params);
                 if let Some(t) = ret {
@@ -965,6 +984,23 @@ fn replacements(e: &Expr) -> Vec<Expr> {
             let min = if matches!(*name, "assert" | "debug_assert") { 1 } else { 0 };
             if args.len() > min {
                 out.extend((0..args.len()).map(|i| Expr::Builtin(name, without(args, i))));
+            }
+        }
+        Expr::Pipe(value, t) => {
+            out.push((**value).clone());
+            out.extend(t.args.iter().flatten().cloned());
+            out.push(pipe_call(value, t));
+            let with = |t2: PipeTarget| Expr::Pipe(value.clone(), Box::new(t2));
+            if let Some(args) = &t.args {
+                for i in 0..args.len() {
+                    out.push(with(PipeTarget { args: Some(without(args, i)), ..(**t).clone() }));
+                }
+                if args.is_empty() {
+                    out.push(with(PipeTarget { args: None, ..(**t).clone() }));
+                }
+            }
+            if t.tries > 0 {
+                out.push(with(PipeTarget { tries: t.tries - 1, ..(**t).clone() }));
             }
         }
         Expr::Method { recv, name, args_ty, args } => {
@@ -1801,6 +1837,41 @@ impl Validator {
         self.scopes.iter().any(|s| s.iter().any(|n| n == name))
     }
 
+    /// The right side of `|>`: a function name or a call of one (spec 7).
+    fn pipe_target(&mut self, t: &PipeTarget) {
+        match &t.func {
+            PipeFn::Path(segs) => {
+                // A builtin macro cannot be the target, unless a function
+                // takes its name; `matches` is always the macro.
+                if let [s] = &segs[..]
+                    && (s.name == "matches"
+                        || TAKEN_OVER.contains(&s.name.as_str()) && !self.imports.contains(&s.name) && !self.bound(&s.name))
+                {
+                    self.ok = false;
+                }
+                self.path(segs, t.args.is_some());
+            }
+            PipeFn::Local(name) => {
+                if name == "matches" || !self.bound(name) {
+                    self.ok = false;
+                }
+            }
+            PipeFn::Method { recv, args_ty, .. } => {
+                args_ty.iter().for_each(|t| self.ty(t));
+                // Of a local value, or of its field.
+                let root = match &**recv {
+                    Expr::Field(x, _) | Expr::TupleField(x, _) => &**x,
+                    x => x,
+                };
+                if !matches!(root, Expr::Local(name) if self.bound(name)) {
+                    self.ok = false;
+                }
+            }
+            PipeFn::Dbg => self.builtin_free("dbg"),
+        }
+        t.args.iter().flatten().for_each(|a| self.element(a));
+    }
+
     /// A builtin macro is called only where no function takes its name.
     fn builtin_free(&mut self, name: &str) {
         if self.imports.iter().any(|n| n == name) || self.bound(name) {
@@ -1950,8 +2021,10 @@ impl Validator {
         if segs.len() > 1 && self.bound(&segs[0].name) && segs[1].sep != Sep::Colons {
             self.ok = false;
         }
+        // After a lowercase name, `[...]` is generic arguments only when a
+        // call follows, and `::[...]` always (spec 5).
         let lowercase = |s: &Seg| s.name.starts_with(|c: char| c.is_lowercase()) && !self.types.contains(&s.name);
-        if !called && segs.iter().any(|s| !s.args.is_empty() && lowercase(s)) {
+        if !called && segs.iter().any(|s| !s.args.is_empty() && !s.turbofish && lowercase(s)) {
             self.ok = false;
         }
         segs.iter().flat_map(|s| &s.args).for_each(|t| self.ty(t));
@@ -2131,6 +2204,10 @@ impl Validator {
                 for a in args {
                     self.mid(a);
                 }
+            }
+            Expr::Pipe(value, target) => {
+                self.mid(value);
+                self.pipe_target(target);
             }
             Expr::Method { recv, args_ty, args, .. } => {
                 args_ty.iter().for_each(|t| self.ty(t));

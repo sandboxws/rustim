@@ -134,6 +134,7 @@ pub fn starts_global(e: &Expr) -> bool {
         | Expr::Assign(x, _)
         | Expr::Compound(_, x, _)
         | Expr::Range { start: Some(x), .. } => starts_global(x),
+        Expr::Pipe(_, t) => matches!(&t.func, PipeFn::Path(segs) if segs[0].name.is_empty()),
         _ => false,
     }
 }
@@ -464,6 +465,53 @@ pub struct Seg {
     pub args: Vec<Type>,
     /// The separator before it.
     pub sep: Sep,
+    /// Whether its arguments are written `::[...]`, which always means
+    /// generic arguments (spec 5).
+    pub turbofish: bool,
+}
+
+/// What the right side of `|>` calls (spec 7).
+#[derive(Clone, Debug)]
+pub enum PipeFn {
+    /// A function, a constructor or a variant by its path: `f`, `m0.f0`,
+    /// `Shape.Circle`, `Vec[u8].from`.
+    Path(Vec<Seg>),
+    /// A closure or a function pointer in a local.
+    Local(String),
+    /// A method of a local value, or of its field: `list.push`,
+    /// `self.a.max`.
+    Method { recv: Box<Expr>, name: String, args_ty: Vec<Type> },
+    /// `dbg`, the one builtin macro that takes a value first.
+    Dbg,
+}
+
+/// The right side of `|>`: what it calls, the arguments after the value if
+/// written in parentheses, and how many `?` follow.
+#[derive(Clone, Debug)]
+pub struct PipeTarget {
+    pub func: PipeFn,
+    pub args: Option<Vec<Expr>>,
+    pub tries: usize,
+}
+
+/// The call a pipe means: `value |> f(args)` calls `f` with the value as
+/// its first argument, and a `?` after the target applies to the call
+/// (spec 7).
+pub fn pipe_call(value: &Expr, t: &PipeTarget) -> Expr {
+    let mut args = vec![value.clone()];
+    args.extend(t.args.iter().flatten().cloned());
+    let mut call = match &t.func {
+        PipeFn::Path(segs) => Expr::Call(Box::new(Expr::Path(segs.clone())), args),
+        PipeFn::Local(name) => Expr::Call(Box::new(Expr::Local(name.clone())), args),
+        PipeFn::Method { recv, name, args_ty } => {
+            Expr::Method { recv: recv.clone(), name: name.clone(), args_ty: args_ty.clone(), args }
+        }
+        PipeFn::Dbg => Expr::Builtin("dbg", args),
+    };
+    for _ in 0..t.tries {
+        call = Expr::Try(Box::new(call));
+    }
+    call
 }
 
 #[derive(Clone, Debug)]
@@ -644,6 +692,8 @@ pub enum Expr {
     TupleField(Box<Expr>, usize),
     Index(Box<Expr>, Box<Expr>),
     Try(Box<Expr>),
+    /// `value |> target`.
+    Pipe(Box<Expr>, Box<PipeTarget>),
     Closure { moves: bool, params: Vec<(Pat, Option<Type>)>, ret: Option<Type>, body: Box<Expr> },
     /// A closure whose body is an indented block.
     ClosureBlock { moves: bool, params: Vec<(Pat, Option<Type>)>, ret: Option<Type>, body: Block },

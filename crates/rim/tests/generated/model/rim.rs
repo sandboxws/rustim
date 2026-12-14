@@ -24,6 +24,9 @@ pub fn member(name: &str) -> String {
 const LOWEST: u8 = 0;
 const ASSIGN: u8 = 1;
 const CLOSURE: u8 = 2;
+/// `|>` binds looser than every other operator, ranges included, and
+/// tighter than assignment (spec 7).
+const PIPE: u8 = 3;
 const RANGE: u8 = 4;
 const OR: u8 = 5;
 const AND: u8 = 6;
@@ -69,6 +72,7 @@ fn prec(e: &Expr) -> u8 {
             CLOSURE
         }
         Expr::Range { .. } => RANGE,
+        Expr::Pipe(..) => PIPE,
         Expr::Binary(op, ..) => binprec(*op),
         Expr::Unary(UnOp::Not, _) => NOT,
         Expr::Unary(..) | Expr::Ref { .. } => PREFIX,
@@ -321,6 +325,58 @@ fn generated_name(n: &str) -> bool {
 impl Printer {
     fn w(&mut self, s: &str) {
         self.out.push_str(s);
+    }
+
+    /// The value of `let` in a condition. It ends before `and`, as in Rust,
+    /// and `or` there would be as unclear (spec A.7). It may be a range of
+    /// such values, and a pipe of one.
+    fn let_value(&mut self, e: &Expr, ctx: Ctx) {
+        match e {
+            Expr::Range { start, end, inclusive } => {
+                if let Some(s) = start {
+                    self.expr(s, Ctx { min: NOT, follows: true });
+                }
+                self.w(if *inclusive { "..=" } else { ".." });
+                if let Some(x) = end {
+                    self.expr(x, Ctx { min: NOT, ..ctx });
+                }
+            }
+            Expr::Pipe(value, target) => {
+                let open = matches!(**value, Expr::Range { end: None, .. });
+                self.let_value(value, Ctx { follows: !open, ..ctx });
+                self.w(" |> ");
+                self.pipe_target(target);
+            }
+            _ => self.expr(e, Ctx { min: NOT, ..ctx }),
+        }
+    }
+
+    /// The right side of `|>`.
+    fn pipe_target(&mut self, t: &PipeTarget) {
+        match &t.func {
+            PipeFn::Path(segs) => self.expr(&Expr::Path(segs.clone()), Ctx { min: POSTFIX, follows: true }),
+            PipeFn::Local(name) => self.name(name),
+            PipeFn::Method { recv, name, args_ty } => {
+                self.receiver(recv);
+                self.w(".");
+                self.w(&member(name));
+                if !args_ty.is_empty() {
+                    // With no call after it, `f[T]` is an index (spec 5).
+                    self.w(if t.args.is_some() { "[" } else { "::[" });
+                    self.types(args_ty);
+                    self.w("]");
+                }
+            }
+            PipeFn::Dbg => self.w("dbg"),
+        }
+        if let Some(args) = &t.args {
+            self.w("(");
+            self.list(args);
+            self.w(")");
+        }
+        for _ in 0..t.tries {
+            self.w("?");
+        }
     }
 
     fn name(&mut self, n: &str) {
@@ -949,21 +1005,7 @@ impl Printer {
                             self.w("let ");
                             self.pat(p);
                             self.w(" = ");
-                            // What follows `=` ends at `and`, as in Rust,
-                            // and `or` there would be as unclear. It may be
-                            // a range, whose ends are written the same way.
-                            match e {
-                                Expr::Range { start, end, inclusive } => {
-                                    if let Some(s) = start {
-                                        self.expr(s, Ctx { min: NOT, follows: true });
-                                    }
-                                    self.w(if *inclusive { "..=" } else { ".." });
-                                    if let Some(x) = end {
-                                        self.expr(x, Ctx { min: NOT, ..ctx });
-                                    }
-                                }
-                                _ => self.expr(e, Ctx { min: NOT, ..ctx }),
-                            }
+                            self.let_value(e, ctx);
                         }
                     }
                 }
@@ -1082,7 +1124,7 @@ impl Printer {
                         self.name(&s.name);
                     }
                     if !s.args.is_empty() {
-                        self.w("[");
+                        self.w(if s.turbofish { "::[" } else { "[" });
                         self.types(&s.args);
                         self.w("]");
                     }
@@ -1176,6 +1218,14 @@ impl Printer {
             Expr::Try(x) => {
                 self.expr(x, Ctx { min: POSTFIX, follows: true });
                 self.w("?");
+            }
+            Expr::Pipe(value, target) => {
+                // A range with no end may stand before `|>`, which cannot
+                // start one.
+                let open = matches!(**value, Expr::Range { end: None, .. });
+                self.expr(value, Ctx { min: PIPE, follows: !open });
+                self.w(" |> ");
+                self.pipe_target(target);
             }
             Expr::Closure { moves, params, ret, body } => {
                 self.closure_head(*moves, params, ret.as_ref());

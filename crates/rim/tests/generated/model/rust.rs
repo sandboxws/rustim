@@ -141,6 +141,8 @@ fn expr_never_ends(e: &Expr, items: &[Item], locals: &[String]) -> bool {
     let local = |name: &str| locals.iter().any(|l| l == name);
     match e {
         Expr::Paren(inner) => expr_never_ends(inner, items, locals),
+        // A pipe is a call of its target.
+        Expr::Pipe(value, target) => expr_never_ends(&pipe_call(value, target), items, locals),
         Expr::Return(_) | Expr::FormatCall(FormatMacro::Panic, _) => true,
         Expr::Builtin(name, _) => matches!(*name, "todo" | "unimplemented" | "unreachable"),
         Expr::Call(callee, _) => {
@@ -1534,6 +1536,7 @@ impl Printer {
                 self.sub(x);
                 self.w("?");
             }
+            Expr::Pipe(value, target) => self.expr(&pipe_call(value, target)),
             // A `return` in a closure is the closure's.
             Expr::Closure { moves, params, ret, body } => {
                 let script_main = std::mem::take(&mut self.script_main);

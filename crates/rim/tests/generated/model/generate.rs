@@ -685,6 +685,7 @@ impl Gen {
                     } else {
                         Sep::Dot
                     },
+                    turbofish: i + 1 == n && !last_args.is_empty() && self.r.one_in(4),
                 })
                 .collect(),
         )
@@ -729,6 +730,7 @@ impl Gen {
                 let mut p = self.path(&["Vec", "with_capacity"], &[]);
                 if let Expr::Path(segs) = &mut p {
                     segs[0].args = vec![t];
+                    segs[0].turbofish = self.r.one_in(4);
                 }
                 (p, 1)
             }
@@ -764,7 +766,7 @@ impl Gen {
             return self.atom();
         }
         let d = depth - 1;
-        let weights = [12, 16, 6, 4, 4, 3, 12, 14, 5, 3, 3, 4, 4, 3, 3, 3, 3, 2, 2, 2, 3, 2];
+        let weights = [12, 16, 6, 4, 4, 3, 12, 14, 5, 3, 3, 4, 4, 3, 3, 3, 3, 2, 2, 2, 3, 2, 4];
         match self.r.weighted(&weights) {
             0 => self.atom(),
             1 => {
@@ -879,8 +881,100 @@ impl Gen {
             }
             19 => Expr::Paren(Box::new(self.expr(d))),
             20 => self.literal_receiver(),
-            _ => self.builtin(d),
+            21 => self.builtin(d),
+            _ => {
+                let value = self.expr(d);
+                let target = self.pipe_target(d);
+                Expr::Pipe(Box::new(value), Box::new(target))
+            }
         }
+    }
+
+    /// The right side of `|>` (spec 7): a function by its path or in a
+    /// local, a method of a local value or of its field, or `dbg`; with the
+    /// arguments after the value, or no parentheses; and any `?` after it.
+    fn pipe_target(&mut self, d: usize) -> PipeTarget {
+        let (func, arity) = match self.r.below(8) {
+            0 | 1 => match self.pipe_method() {
+                Some(m) => m,
+                None => self.pipe_fn(),
+            },
+            2 if !self.taken("dbg") => (PipeFn::Dbg, 1 + self.r.below(2)),
+            // A builtin's name, which a function of the file takes over.
+            3 => {
+                let names: Vec<&str> = TAKEN_OVER.iter().copied().filter(|n| self.taken(n)).collect();
+                match names[..] {
+                    [] => self.pipe_fn(),
+                    _ => {
+                        let name = *self.r.pick(&names);
+                        if self.in_scope(name) {
+                            (PipeFn::Local(name.to_string()), 1)
+                        } else {
+                            let Expr::Path(segs) = self.path(&[name], &[]) else { unreachable!() };
+                            (PipeFn::Path(segs), 1)
+                        }
+                    }
+                }
+            }
+            _ => self.pipe_fn(),
+        };
+        let rest = arity.saturating_sub(1);
+        let args = if rest > 0 || self.r.one_in(3) { Some(self.args(rest, d)) } else { None };
+        let mut func = func;
+        // With no call after it, `f[T]` is an index: generic arguments
+        // there are written `f::[T]` (spec 5).
+        if args.is_none()
+            && let PipeFn::Path(segs) = &mut func
+        {
+            for s in segs.iter_mut().filter(|s| !s.args.is_empty() && s.name.starts_with(|c: char| c.is_lowercase())) {
+                s.turbofish = true;
+            }
+        }
+        let tries = self.r.weighted(&[8, 2, 1]);
+        PipeTarget { func, args, tries }
+    }
+
+    /// A function to pipe into: one to call, by its path or in a local.
+    fn pipe_fn(&mut self) -> (PipeFn, usize) {
+        match self.callee() {
+            (Expr::Path(segs), n) => (PipeFn::Path(segs), n),
+            (Expr::Local(name), n) => (PipeFn::Local(name), n),
+            (other, _) => unreachable!("a callee is a path or a local: {other:?}"),
+        }
+    }
+
+    /// A method to pipe into: of `self` in a method of a type, of a field
+    /// of `self`, or of a local, with the arguments it takes.
+    fn pipe_method(&mut self) -> Option<(PipeFn, usize)> {
+        if self.r.one_in(3)
+            && let Some(Expr::Method { recv, name, args_ty, args }) = self.self_method(0)
+        {
+            return Some((PipeFn::Method { recv, name, args_ty }, args.len()));
+        }
+        let recv = match self.r.one_in(3).then(|| self.self_field()).flatten() {
+            Some(field) => field,
+            None => {
+                let locals = self.locals();
+                if locals.is_empty() {
+                    return None;
+                }
+                Expr::Local(self.r.pick(&locals).clone())
+            }
+        };
+        let (name, arity, args_ty): (&str, usize, Vec<Type>) = match self.r.below(10) {
+            0 => ("push", 1, vec![]),
+            1 => ("contains", 1, vec![]),
+            2 => ("get", 1, vec![]),
+            3 => ("max", 1, vec![]),
+            4 => ("pow", 1, vec![]),
+            5 => ("unwrap_or", 1, vec![]),
+            6 => ("extend", 1, vec![]),
+            7 => ("convert", 1, vec![Type::Name("i32".into())]),
+            // Names that are words of Rustim: plain after a dot.
+            8 => ("and", 1, vec![]),
+            _ => ("or", 2, vec![]),
+        };
+        Some((PipeFn::Method { recv: Box::new(recv), name: name.into(), args_ty }, arity))
     }
 
     /// A method called on a literal, which the lexer must not read as a
