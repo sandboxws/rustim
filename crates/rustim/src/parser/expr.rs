@@ -280,8 +280,9 @@ impl Parser {
                     let iter = self.range().and_then(|e| self.pipes(e, start))?;
                     clauses.push(Clause::For { pat, iter });
                 } else if self.eat_kw("if") {
+                    // A condition, as `if` takes one: a range, or a pipe.
                     let start = self.span();
-                    let cond = self.binary(0).and_then(|e| self.pipes(e, start))?;
+                    let cond = self.range().and_then(|e| self.pipes(e, start))?;
                     clauses.push(Clause::If(cond));
                 } else {
                     return Ok(clauses);

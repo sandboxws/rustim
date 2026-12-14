@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 39 | 39 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 20 | 20 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 21 | 21 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 25 | 23 | 2 |
-| **All** | **165** | **161** | **4** |
+| **All** | **166** | **162** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1230,6 +1230,23 @@ a `let` in a condition it read none either, so the pipe that `if` reads
 took the whole `let` for its value: `id(let Some(n) = o)`. Each place now
 reads a pipe. In a `let`, the pipe ends before `and` and `or`, as the
 value does: `if let Some(n) = o |> id and n > 0`.
+
+### R21. A range is refused in a comprehension's `if` clause, or ends the clauses
+
+- [x] fixed: *Read a comprehension's if clause as a condition*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+vec(x for x in xs if lo..hi |> within(x))
+(1 for _ in xs if ..=1)          // expected an expression, found `..=`
+```
+
+The `if` clause of a comprehension was read as an operation, which takes
+no range, though A.7 gives it a `condition`, as `if` has. A range at its
+start was refused. One after a value ended the clauses, and then took the
+whole comprehension for its start. The clause is now read as `if` reads
+its condition. Test: `tests/generated/R21.rim`.
 
 ## B: robustness
 
