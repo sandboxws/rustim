@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 49 | 49 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 50 | 50 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 29 | 29 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 32 | 30 | 2 |
-| **All** | **196** | **192** | **4** |
+| **All** | **197** | **193** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1197,6 +1197,27 @@ of it, unless `.` or `?` follows: `count! { a b } - n` was the statement
 `json! { 1 } == 1` did not parse. The macro now goes in parentheses there,
 as `vec(... for ...)` does (C40), unless it is all of the statement, where
 it may stand for statements and items. Test: `tests/generated/C49.rim`.
+
+### C50. `macro_rules!` at the top of a single-file program goes into `main`
+
+- [x] fixed: *Put macro_rules! at the top of a single-file program with its items*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+macro_rules! square
+  ($x:expr) => { $x * $x };
+
+fn nine() -> i32 = square!(3)
+
+println("{nine()}")
+```
+
+The example of spec 9 did not compile as a single-file program:
+`macro_rules!` was taken for one of the program's statements and went into
+`main`, where `nine` could not see the macro. A `macro_definition` is an
+item (A.4), and the items of a program come first in the Rust, in the
+order written; it now does too. Test: `tests/generated/scripts/C50.rim`.
 
 ## R: valid Rustim, rejected
 

@@ -152,6 +152,12 @@ fn declared_values(toks: &[Token]) -> HashSet<String> {
     names
 }
 
+/// Whether an expression is `macro_rules! name ...`, which defines a macro.
+fn defines_macro(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::MacroCall { path, body: MacroBody::Raw(_) }
+        if matches!(&path.kind, ExprKind::Ident(name) if name == "macro_rules"))
+}
+
 pub fn parse(src: &str) -> Result<File, Diag> {
     parse_with_comments(src).map(|(file, _)| file)
 }
@@ -531,6 +537,12 @@ impl Parser {
                 let stmt = stmt?;
                 match stmt.kind {
                     StmtKind::Item(item) => file.items.push(*item),
+                    // `macro_rules!` is an item wherever it stands, so that the
+                    // items of the program see the macro too.
+                    StmtKind::Expr(e) if defines_macro(&e) => {
+                        let kind = ItemKind::Macro(e);
+                        file.items.push(Item { meta: stmt.attrs, vis: String::new(), kind, span: stmt.span });
+                    }
                     _ => file.script.push(stmt),
                 }
             }
