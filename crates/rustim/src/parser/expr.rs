@@ -313,19 +313,22 @@ impl Parser {
 
     /// A range whose ends are operations of precedence `min` or tighter, or
     /// one such operation.
+    /// A range, or what binds tighter. A range with `..=` has its end, as in
+    /// Rust, so what follows is that end even where it could be a clause:
+    /// `(x for x in ..=if a then 1 else 2)`.
     fn range_of(&mut self, min: u8) -> PResult<Expr> {
         let start = self.span();
         if self.at("..") || self.at("..=") {
             let inclusive = self.at("..=");
             self.bump();
-            let hi = if self.range_has_end() { Some(Box::new(self.binary(min)?)) } else { None };
+            let hi = if inclusive || self.range_has_end() { Some(Box::new(self.binary(min)?)) } else { None };
             return Ok(self.mk(ExprKind::Range { lo: None, hi, inclusive }, start));
         }
         let lhs = self.binary(min)?;
         if !self.after_block() && (self.at("..") || self.at("..=")) {
             let inclusive = self.at("..=");
             self.bump();
-            let hi = if self.range_has_end() { Some(Box::new(self.binary(min)?)) } else { None };
+            let hi = if inclusive || self.range_has_end() { Some(Box::new(self.binary(min)?)) } else { None };
             return Ok(self.mk(ExprKind::Range { lo: Some(Box::new(lhs)), hi, inclusive }, start));
         }
         Ok(lhs)

@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 19 | 19 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 42 | 42 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 24 | 24 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 25 | 25 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 26 | 24 | 2 |
-| **All** | **175** | **171** | **4** |
+| **All** | **176** | **172** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1385,6 +1385,29 @@ refused, and in `{break checked}` the label became the value of the
 `break`, which Rust did not take. The code is now read with the labels in
 scope where the string is: those of the loops and labeled blocks around
 it, in the same function. Test: `tests/generated/R24.rim`.
+
+### R25. A range with `..=` stops before an `if` that is its end
+
+- [x] fixed: *Make a range with ..= take its end*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+vec(x for x in 1..= if all then 10 else n)     // expected an expression, found `then`
+let r = 1..=                                   // taken, and written as `1..=;`
+match x
+  1..= -> 1                                    // the same, in a pattern
+```
+
+A range with `..=` has its end, as in Rust (E26). The parser let it go
+without one, as after `..`. In a comprehension, where an `if` after a
+complete expression starts a clause, it then stopped before an `if` that
+was the end, and refused the program. With no end at all, `1..=` was
+taken, in an expression or a pattern, and gave Rust that has no such
+range (E0586). The end is now read after `..=` whatever follows, and its
+absence is an error; the tree-sitter grammar gives a range pattern with
+`..=` its end too. Test: `tests/generated/R25.rim`, and two errors in
+`golden.rs`.
 
 ## B: robustness
 

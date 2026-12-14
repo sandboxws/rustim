@@ -1,0 +1,12 @@
+// R25: a range with `..=` has its end (A.7, as in Rust), but the parser
+// let it go without one, as after `..`. In a comprehension, where an `if`
+// after a complete expression starts a clause, it stopped before an `if`
+// that was the end: `1..=if all then 10 else n` was refused. With no end
+// at all, `1..=` was taken, and gave Rust that has no such range.
+fn upto(all: bool, n: i32) -> Vec[i32] = vec(x for x in 1..= if all then 10 else n)
+
+fn even_squares(all: bool, n: i32) -> i32 = (
+  x * x
+  for x in 1..= if all then 10 else n
+  if x % 2 == 0
+).sum()

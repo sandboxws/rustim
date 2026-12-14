@@ -508,6 +508,14 @@ fn syntax_errors_have_positions() {
     let (msg, _, _) = error("fn f()\n  println(\"{1 +}\")\n");
     assert!(msg.contains("format string"), "{msg}");
 
+    // A range with `..=` has its end, as in Rust.
+    let (msg, line, _) = error("fn f(x: u8) -> u8\n  let r = 1..=\n  x\n");
+    assert!(msg.contains("expected an expression"), "{msg}");
+    assert_eq!(line, 3);
+    let (msg, line, col) = error("fn f(x: u8) -> u8\n  match x\n    1..= -> 1\n    _ -> 0\n");
+    assert!(msg.contains("expected the end of the range after `..=`"), "{msg}");
+    assert_eq!((line, col), (3, 10));
+
     // A nested `impl` has nowhere to carry an attribute.
     let (msg, line, _) = error("struct P\n  x: u8\n\n  @cfg(unix)\n  impl Display\n    fn fmt(self, f: &mut Formatter) -> fmt.Result = Ok(())\n");
     assert!(msg.contains("a nested `impl` cannot have attributes or `pub`"), "{msg}");

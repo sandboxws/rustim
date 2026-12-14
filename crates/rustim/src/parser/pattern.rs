@@ -65,13 +65,21 @@ impl Parser {
         Ok(None)
     }
 
+    /// The end of a range pattern with `..=`, which it must have, as in Rust.
+    fn inclusive_end(&mut self) -> PResult<Option<Box<Pat>>> {
+        match self.range_end()? {
+            Some(hi) => Ok(Some(hi)),
+            None => self.err(format!("expected the end of the range after `..=`, found {}", self.describe())),
+        }
+    }
+
     fn maybe_range(&mut self, lo: Pat) -> PResult<Pat> {
         let inclusive = self.at("..=");
         if !inclusive && !self.at("..") {
             return Ok(lo);
         }
         self.bump();
-        let hi = self.range_end()?;
+        let hi = if inclusive { self.inclusive_end()? } else { self.range_end()? };
         let span = lo.span.to(self.prev_span());
         Ok(Pat { kind: PatKind::Range { lo: Some(Box::new(lo)), hi, inclusive }, span })
     }
@@ -116,7 +124,7 @@ impl Parser {
             }
             Tok::Punct("..=") => {
                 self.bump();
-                let hi = self.range_end()?;
+                let hi = self.inclusive_end()?;
                 PatKind::Range { lo: None, hi, inclusive: true }
             }
             Tok::Punct("&") => {
