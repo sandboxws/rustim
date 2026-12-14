@@ -243,7 +243,7 @@ pub fn file(f: &File) -> Printed {
         .collect();
     let mut values = Vec::new();
     declared_values(&all, &mut values);
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types, values, misprinted: false, layout: f.layout, comments: Vec::new(), flat: None, no_break: 0 };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types, values, misprinted: false, layout: f.layout, comments: Vec::new(), code_line: 0, flat: None, no_break: 0 };
     for (i, item) in f.items.iter().enumerate() {
         if i > 0 {
             p.w("\n");
@@ -267,7 +267,7 @@ pub fn file(f: &File) -> Printed {
 
 /// A type alone, as Rustim.
 pub fn ty_text(t: &Type) -> String {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types: Vec::new(), values: Vec::new(), misprinted: false, layout: 0, comments: Vec::new(), flat: None, no_break: 0 };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types: Vec::new(), values: Vec::new(), misprinted: false, layout: 0, comments: Vec::new(), code_line: 0, flat: None, no_break: 0 };
     p.ty(t, TyCtx::Top);
     p.out
 }
@@ -275,7 +275,7 @@ pub fn ty_text(t: &Type) -> String {
 /// The generic parameters of a function (`[a, T: Clone]`) and its `where`
 /// clause, as Rustim.
 pub fn generics_text(ps: &[GenericParam], preds: &[Pred]) -> (String, String) {
-    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types: Vec::new(), values: Vec::new(), misprinted: false, layout: 0, comments: Vec::new(), flat: None, no_break: 0 };
+    let mut p = Printer { out: String::new(), names: Vec::new(), in_string: false, depth: 0, parens: 0, clauses: Vec::new(), heads: Vec::new(), types: Vec::new(), values: Vec::new(), misprinted: false, layout: 0, comments: Vec::new(), code_line: 0, flat: None, no_break: 0 };
     p.generics(ps);
     let generics = std::mem::take(&mut p.out);
     p.preds(preds);
@@ -308,6 +308,9 @@ struct Printer {
     layout: u64,
     /// See `Printed`.
     comments: Vec<String>,
+    /// Where the line of code being written starts: a string over several
+    /// lines is part of the line it starts on (spec 2).
+    code_line: usize,
     /// The indentation of the line being written, while it may be broken
     /// where it goes on (spec 2): a line with no block of its own.
     flat: Option<usize>,
@@ -415,6 +418,9 @@ fn generated_name(n: &str) -> bool {
 impl Printer {
     /// Write code, counting the brackets it opens and closes.
     fn w(&mut self, s: &str) {
+        if let Some(i) = s.rfind('\n') {
+            self.code_line = self.out.len() + i + 1;
+        }
         for c in s.chars() {
             match c {
                 '(' | '[' | '{' => self.depth += 1,
@@ -495,6 +501,7 @@ impl Printer {
         // when a deeper line follows (spec 10).
         let line = &self.out[self.out.rfind('\n').map_or(0, |i| i + 1)..];
         if self.in_string
+            || line.trim().is_empty()
             || self.no_break > 0
             || code_end(&self.out).ends_with("=>")
             || code_end(line.trim_start()) == "rust"
@@ -546,7 +553,7 @@ impl Printer {
                 self.indent(indent + 2);
                 self.raw(line);
             }
-            self.raw("\n");
+            self.w("\n");
         }
     }
 
@@ -623,6 +630,10 @@ impl Printer {
             for (pos, _) in self.names.iter_mut().filter(|(pos, _)| *pos >= at) {
                 *pos += open.len();
             }
+            // A line broken in what it printed moves too.
+            if self.code_line > at {
+                self.code_line += open.len();
+            }
             // Neither bracket is counted, so the depth stays right.
             self.raw(close);
         }
@@ -639,11 +650,27 @@ impl Printer {
             } else {
                 self.brk(6);
             }
-            self.argument(a);
+            if block_form(a) {
+                self.block_element(a);
+            } else {
+                self.argument(a);
+            }
         }
         if !args.is_empty() {
             self.brk(7);
         }
+    }
+
+    /// An element written with an indented block inside brackets (spec 2):
+    /// the block is deeper than the line its head is on, and what comes
+    /// after it starts the next line, as deep as that line.
+    fn block_element(&mut self, e: &Expr) {
+        let line = &self.out[self.code_line..];
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let flat = self.flat.take();
+        self.tail(e, indent);
+        self.flat = flat;
+        self.indent(indent);
     }
 
     /// An argument of a call: one that starts with the parameter of the
@@ -1532,7 +1559,11 @@ impl Printer {
             } else {
                 self.brk(6);
             }
-            self.expr(a, FREE);
+            if block_form(a) {
+                self.block_element(a);
+            } else {
+                self.expr(a, FREE);
+            }
         }
     }
 
@@ -1620,6 +1651,11 @@ impl Printer {
                         self.w("]");
                     }
                 }
+            }
+            Expr::Paren(inner) if block_form(inner) => {
+                self.w("(");
+                self.block_element(inner);
+                self.w(")");
             }
             Expr::Paren(inner) => {
                 self.w("(");
@@ -1813,10 +1849,14 @@ impl Printer {
             Expr::Struct { path, fields, base } => {
                 self.dotted(path);
                 self.w(" { ");
+                // Whether the last value ended with a block: the next field
+                // needs no comma then (spec 2), and the line is new.
+                let mut block = false;
                 for (i, FieldInit { attr, name, value }) in fields.iter().enumerate() {
-                    if i > 0 {
+                    if i > 0 && !(block && self.chance(30, 2)) {
                         self.w(", ");
                     }
+                    block = value.as_ref().is_some_and(block_form);
                     if let Some(a) = attr {
                         self.w(a.rim);
                         self.w(" ");
@@ -1825,7 +1865,11 @@ impl Printer {
                         Some(v) => {
                             self.w(&ident(name));
                             self.w(": ");
-                            self.expr(v, FREE);
+                            if block {
+                                self.block_element(v);
+                            } else {
+                                self.expr(v, FREE);
+                            }
                         }
                         None => self.name(name),
                     }
@@ -1834,11 +1878,12 @@ impl Printer {
                     if !fields.is_empty() {
                         self.w(", ");
                     }
+                    block = false;
                     // `....` would be `...` and `.`.
                     self.w("..");
                     self.guard_dot(" ", "", |p| p.expr(b, Ctx { min: RANGE + 1, follows: false }));
                 }
-                self.w(" }");
+                self.w(if block { "}" } else { " }" });
             }
             Expr::Tuple(items) => {
                 self.w("(");
@@ -1986,9 +2031,16 @@ impl Printer {
         self.raw("\"");
         for piece in &f.pieces {
             match piece {
+                // A newline is `\n`, or now and then a line break, though
+                // not in the code in braces, which is on one line (spec 9).
                 Piece::Text(t) => {
-                    let t = super::rust::escape_format(t);
-                    self.raw(&t);
+                    for c in t.chars() {
+                        if c == '\n' && !self.in_string && self.chance(31, 2) {
+                            self.raw("\n");
+                        } else {
+                            self.raw(&super::rust::escape_format(&c.to_string()));
+                        }
+                    }
                 }
                 Piece::Next(spec) => self.placeholder("", spec),
                 Piece::Index(i, spec) => self.placeholder(&i.to_string(), spec),

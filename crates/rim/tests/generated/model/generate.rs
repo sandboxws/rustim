@@ -84,6 +84,16 @@ const STRINGS: &[&str] = &[
     "\"out, out2 and iter\"",
     "\"it and it2\"",
     "\"a\\u{1F600}b\"",
+    // Over several lines, which are text and no lines of code (spec 2).
+    "\"first\n  second\"",
+    "\"looks like code\n.x and y\n// no comment\nmatch z\"",
+    "\"ends with a newline\n\"",
+    "\"deep\n            last line\"",
+    "\"trailing spaces   \nkept\"",
+    "\"a line \\\n      joined\"",
+    "r\"raw\n    lines\"",
+    "b\"bytes\nover lines\"",
+    "c\"a C string\n  over lines\"",
 ];
 /// Fields of the parameter of a closure shorthand: Rustim's words, plain
 /// after a dot; Rust's, which are raw there; and `do` and the keywords of
@@ -437,6 +447,7 @@ impl Gen {
                 Some(e) => Stmt::Expr(e),
                 None => Stmt::Expr(self.expr(depth)),
             },
+            3 if depth > 0 && self.r.one_in(4) => Stmt::Expr(self.blocks_in_brackets(depth)),
             3 => Stmt::Expr(self.block_expr(depth, false)),
             4 => Stmt::Expr(self.format_call(depth)),
             5 => Stmt::Discard(self.expr(depth)),
@@ -578,7 +589,98 @@ impl Gen {
     /// An expression that ends its line: most often one on the line, now
     /// and then one with a block.
     fn tail_expr(&mut self, depth: usize) -> Expr {
-        if depth > 0 && self.r.one_in(4) { self.block_expr(depth, true) } else { self.expr(depth) }
+        match self.r.below(12) {
+            0..3 if depth > 0 => self.block_expr(depth, true),
+            3 if depth > 0 => self.blocks_in_brackets(depth),
+            _ => self.expr(depth),
+        }
+    }
+
+    /// A call, a struct literal, a tuple, a list or parentheses, with
+    /// elements written with an indented block inside the brackets (spec
+    /// 2): `clamp(if wide`, the block, and `, 100)` on the line after it.
+    /// Now and then a method is called on what it gives.
+    fn blocks_in_brackets(&mut self, depth: usize) -> Expr {
+        let d = depth - 1;
+        match self.r.below(8) {
+            0 => {
+                let (path, names): (Vec<String>, [&str; 2]) =
+                    if self.r.one_in(2) { (vec!["Point".into()], ["x", "y"]) } else { (vec!["Shape".into(), "Rect".into()], ["w", "h"]) };
+                let block = self.r.below(2);
+                let mut fields = Vec::new();
+                for (i, name) in names.into_iter().enumerate() {
+                    let value = if i == block || self.r.one_in(3) { self.block_value(depth) } else { self.expr(d) };
+                    fields.push(FieldInit { attr: None, name: name.into(), value: Some(value) });
+                }
+                let base = if path.len() == 1 && self.r.one_in(4) {
+                    fields.truncate(1);
+                    Some(Box::new(self.expr(d)))
+                } else {
+                    None
+                };
+                return Expr::Struct { path, fields, base };
+            }
+            1 | 2 => {
+                let n = self.r.below(3) + 1;
+                let block = self.r.below(n);
+                let items = (0..n)
+                    .map(|i| match i {
+                        _ if i == block || self.r.one_in(4) => self.block_value(depth),
+                        _ if i + 1 == block && self.r.one_in(3) => self.lines_string(),
+                        _ => self.expr(d),
+                    })
+                    .collect();
+                return match self.r.below(3) {
+                    0 => Expr::Tuple(items),
+                    // `vec` is the macro where no function takes its name.
+                    2 if !self.taken("vec") => Expr::Vec(items),
+                    _ => Expr::Array(items),
+                };
+            }
+            3 => return Expr::Paren(Box::new(self.block_value(depth))),
+            _ => {}
+        }
+        let (f, n) = self.callee();
+        let n = n.max(1);
+        let block = self.r.below(n);
+        let mut args = Vec::new();
+        for i in 0..n {
+            if i == block || self.r.one_in(4) {
+                args.push(self.block_value(depth));
+            } else if i + 1 == block && self.r.one_in(3) {
+                args.push(self.lines_string());
+            } else {
+                let e = self.expr(d);
+                args.push(self.element(e));
+            }
+        }
+        let call = if self.r.one_in(3) {
+            let recv = Box::new(self.expr(d));
+            let name = *self.r.pick(&["max", "unwrap_or", "push", "contains"]);
+            Expr::Method { recv, name: name.into(), args_ty: Vec::new(), args }
+        } else {
+            Expr::Call(Box::new(f), args)
+        };
+        if self.r.one_in(4) { self.method_on(call, d) } else { call }
+    }
+
+    /// A string over several lines, which is part of the line it starts
+    /// on: a block keyword after it opens a block deeper than that line,
+    /// whatever the string's last line looks like (spec 2).
+    fn lines_string(&mut self) -> Expr {
+        let strings: Vec<&str> = STRINGS.iter().copied().filter(|s| s.contains('\n')).collect();
+        Expr::Lit(Lit::Text(self.r.pick(&strings).to_string()))
+    }
+
+    /// An expression with a value, written with an indented block: no
+    /// macro's body, which spec 2 does not open inside brackets.
+    fn block_value(&mut self, depth: usize) -> Expr {
+        loop {
+            let e = self.block_expr(depth, true);
+            if !matches!(e, Expr::Macro(..)) {
+                return e;
+            }
+        }
     }
 
     /// An expression written with indented blocks. `value` says whether
@@ -763,7 +865,11 @@ impl Gen {
             1 => Expr::Lit(Lit::Text(self.r.pick(INTEGERS).to_string())),
             2 => Expr::Lit(Lit::Text(self.r.pick(FLOATS).to_string())),
             3 => Expr::Lit(Lit::Bool(self.r.one_in(2))),
-            4 => Expr::Lit(Lit::Text(self.r.pick(STRINGS).to_string())),
+            4 => {
+                // The code in a format string's braces is on one line (spec 9).
+                let strings: Vec<&str> = STRINGS.iter().copied().filter(|s| self.strings == 0 || !s.contains('\n')).collect();
+                Expr::Lit(Lit::Text(self.r.pick(&strings).to_string()))
+            }
             5 => Expr::Lit(Lit::Text(self.r.pick(CHARS).to_string())),
             _ => self.value_path(),
         }

@@ -1559,6 +1559,12 @@ fn mod_removals(items: &[Item]) -> Vec<(Vec<Item>, Item)> {
 /// `::`, every `break` and `continue` inside what it leaves, a block only
 /// where a line can end, and every lifetime declared around it.
 pub fn valid(file: &File) -> bool {
+    invalid(file).is_none()
+}
+
+/// Why `file` is no program the spec allows, if it is not: the line of
+/// this file where the first check that refuses it is.
+pub fn invalid(file: &File) -> Option<String> {
     let all = file.all_items();
     let types = all
         .iter()
@@ -1579,7 +1585,7 @@ pub fn valid(file: &File) -> bool {
         fn_body: false,
         in_lazy: false,
         shorthands: 0,
-        ok: true,
+        why: None,
     };
     v.leading_inner(file.items.iter().map(|i| matches!(i, Item::Inner(_))));
     for item in &all {
@@ -1596,12 +1602,12 @@ pub fn valid(file: &File) -> bool {
         let macro_item = all.iter().any(|i| matches!(i, Item::Macro(..)));
         let raw_stmt = stmts.iter().any(|s| matches!(s, Stmt::Raw(_)));
         if stmts.is_empty() || inner_among || macro_item || raw_stmt {
-            return false;
+            v.fail();
         }
         v.lifetimes.clear();
         v.block(&Block { stmts });
     }
-    v.ok
+    v.why.map(|at| format!("{}:{}", std::path::Path::new(at.file()).file_name().unwrap_or_default().to_string_lossy(), at.line()))
 }
 
 /// The builtin macros' names that a function of the file, or one it
@@ -1653,7 +1659,7 @@ impl Validator {
                     v.ty(ty);
                     // Functions with bodies alone (spec 6, RIM0012).
                     if !t.members.iter().all(|m| matches!(m, Member::Fn(f) if !matches!(f.body, Body::Decl))) {
-                        v.ok = false;
+                        v.fail();
                     }
                 }
                 t.members.iter().for_each(|m| v.member(m));
@@ -1688,16 +1694,16 @@ impl Validator {
                 // `unsafe extern` block, and `...` only after a parameter
                 // of an `extern "C"` function.
                 if b.items.is_empty() {
-                    v.ok = false;
+                    v.fail();
                 }
                 for d in &b.items {
                     if d.safety.is_some() && !b.is_unsafe {
-                        v.ok = false;
+                        v.fail();
                     }
                     match &d.kind {
                         ForeignKind::Fn { params, variadic, ret } => {
                             if *variadic && (params.is_empty() || b.abi != "extern \"C\"") {
-                                v.ok = false;
+                                v.fail();
                             }
                             params.iter().for_each(|(_, t)| v.ty(t));
                             if let Some(r) = ret {
@@ -1724,7 +1730,7 @@ impl Validator {
         let mut rest = false;
         for is_inner in inner {
             if is_inner && rest {
-                self.ok = false;
+                self.fail();
             }
             rest |= !is_inner;
         }
@@ -1755,7 +1761,8 @@ struct Validator {
     in_lazy: bool,
     /// How many closures in shorthand are around (spec 7).
     shorthands: usize,
-    ok: bool,
+    /// Where the first check that refuses the program is.
+    why: Option<&'static std::panic::Location<'static>>,
 }
 
 impl Validator {
@@ -1763,7 +1770,7 @@ impl Validator {
         if let Lifetime::Named(n) = l
             && !self.lifetimes.contains(n)
         {
-            self.ok = false;
+            self.fail();
         }
     }
 
@@ -1796,7 +1803,7 @@ impl Validator {
             Type::Tuple(ts) => ts.iter().for_each(|u| self.ty(u)),
             Type::FnPtr(f) => {
                 if f.variadic && (f.abi != Some("extern \"C\"") || f.params.is_empty()) {
-                    self.ok = false;
+                    self.fail();
                 }
                 f.params.iter().for_each(|(_, u)| self.ty(u));
                 if let Some(r) = &f.ret {
@@ -1806,7 +1813,7 @@ impl Validator {
             Type::Dyn(bounds) | Type::Impl(bounds) => self.bounds(bounds),
             Type::ForAll(names, inner) => {
                 if !matches!(**inner, Type::FnPtr(_)) {
-                    self.ok = false;
+                    self.fail();
                 }
                 self.binding(names, |v| v.ty(inner));
             }
@@ -1916,19 +1923,19 @@ impl Validator {
         match &t.shape {
             Shape::Fields(fs) | Shape::Union(fs) => {
                 if fs.is_empty() {
-                    self.ok = false;
+                    self.fail();
                 }
                 fs.iter().for_each(|f| self.ty(&f.ty));
             }
             Shape::Tuple(fs) => {
                 if fs.is_empty() {
-                    self.ok = false;
+                    self.fail();
                 }
                 fs.iter().for_each(|(_, ty)| self.ty(ty));
             }
             Shape::Enum(vs) => {
                 if body && vs.is_empty() {
-                    self.ok = false;
+                    self.fail();
                 }
                 for v in vs {
                     match &v.shape {
@@ -1940,7 +1947,7 @@ impl Validator {
             }
             Shape::Braces => {
                 if body {
-                    self.ok = false;
+                    self.fail();
                 }
             }
             Shape::Unit => {}
@@ -1962,7 +1969,7 @@ impl Validator {
             Member::Macro(_, args) => self.macro_args(args),
             Member::Op(f) => {
                 if op_impl(f).is_none() {
-                    self.ok = false;
+                    self.fail();
                 }
                 self.func(f);
             }
@@ -1997,13 +2004,13 @@ impl Validator {
                     && (s.name == "matches"
                         || TAKEN_OVER.contains(&s.name.as_str()) && !self.imports.contains(&s.name) && !self.bound(&s.name))
                 {
-                    self.ok = false;
+                    self.fail();
                 }
                 self.path(segs, t.args.is_some());
             }
             PipeFn::Local(name) => {
                 if name == "matches" || !self.bound(name) {
-                    self.ok = false;
+                    self.fail();
                 }
             }
             PipeFn::Method { recv, args_ty, .. } => {
@@ -2014,7 +2021,7 @@ impl Validator {
                     x => x,
                 };
                 if !matches!(root, Expr::Local(name) if self.bound(name)) {
-                    self.ok = false;
+                    self.fail();
                 }
             }
             PipeFn::Dbg => self.builtin_free("dbg"),
@@ -2025,7 +2032,7 @@ impl Validator {
     /// A builtin macro is called only where no function takes its name.
     fn builtin_free(&mut self, name: &str) {
         if self.imports.iter().any(|n| n == name) || self.bound(name) {
-            self.ok = false;
+            self.fail();
         }
     }
 
@@ -2034,7 +2041,7 @@ impl Validator {
         match p {
             Pat::Slice(ps) => {
                 if ps.iter().any(|q| matches!(q, Pat::Range { .. })) {
-                    self.ok = false;
+                    self.fail();
                 }
                 ps.iter().for_each(|q| self.slices(q));
             }
@@ -2048,7 +2055,7 @@ impl Validator {
     /// A pattern where `|` cannot be at the top: `let`, `for`, parameters.
     fn single(&mut self, p: &Pat) {
         if matches!(p, Pat::Or(_)) {
-            self.ok = false;
+            self.fail();
         }
         self.bind(p);
     }
@@ -2087,11 +2094,11 @@ impl Validator {
         let inner = |s: &Stmt| matches!(s, Stmt::Item(i) if matches!(**i, Item::Inner(_)));
         let fn_body = std::mem::take(&mut self.fn_body);
         if b.stmts.iter().all(inner) || (!fn_body && b.stmts.iter().any(inner)) {
-            self.ok = false;
+            self.fail();
         }
         // A `rust` block holds statements, none of them the block's value.
         if matches!(b.stmts.last(), Some(Stmt::Raw(_))) {
-            self.ok = false;
+            self.fail();
         }
         self.leading_inner(b.stmts.iter().map(inner));
         self.scopes.push(Vec::new());
@@ -2114,7 +2121,7 @@ impl Validator {
                             self.block(b);
                         }
                         (Some(e), None) => self.tail(e),
-                        (None, Some(_)) => self.ok = false,
+                        (None, Some(_)) => self.fail(),
                         (None, None) => {}
                     }
                     self.single(pat);
@@ -2126,7 +2133,7 @@ impl Validator {
                 Stmt::Item(item) => {
                     // A test belongs to a module (spec 6, "Tests").
                     if matches!(**item, Item::Test(_)) {
-                        self.ok = false;
+                        self.fail();
                     }
                     let scopes = std::mem::take(&mut self.scopes);
                     let breakables = std::mem::take(&mut self.breakables);
@@ -2196,7 +2203,7 @@ impl Validator {
     /// around, or a value. The parameter stands nowhere else.
     fn member_of(&mut self, x: &Expr) {
         match x {
-            Expr::It if self.shorthands == 0 => self.ok = false,
+            Expr::It if self.shorthands == 0 => self.fail(),
             Expr::It => {}
             _ => self.mid(x),
         }
@@ -2210,11 +2217,11 @@ impl Validator {
             self.builtin_free("vec");
         }
         let Some((Clause::For(pat, first), rest)) = clauses.split_first() else {
-            self.ok = false;
+            self.fail();
             return;
         };
         if !eager && rest.iter().any(|c| matches!(c, Clause::For(..))) {
-            self.ok = false;
+            self.fail();
         }
         self.mid(first);
         self.scopes.push(Vec::new());
@@ -2259,13 +2266,13 @@ impl Validator {
     /// arguments only before a call (spec 5).
     fn path(&mut self, segs: &[Seg], called: bool) {
         if segs.len() > 1 && self.bound(&segs[0].name) && segs[1].sep != Sep::Colons {
-            self.ok = false;
+            self.fail();
         }
         // After a lowercase name, `[...]` is generic arguments only when a
         // call follows, and `::[...]` always (spec 5).
         let lowercase = |s: &Seg| s.name.starts_with(|c: char| c.is_lowercase()) && !self.types.contains(&s.name);
         if !called && segs.iter().any(|s| !s.args.is_empty() && !s.turbofish && lowercase(s)) {
-            self.ok = false;
+            self.fail();
         }
         segs.iter().flat_map(|s| &s.args).for_each(|t| self.ty(t));
     }
@@ -2285,7 +2292,7 @@ impl Validator {
         };
         let fine = target.is_some_and(|t| (!is_continue || t.is_loop) && (!value || t.takes_value));
         if !fine {
-            self.ok = false;
+            self.fail();
         }
     }
 
@@ -2323,7 +2330,7 @@ impl Validator {
             Expr::Match(x, arms) => {
                 self.mid(x);
                 if arms.is_empty() {
-                    self.ok = false;
+                    self.fail();
                 }
                 for arm in arms {
                     self.scopes.push(Vec::new());
@@ -2380,7 +2387,7 @@ impl Validator {
                     Expr::Call(_, args) | Expr::Method { args, .. } => args.last_mut().map(|a| std::mem::replace(a, Expr::Lit(Lit::Text("1".into())))),
                     _ => None,
                 };
-                self.mid(&head);
+                self.spine(&head);
                 if let Some(c) = closure {
                     self.tail(&c);
                 }
@@ -2393,7 +2400,26 @@ impl Validator {
                 self.mid(a);
                 self.tail(v);
             }
-            _ => self.mid(e),
+            _ => self.spine(e),
+        }
+    }
+
+    /// An expression that ends its line, whose calls, one after another,
+    /// may have arguments written with a block inside their brackets (spec
+    /// 2): the calls with `1` in their place, and then each block.
+    /// The program is not one the spec allows: the first check to say so
+    /// is kept, to name it.
+    #[track_caller]
+    fn fail(&mut self) {
+        self.why.get_or_insert(std::panic::Location::caller());
+    }
+
+    fn spine(&mut self, e: &Expr) {
+        let mut blocks = Vec::new();
+        let head = take_blocks(e, &mut blocks);
+        self.mid(&head);
+        for b in &blocks {
+            self.tail(b);
         }
     }
 
@@ -2405,7 +2431,7 @@ impl Validator {
         match args {
             MacroArgs::List { args, comma, .. } => {
                 if *comma && args.is_empty() {
-                    self.ok = false;
+                    self.fail();
                 }
                 self.arguments(args);
             }
@@ -2419,19 +2445,19 @@ impl Validator {
 
     fn mid(&mut self, e: &Expr) {
         if block_form(e) {
-            self.ok = false;
+            self.fail();
             return;
         }
         // A lazy comprehension runs later, in a closure (spec 7).
         let tries = matches!(e, Expr::Pipe(_, t) if t.tries > 0);
         if self.in_lazy && (tries || matches!(e, Expr::Try(_) | Expr::Return(_))) {
-            self.ok = false;
+            self.fail();
         }
         match e {
             Expr::Lit(_) => {}
             Expr::Local(n) => {
                 if !self.bound(n) {
-                    self.ok = false;
+                    self.fail();
                 }
             }
             Expr::Path(segs) => self.path(segs, false),
@@ -2468,12 +2494,12 @@ impl Validator {
                             && !self.imports.contains(&s.name)
                             && !self.bound(&s.name)
                         {
-                            self.ok = false;
+                            self.fail();
                         }
                         self.path(segs, true)
                     }
                     // `matches` is the macro, whatever is named so.
-                    Expr::Local(n) if n == "matches" => self.ok = false,
+                    Expr::Local(n) if n == "matches" => self.fail(),
                     f => self.mid(f),
                 }
                 self.arguments(args);
@@ -2488,7 +2514,7 @@ impl Validator {
             // A closure with a block was refused above, as a block form.
             Expr::Trailing { call, .. } => match trailing_closure(call) {
                 Some(_) => self.mid(call),
-                None => self.ok = false,
+                None => self.fail(),
             },
             Expr::Pipe(value, target) => {
                 self.mid(value);
@@ -2513,7 +2539,7 @@ impl Validator {
                 self.scopes.pop();
             }
             // Without parentheses, only as the only argument of a call.
-            Expr::Comprehension { bare: true, .. } => self.ok = false,
+            Expr::Comprehension { bare: true, .. } => self.fail(),
             Expr::Comprehension { eager, element, clauses, .. } => self.comprehension(*eager, element, clauses),
             Expr::IfThen(c, a, b) => {
                 self.scopes.push(Vec::new());
@@ -2526,7 +2552,7 @@ impl Validator {
                 self.jump(label, value.is_some(), false);
                 // See `starts_global`.
                 if label.is_some() && value.as_deref().is_some_and(starts_global) {
-                    self.ok = false;
+                    self.fail();
                 }
                 if let Some(v) = value {
                     self.mid(v);
@@ -2544,7 +2570,7 @@ impl Validator {
                         Some(v) => self.mid(v),
                         None => {
                             if !self.bound(&f.name) {
-                                self.ok = false;
+                                self.fail();
                             }
                         }
                     }
@@ -2559,7 +2585,7 @@ impl Validator {
                 xs.iter().for_each(|x| self.builtin_argument(x));
             }
             // Only before an element or an argument.
-            Expr::Attributed(..) => self.ok = false,
+            Expr::Attributed(..) => self.fail(),
             Expr::FString(f) | Expr::FormatCall(_, f) => {
                 if let Expr::FormatCall(m, _) = e {
                     self.builtin_free(super::rust::format_macro(*m));
@@ -2580,22 +2606,22 @@ impl Validator {
                         Piece::Next(_) => {
                             next += 1;
                             if next > f.args.len() {
-                                self.ok = false;
+                                self.fail();
                             }
                         }
                         Piece::Index(i, _) => {
                             if *i >= f.args.len() {
-                                self.ok = false;
+                                self.fail();
                             }
                         }
                         Piece::Name(n, _) => {
                             if !f.named.iter().any(|(m, _)| m == n) && !self.bound(n) {
-                                self.ok = false;
+                                self.fail();
                             }
                         }
                         Piece::Code(x, _) => {
                             if places && super::generate::index_like(x) {
-                                self.ok = false;
+                                self.fail();
                             }
                             self.mid(x);
                         }
@@ -2611,7 +2637,33 @@ impl Validator {
                 }
                 self.scopes.pop();
             }
-            _ => self.ok = false,
+            _ => self.fail(),
         }
     }
+}
+
+/// `e` with the arguments written with a block, of its call and of the
+/// calls before it in a chain, put in `blocks` and replaced by `1`.
+fn take_blocks(e: &Expr, blocks: &mut Vec<Expr>) -> Expr {
+    let mut e = e.clone();
+    let elements: Vec<&mut Expr> = match &mut e {
+        Expr::Trailing { call, .. } => {
+            **call = take_blocks(call, blocks);
+            return e;
+        }
+        Expr::Call(_, args) | Expr::Tuple(args) | Expr::Array(args) | Expr::Vec(args) => args.iter_mut().collect(),
+        Expr::Method { recv, args, .. } => {
+            **recv = take_blocks(recv, blocks);
+            args.iter_mut().collect()
+        }
+        Expr::Struct { fields, .. } => fields.iter_mut().filter_map(|f| f.value.as_mut()).collect(),
+        Expr::Paren(x) => vec![&mut **x],
+        _ => return e,
+    };
+    for a in elements {
+        if block_form(a) {
+            blocks.push(std::mem::replace(a, Expr::Lit(Lit::Text("1".into()))));
+        }
+    }
+    e
 }

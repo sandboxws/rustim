@@ -688,8 +688,13 @@ fn respelled(file: &model::ast::File) -> Result<(), Failure> {
 }
 
 fn check_case(case: &Case) -> Result<(), Failure> {
-    if !model::shrink::valid(&case.file) || case.rim.misprinted {
-        return Err(failure("the generator made a program it calls invalid (a bug of the model)", String::new()));
+    // Shrinking keeps the check that refuses it.
+    let invalid = |key: String, detail| Failure { what: "the generator made a program it calls invalid (a bug of the model)", key, detail };
+    if let Some(at) = model::shrink::invalid(&case.file) {
+        return Err(invalid(at.clone(), format!("the model's check at {at} refuses it")));
+    }
+    if case.rim.misprinted {
+        return Err(invalid(String::new(), "the model's printer cannot write it".into()));
     }
     check(&case.rim.text, &case.rust, &case.rim.names, &case.rim.comments, case.file.script.is_some())?;
     respelled(&case.file)
