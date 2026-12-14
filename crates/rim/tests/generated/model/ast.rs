@@ -146,12 +146,14 @@ pub fn starts_global(e: &Expr) -> bool {
         | Expr::Field(x, _)
         | Expr::TupleField(x, _)
         | Expr::Try(x)
+        | Expr::Await(x)
         | Expr::Cast(x, _)
         | Expr::Call(x, _)
         | Expr::Index(x, _)
         | Expr::Binary(_, x, _)
         | Expr::Assign(x, _)
         | Expr::Compound(_, x, _)
+        | Expr::Trailing { call: x, .. }
         | Expr::Range { start: Some(x), .. } => starts_global(x),
         Expr::Pipe(_, t) => matches!(&t.func, PipeFn::Path(segs) if segs[0].name.is_empty()),
         _ => false,
@@ -711,7 +713,8 @@ pub enum Expr {
     /// A pair of parentheses that changes nothing, in the Rustim.
     Paren(Box<Expr>),
     Unary(UnOp, Box<Expr>),
-    Ref { mutable: bool, expr: Box<Expr> },
+    /// `&x`, `&mut x`, and with `raw`, `&raw const x` and `&raw mut x`.
+    Ref { raw: bool, mutable: bool, expr: Box<Expr> },
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Cast(Box<Expr>, Type),
     Range { start: Option<Box<Expr>>, end: Option<Box<Expr>>, inclusive: bool },
@@ -740,6 +743,18 @@ pub enum Expr {
     /// `do`, or `name: do`.
     Do { label: Option<String>, body: Block },
     Unsafe(Block),
+    /// `async` or `async move` + block: `async { ... }`. Its last line is
+    /// its value, as a closure's is.
+    Async { moves: bool, body: Block },
+    /// `const` + block: `const { ... }`.
+    ConstBlock(Block),
+    /// `const expr`: `const { expr }`. It takes in what follows it on its
+    /// line, as `return` does.
+    ConstLine(Box<Expr>),
+    /// `x.await`.
+    Await(Box<Expr>),
+    /// `match x {}`: a `match` with no arms, on its line.
+    MatchNone(Box<Expr>),
     Break { label: Option<String>, value: Option<Box<Expr>> },
     Continue(Option<String>),
     Return(Option<Box<Expr>>),
@@ -961,7 +976,13 @@ pub fn own_type(name: &str, generics: &[GenericParam]) -> Type {
 pub fn one_term(e: &Expr) -> bool {
     !matches!(
         e,
-        Expr::Binary(..) | Expr::Cast(..) | Expr::Range { .. } | Expr::Assign(..) | Expr::Compound(..) | Expr::Trailing { .. }
+        Expr::Binary(..)
+            | Expr::Cast(..)
+            | Expr::Range { .. }
+            | Expr::Assign(..)
+            | Expr::Compound(..)
+            | Expr::Trailing { .. }
+            | Expr::MatchNone(_)
     )
 }
 

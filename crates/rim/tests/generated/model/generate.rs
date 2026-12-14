@@ -673,11 +673,12 @@ impl Gen {
     }
 
     /// An expression with a value, written with an indented block: no
-    /// macro's body, which spec 2 does not open inside brackets.
+    /// macro's body, and no `const` block, which spec 2 does not open
+    /// inside brackets.
     fn block_value(&mut self, depth: usize) -> Expr {
         loop {
             let e = self.block_expr(depth, true);
-            if !matches!(e, Expr::Macro(..)) {
+            if !matches!(e, Expr::Macro(..) | Expr::ConstBlock(_)) {
                 return e;
             }
         }
@@ -726,7 +727,32 @@ impl Gen {
                 self.breakables.pop();
                 Expr::Do { label, body }
             }
-            3 => Expr::Unsafe(self.block(depth - 1, value)),
+            3 => match self.r.below(4) {
+                // No jump leaves a `const` block, and no `return`.
+                0 => {
+                    self.breakables.push(None);
+                    let can_return = std::mem::replace(&mut self.can_return, false);
+                    let body = self.block(depth - 1, value);
+                    self.can_return = can_return;
+                    self.breakables.pop();
+                    Expr::ConstBlock(body)
+                }
+                // An `async` block is a body of its own, as a closure's
+                // is: its last line is its value, and `return` and `?` in
+                // it are its own.
+                1 => {
+                    let moves = self.r.one_in(2);
+                    self.breakables.push(None);
+                    let saved = std::mem::replace(&mut self.returns, false);
+                    let outer_body = self.body(true);
+                    let body = self.block(depth - 1, true);
+                    self.restore_body(outer_body);
+                    self.returns = saved;
+                    self.breakables.pop();
+                    Expr::Async { moves, body }
+                }
+                _ => Expr::Unsafe(self.block(depth - 1, value)),
+            },
             4 => {
                 let label = if self.r.one_in(3) { Some(self.label()) } else { None };
                 self.breakables.push(Some(Breakable { label: label.clone(), takes_value: true, is_loop: true }));
@@ -1103,7 +1129,7 @@ impl Gen {
             return self.atom();
         }
         let d = depth - 1;
-        let weights = [12, 16, 6, 4, 4, 3, 12, 14, 5, 3, 3, 4, 4, 3, 3, 3, 3, 2, 2, 2, 3, 2, 4, 4, 2, 1];
+        let weights = [12, 16, 6, 4, 4, 3, 12, 14, 5, 3, 3, 4, 4, 3, 3, 3, 3, 2, 2, 2, 3, 2, 4, 4, 2, 2, 1, 1, 1];
         match self.r.weighted(&weights) {
             0 => self.atom(),
             1 => {
@@ -1134,7 +1160,7 @@ impl Gen {
                 let op = *self.r.pick(&[UnOp::Neg, UnOp::Deref, UnOp::Not, UnOp::Not]);
                 Expr::Unary(op, Box::new(self.expr(d)))
             }
-            3 => Expr::Ref { mutable: self.r.one_in(3), expr: Box::new(self.expr(d)) },
+            3 => Expr::Ref { raw: self.r.one_in(8), mutable: self.r.one_in(3), expr: Box::new(self.expr(d)) },
             4 => {
                 const CASTS: &[&str] = &["u8", "i64", "usize", "f64", "char", "u32"];
                 Expr::Cast(Box::new(self.expr(d)), Type::Name(self.r.pick(CASTS).to_string()))
@@ -1233,6 +1259,19 @@ impl Gen {
             }
             23 => self.comprehension(d, false),
             24 => self.macro_call(d),
+            // A lazy comprehension runs later, in a closure: no `.await`
+            // there.
+            25 if self.in_lazy => self.expr(d),
+            25 => Expr::Await(Box::new(self.expr(d))),
+            26 => {
+                self.breakables.push(None);
+                let can_return = std::mem::replace(&mut self.can_return, false);
+                let x = self.expr(d);
+                self.can_return = can_return;
+                self.breakables.pop();
+                Expr::ConstLine(Box::new(x))
+            }
+            27 => Expr::MatchNone(Box::new(self.expr(d))),
             // A jump in the middle of a line, where one may go.
             _ => self.jump(d).unwrap_or_else(|| self.atom()),
         }

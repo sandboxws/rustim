@@ -326,7 +326,7 @@ impl VisitMut for Canonical {
     }
 }
 
-/// An `if`, `match` or block in parentheses, without them.
+/// An `if`, `match`, block or `const` block in parentheses, without them.
 fn unwrap_statement(e: &mut syn::Expr) {
     let mut inner = &*e;
     while let syn::Expr::Paren(p) = inner
@@ -340,6 +340,7 @@ fn unwrap_statement(e: &mut syn::Expr) {
             | syn::Expr::Match(_)
             | syn::Expr::Block(_)
             | syn::Expr::Unsafe(_)
+            | syn::Expr::Const(_)
             | syn::Expr::Loop(_)
             | syn::Expr::While(_)
             | syn::Expr::ForLoop(_)

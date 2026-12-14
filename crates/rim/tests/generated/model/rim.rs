@@ -105,6 +105,7 @@ fn right_open(e: &Expr) -> bool {
             | Expr::Break { .. }
             | Expr::Continue(_)
             | Expr::Range { end: None, .. }
+            | Expr::ConstLine(_)
     ) || matches!(e, Expr::Trailing { call, .. } if matches!(trailing_closure(call), Some(Expr::Closure { .. })))
 }
 
@@ -137,6 +138,8 @@ pub fn block_form(e: &Expr) -> bool {
         | Expr::Loop { .. }
         | Expr::Do { .. }
         | Expr::Unsafe(_)
+        | Expr::Async { .. }
+        | Expr::ConstBlock(_)
         | Expr::ClosureBlock { .. } => true,
         Expr::Return(Some(v)) => block_form(v),
         Expr::Break { value: Some(v), .. } => block_form(v),
@@ -1261,8 +1264,10 @@ impl Printer {
                 }
             }
             Stmt::Expr(e) => {
-                // A line that starts with `.` continues the one before it.
-                if matches!(e, Expr::Range { start: None, .. }) {
+                // A line that starts with `.` continues the one before it,
+                // and a statement that starts with `const` and goes on
+                // declares a constant (spec 7).
+                if matches!(e, Expr::Range { start: None, .. } | Expr::ConstLine(_)) {
                     self.w("(");
                     self.expr(e, FREE);
                     self.w(")");
@@ -1373,6 +1378,16 @@ impl Printer {
             }
             Expr::Unsafe(b) => {
                 self.w("unsafe");
+                self.eol();
+                self.block(b, indent + 2);
+            }
+            Expr::Async { moves, body } => {
+                self.w(if *moves { "async move" } else { "async" });
+                self.eol();
+                self.block(body, indent + 2);
+            }
+            Expr::ConstBlock(b) => {
+                self.w("const");
                 self.eol();
                 self.block(b, indent + 2);
             }
@@ -1665,9 +1680,10 @@ impl Printer {
             Expr::Attributed(a, x) => {
                 self.w(a.rim);
                 self.w(" ");
-                // A trailing call goes in parentheses there, always: in a
-                // head they are needed, and the Rust keeps them (`one_term`).
-                if matches!(**x, Expr::Trailing { .. }) {
+                // A trailing call and a `match` with no arms go in
+                // parentheses there, always: in a head they are needed, and
+                // the Rust keeps them (`one_term`).
+                if matches!(**x, Expr::Trailing { .. } | Expr::MatchNone(_)) {
                     self.w("(");
                     self.expr(x, FREE);
                     self.w(")");
@@ -1688,8 +1704,13 @@ impl Printer {
                 }
                 self.expr(x, Ctx { min, follows: ctx.follows });
             }
-            Expr::Ref { mutable, expr } => {
-                self.w(if *mutable { "&mut " } else { "&" });
+            Expr::Ref { raw, mutable, expr } => {
+                self.w(match (raw, mutable) {
+                    (true, true) => "&raw mut ",
+                    (true, false) => "&raw const ",
+                    (false, true) => "&mut ",
+                    (false, false) => "&",
+                });
                 self.expr(expr, Ctx { min: PREFIX, follows: ctx.follows });
             }
             Expr::Binary(op, a, b) => {
@@ -1770,6 +1791,32 @@ impl Printer {
             Expr::Try(x) => {
                 self.expr(x, Ctx { min: POSTFIX, follows: true });
                 self.w("?");
+            }
+            Expr::Await(x) => {
+                self.receiver(x);
+                self.brk(3);
+                self.w(".await");
+            }
+            Expr::ConstLine(x) => {
+                self.w("const ");
+                self.expr(x, FREE);
+            }
+            // After a path, `{}` is a struct literal unless it ends the
+            // head and no arms follow (spec 7), so such a `match` goes in
+            // parentheses where more of the line follows it, or in a head.
+            Expr::MatchNone(x) => {
+                let wrap = ctx.follows || self.heads.last() == Some(&self.parens);
+                if wrap {
+                    self.w("(");
+                    self.parens += 1;
+                }
+                self.w("match ");
+                self.head(|p| p.expr(x, Ctx { min: LOWEST, follows: true }));
+                self.w(" {}");
+                if wrap {
+                    self.parens -= 1;
+                    self.w(")");
+                }
             }
             Expr::Pipe(value, target) => {
                 // A range with no end may stand before `|>`, which cannot
@@ -2001,6 +2048,8 @@ impl Printer {
             | Expr::Loop { .. }
             | Expr::Do { .. }
             | Expr::Unsafe(_)
+            | Expr::Async { .. }
+            | Expr::ConstBlock(_)
             | Expr::ClosureBlock { .. } => panic!("a block in the middle of a line: {e:?}"),
         }
     }

@@ -655,6 +655,9 @@ Changed:
 `not` binds looser than comparison and tighter than `and`: `not a < b` is
 `!(a < b)`.
 
+A statement that starts with `const` declares a constant unless `const` ends
+its line: `(const size_of[T]())` is a `const` block as a statement.
+
 Rust's `&&` and `||` between two operands are errors that say `and` and
 `or`. `a & &b`, with a space, is `&` and a reference, and `&&x` is a
 reference to a reference, as in Rust.
@@ -870,8 +873,8 @@ Rust uses `;` to tell a block's value from a statement. Rustim has no `;`, so
 the translator decides from where the block sits:
 
 - The last expression of a block is its value when the block is the body of a
-  function with a return type, a closure body, or part of a larger expression
-  (the right side of `let`, an argument, an operand).
+  function with a return type, a closure body, an `async` block, or part of a
+  larger expression (the right side of `let`, an argument, an operand).
 - Everywhere else the last expression is a statement: functions with no
   return type, loop bodies, `if` without `else`, and `if` or `match` used as a
   statement.

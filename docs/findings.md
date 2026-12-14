@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 35 | 33 | 2 |
-| **All** | **214** | **210** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 37 | 35 | 2 |
+| **All** | **216** | **212** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -3365,3 +3365,43 @@ both rules claim these lines. `rim` reads a block of Rust here, as it has
 since S5: a line that holds only `rust`, maybe with comments after it,
 opens a block when a deeper line follows it, and is the name otherwise.
 The spec now says so.
+
+### E36. The spec does not say that a statement starting with `const` declares a constant
+
+- [x] fixed: *Generate async and const blocks, .await, &raw and match with no arms*
+
+*(Found in the fifth round, while the model was taught `const` blocks, 2026-12-14.)*
+
+```
+fn check[T]()
+  const assert(size_of[T]() > 0)     // rim: "expected `:`"
+  (const assert(size_of[T]() > 0))   // a `const` block
+```
+
+Spec 7 makes `const expr` a `const` block, and spec 6 makes `const NAME: T =
+value` a constant, which may stand among the statements of a function, as
+in Rust. `rim` reads a statement that starts with `const` as a constant,
+unless `const` ends its line and opens a block, so a `const` block that
+asserts at compile time, an idiom of Rust, needs parentheses as a
+statement. The spec now says so.
+
+### E37. The spec makes the last line of an `async` block a statement where the block is one
+
+- [x] fixed: *Generate async and const blocks, .await, &raw and match with no arms*
+
+*(Found in the fifth round, while the model was taught `async` blocks, 2026-12-14.)*
+
+```
+fn start()
+  async
+    let x = load()
+    x + 1
+```
+
+Spec 7 made the last expression of a block its value in the body of a
+function with a return type, in a closure body and in part of a larger
+expression, and a statement everywhere else. By that rule the last line of
+an `async` block that stands as a statement was a statement too: `async {
+let x = load(); x + 1; }`. `rim` makes it the block's value wherever the
+block stands, as it does for a closure's body: the block is a future, and
+that line gives its value. The spec now says so.

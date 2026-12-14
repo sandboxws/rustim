@@ -782,7 +782,12 @@ impl Edit {
                 self.expr(iter);
                 self.block(body);
             }
-            Expr::Loop { body, .. } | Expr::Do { body, .. } | Expr::Unsafe(body) => self.block(body),
+            Expr::Loop { body, .. }
+            | Expr::Do { body, .. }
+            | Expr::Unsafe(body)
+            | Expr::Async { body, .. }
+            | Expr::ConstBlock(body) => self.block(body),
+            Expr::Await(x) | Expr::ConstLine(x) | Expr::MatchNone(x) => self.expr(x),
             Expr::Break { value, .. } | Expr::Return(value) => {
                 if let Some(v) = value {
                     self.expr(v);
@@ -1028,6 +1033,9 @@ fn replacements(e: &Expr) -> Vec<Expr> {
         | Expr::Ref { expr: x, .. }
         | Expr::Cast(x, _)
         | Expr::Try(x)
+        | Expr::Await(x)
+        | Expr::ConstLine(x)
+        | Expr::MatchNone(x)
         | Expr::Field(x, _)
         | Expr::TupleField(x, _) => out.push((**x).clone()),
         Expr::Binary(_, a, b)
@@ -1230,9 +1238,15 @@ fn replacements(e: &Expr) -> Vec<Expr> {
                 out.push(Expr::Do { label: None, body: body.clone() });
             }
         }
-        Expr::Unsafe(body) => {
+        Expr::Unsafe(body) | Expr::ConstBlock(body) => {
             out.extend(last(body));
             out.push(Expr::Do { label: None, body: body.clone() });
+        }
+        Expr::Async { moves, body } => {
+            out.extend(last(body));
+            if *moves {
+                out.push(Expr::Async { moves: false, body: body.clone() });
+            }
         }
         Expr::Break { label, value } => {
             if let Some(v) = value {
@@ -2364,6 +2378,20 @@ impl Validator {
             Expr::Loop { label, body } => self.looped(label, true, true, body),
             Expr::Do { label, body } => self.looped(label, label.is_some(), false, body),
             Expr::Unsafe(b) => self.block(b),
+            // No jump leaves these, and `return` and `?` in an `async`
+            // block are its own.
+            Expr::ConstBlock(b) => {
+                self.breakables.push(None);
+                self.block(b);
+                self.breakables.pop();
+            }
+            Expr::Async { body, .. } => {
+                self.breakables.push(None);
+                let lazy = std::mem::take(&mut self.in_lazy);
+                self.block(body);
+                self.in_lazy = lazy;
+                self.breakables.pop();
+            }
             Expr::ClosureBlock { params, ret, body, .. } => {
                 self.closure_types(params, ret);
                 self.scopes.push(Vec::new());
@@ -2419,6 +2447,11 @@ impl Validator {
         let head = take_blocks(e, &mut blocks);
         self.mid(&head);
         for b in &blocks {
+            // Spec 2 opens no macro's body inside brackets, and no `const`
+            // block.
+            if matches!(b, Expr::Macro(_, MacroArgs::Block(_)) | Expr::ConstBlock(_)) {
+                self.fail();
+            }
             self.tail(b);
         }
     }
@@ -2450,7 +2483,7 @@ impl Validator {
         }
         // A lazy comprehension runs later, in a closure (spec 7).
         let tries = matches!(e, Expr::Pipe(_, t) if t.tries > 0);
-        if self.in_lazy && (tries || matches!(e, Expr::Try(_) | Expr::Return(_))) {
+        if self.in_lazy && (tries || matches!(e, Expr::Try(_) | Expr::Await(_) | Expr::Return(_))) {
             self.fail();
         }
         match e {
@@ -2465,7 +2498,14 @@ impl Validator {
                 self.ty(t);
                 self.mid(x);
             }
-            Expr::Paren(x) | Expr::Unary(_, x) | Expr::Ref { expr: x, .. } | Expr::Try(x) => self.mid(x),
+            Expr::Paren(x) | Expr::Unary(_, x) | Expr::Ref { expr: x, .. } | Expr::Try(x) | Expr::Await(x) | Expr::MatchNone(x) => {
+                self.mid(x)
+            }
+            Expr::ConstLine(x) => {
+                self.breakables.push(None);
+                self.mid(x);
+                self.breakables.pop();
+            }
             Expr::Field(x, _) | Expr::TupleField(x, _) => self.member_of(x),
             Expr::Binary(_, a, b)
             | Expr::Assign(a, b)

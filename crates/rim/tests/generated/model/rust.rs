@@ -330,6 +330,8 @@ fn block_like(e: &Expr) -> bool {
             | Expr::Loop { .. }
             | Expr::Do { .. }
             | Expr::Unsafe(_)
+            | Expr::ConstBlock(_)
+            | Expr::MatchNone(_)
     )
 }
 
@@ -1471,6 +1473,10 @@ impl Printer {
                 self.w("unsafe ");
                 self.block(b, value);
             }
+            Expr::ConstBlock(b) => {
+                self.w("const ");
+                self.block(b, value);
+            }
             Expr::Assign(a, b) => {
                 self.place(a);
                 self.w(" = ");
@@ -1830,8 +1836,13 @@ impl Printer {
                 });
                 self.sub(x);
             }
-            Expr::Ref { mutable, expr } => {
-                self.w(if *mutable { "&mut " } else { "&" });
+            Expr::Ref { raw, mutable, expr } => {
+                self.w(match (raw, mutable) {
+                    (true, true) => "&raw mut ",
+                    (true, false) => "&raw const ",
+                    (false, true) => "&mut ",
+                    (false, false) => "&",
+                });
                 self.sub(expr);
             }
             Expr::Binary(op, a, b) => {
@@ -1967,7 +1978,31 @@ impl Printer {
                 self.block(body, true);
                 self.script_main = script_main;
             }
-            Expr::If(..) | Expr::IfThen(..) | Expr::Match(..) | Expr::Do { .. } | Expr::Unsafe(_) => self.value(e, true),
+            Expr::If(..) | Expr::IfThen(..) | Expr::Match(..) | Expr::Do { .. } | Expr::Unsafe(_) | Expr::ConstBlock(_) => {
+                self.value(e, true)
+            }
+            // Its last line is its value, and a `return` in it is its own,
+            // as a closure's (spec 7, 12).
+            Expr::Async { moves, body } => {
+                let script_main = std::mem::take(&mut self.script_main);
+                self.w(if *moves { "async move " } else { "async " });
+                self.block(body, true);
+                self.script_main = script_main;
+            }
+            Expr::ConstLine(x) => {
+                self.w("const { ");
+                self.value(x, true);
+                self.w(" }");
+            }
+            Expr::Await(x) => {
+                self.sub(x);
+                self.w(".await");
+            }
+            Expr::MatchNone(x) => {
+                self.w("match ");
+                self.sub(x);
+                self.w(" {}");
+            }
             Expr::While { label, cond, body } => {
                 self.label(label);
                 self.w("while ");
