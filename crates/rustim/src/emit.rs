@@ -292,8 +292,9 @@ fn attr_name(text: &str) -> &str {
 
 /// Whether the code in braces stays in the string: the place of an argument
 /// (`{0}`), or a name. A number with a suffix or a prefix is not a name, nor
-/// are `true` and `false`, which Rust would look up as `r#true` and
-/// `r#false`. A name Rust reserves can stay: `{final}` is `r#final`.
+/// is a keyword, which Rust would look up as a variable: `{true}` as
+/// `r#true`, `{return}` as `r#return`. A name Rust reserves can stay:
+/// `{final}` is `r#final`.
 fn is_plain_capture(s: &str) -> bool {
     if s.chars().all(|c| c.is_ascii_digit()) {
         return true;
@@ -301,7 +302,8 @@ fn is_plain_capture(s: &str) -> bool {
     let mut chars = s.chars();
     chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
         && chars.all(|c| c == '_' || c.is_alphanumeric())
-        && !matches!(s, "_" | "true" | "false")
+        && s != "_"
+        && !crate::parser::KEYWORDS.contains(&s)
 }
 
 /// Split the inside of `{expr:spec}` at the first `:` of the code that is

@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 40 | 40 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 41 | 41 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 23 | 23 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 25 | 23 | 2 |
-| **All** | **170** | **166** | **4** |
+| **All** | **171** | **167** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -964,6 +964,25 @@ then `== ys`, which does not parse; `{ ... }[0]` a block, then the array
 a closure. Only a method call after it, `{ ... }.len()`, came out right.
 It now goes in parentheses there, unless it is all of the statement.
 Test: `tests/generated/C40.rim`.
+
+### C41. A keyword in the braces of a format string stays in the string, as a name
+
+- [x] fixed: *Move a keyword in a format string's braces out to an argument*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+println("nothing to report{return}")   // println!("nothing to report{return}")
+f"{continue}"                          // format!("{continue}")
+```
+
+Spec 9 keeps plain names inline and moves anything else out to a
+positional argument. The compiler took any word for a name but `_`,
+`true` and `false`, so `return`, `break` and `continue` stayed in the
+string, where Rust looks each up as a variable: `r#return`, which is not
+there (E0425). No keyword is a name, and each now goes out to an
+argument: `println!("nothing to report{}", return)`. Test:
+`tests/generated/C41.rim`.
 
 ## R: valid Rustim, rejected
 
