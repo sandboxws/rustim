@@ -436,7 +436,23 @@ impl Parser {
     fn at_member_start(&self) -> bool {
         matches!(self.peek(), Tok::Ident(s) if matches!(s.as_str(), "fn" | "async" | "unsafe" | "extern" | "type" | "impl" | "const"))
             || matches!(self.peek(), Tok::RawRust(_))
-            || (matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::MacroBang))
+            || self.at_macro_call()
+    }
+
+    /// Whether a macro's path and its `!` come next: `forward!`, or
+    /// `lazy_static.lazy_static!`, which no field or variant starts like.
+    fn at_macro_call(&self) -> bool {
+        let mut n = 0;
+        while matches!(self.peek_at(n), Tok::Ident(_)) {
+            if matches!(self.peek_at(n + 1), Tok::MacroBang) {
+                return true;
+            }
+            if !self.at_n(n + 1, ".") {
+                return false;
+            }
+            n += 2;
+        }
+        false
     }
 
     /// A method, constant, type alias or nested `impl Trait` inside a type body.

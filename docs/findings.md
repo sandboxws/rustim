@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 50 | 50 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 29 | 29 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 30 | 30 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 32 | 30 | 2 |
-| **All** | **197** | **193** | **4** |
+| **All** | **198** | **194** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1685,6 +1685,27 @@ nor in those of a macro call: both were refused as if the closure stood
 in the head itself. Brackets and braces are not parentheses, and there
 the closure is still refused, as the spec says. Test:
 `tests/generated/R29.rim`.
+
+### R30. A macro called with a path among the members of a type is read as a field or a variant
+
+- [x] fixed: *Read a macro called with a path among the members of a type*
+
+*(Found in the fifth round, by the generated programs, 2026-12-13.)*
+
+```
+struct Counter
+  n: u32
+
+  fn get(self) -> u32 = self.n
+  lazy_static.lazy_static! { static ref ZERO: u32 = 0; }   // refused
+```
+
+A type body takes macro calls among its members (A.4), and the path of a
+macro is written with dots like any other (spec 9). `rim` took a line
+for a member only when it started with a word and `!`, so a macro named
+by a path was read as a field or a variant: "expected `:`", or "fields
+must come before methods" after a method. Any path now starts a member.
+Test: `tests/generated/R30.rim`.
 
 ## B: robustness
 
