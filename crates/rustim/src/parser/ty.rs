@@ -257,21 +257,13 @@ impl Parser {
     /// generic parameters of its own, bound to a type.
     fn generic_binding(&mut self) -> PResult<Option<GenericArg>> {
         let Tok::Ident(name) = self.peek().clone() else { return Ok(None) };
-        if !self.at_n(1, "[") {
+        if !self.at_n(1, "[") || !self.closing(1).is_some_and(|end| self.at_n(end + 1, "=")) {
             return Ok(None);
         }
-        let save = self.pos;
         self.bump();
-        match self.generic_args() {
-            Ok(args) if self.at("=") => {
-                self.bump();
-                Ok(Some(GenericArg::Binding(name, args, self.ty()?)))
-            }
-            _ => {
-                self.pos = save;
-                Ok(None)
-            }
-        }
+        let args = self.generic_args()?;
+        self.expect("=")?;
+        Ok(Some(GenericArg::Binding(name, args, self.ty()?)))
     }
 
     pub(super) fn generic_args(&mut self) -> PResult<Vec<GenericArg>> {

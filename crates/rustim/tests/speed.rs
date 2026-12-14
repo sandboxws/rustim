@@ -92,3 +92,26 @@ fn many_strings_in_one_bracket_in_linear_time() {
     }
     assert!(took < Duration::from_millis(500), "{items} strings took {took:?}");
 }
+
+/// Nested generic arguments take time in proportion to their length: no
+/// bracket is read twice to tell an index from generic arguments, or a
+/// type from a binding (`Item[u8] = T`), at each level. typenum's
+/// constants nest 64 deep.
+#[test]
+fn nested_generic_arguments_in_linear_time() {
+    let depth = if cfg!(debug_assertions) { 16 } else { 24 };
+    let nest = |inner: &str, wrap: &dyn Fn(&str) -> String| (0..depth).fold(inner.to_string(), |t, _| wrap(&t));
+    let ty = nest("UTerm", &|t| format!("UInt[{t}, B1]"));
+    let value = nest("u8", &|t| format!("Wrap[{t}]"));
+    let index = nest("0", &|t| format!("xs[{t}]"));
+    let src = format!(
+        "pub struct UTerm\npub struct B1\npub struct UInt[U, B](U, B)\npub struct Wrap[T](T)\npub type X = {ty}\n\nfn f(xs: Vec[usize]) -> usize\n  let v: Option[{value}] = None\n  size_of[{value}]() + {index}\n"
+    );
+    let (took, rust) = best(&[src], |src| rustim::compile(src).unwrap().rust.len());
+    println!("{depth} levels in {took:?}");
+    assert!(rust > 0);
+    if cfg!(debug_assertions) {
+        return;
+    }
+    assert!(took < Duration::from_millis(50), "{depth} levels took {took:?}");
+}

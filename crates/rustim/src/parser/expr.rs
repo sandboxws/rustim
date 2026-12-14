@@ -619,6 +619,9 @@ impl Parser {
         if is_all_caps(name) && !declared {
             return Ok(None);
         }
+        if !declared && !self.closing(0).is_some_and(|end| self.at_n(end + 1, "(")) {
+            return Ok(None);
+        }
         let save = self.pos;
         // A constant is a value whatever its spelling: `fs[N]()` is an
         // element, called.

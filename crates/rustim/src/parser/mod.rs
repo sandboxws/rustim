@@ -285,6 +285,28 @@ impl Parser {
         matches!(self.peek_at(n), Tok::Punct(q) if *q == p)
     }
 
+    /// How far ahead the bracket is that closes the one `n` tokens ahead.
+    /// Looking is cheaper than parsing and going back: a parse that is tried
+    /// and then made again at each level of nesting takes time that doubles
+    /// with each level.
+    fn closing(&self, n: usize) -> Option<usize> {
+        let mut depth = 0usize;
+        for (i, t) in self.toks.iter().enumerate().skip(self.pos + n) {
+            match t.tok {
+                Tok::Punct("(" | "[" | "{") => depth += 1,
+                Tok::Punct(")" | "]" | "}") => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(i - self.pos);
+                    }
+                }
+                Tok::Eof => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// Whether the `union` here starts a union: it is a keyword only before
     /// a name (`union Bits`), and is a name itself before anything else
     /// (`union as u64`, `union(a, b)`).

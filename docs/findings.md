@@ -21,13 +21,13 @@ order of importance.
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 25 | 25 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 52 | 52 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 37 | 37 | 0 |
-| [B: robustness](#b-robustness) | 6 | 6 | 0 |
+| [B: robustness](#b-robustness) | 7 | 7 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 46 | 45 | 1 |
-| **All** | **230** | **227** | **3** |
+| **All** | **231** | **228** | **3** |
 
 ## S: wrong without a word, or loses files
 
@@ -2087,6 +2087,30 @@ string: `@derive(😀ebug)`, `@serde(rename_allé = "camelCase")`. Cause:
 `rim_paths_to_rs` in `emit.rs` (around line 344) walks the attribute's
 bytes, and at each one slices the text to look for `path`. It came with
 `c87c738`, after the last commit CI tested.
+
+### B7. Nested generic arguments take time that doubles with each level
+
+- [x] fixed: *Read nested generic arguments once*
+
+*(Found in the fifth round, by the corpus of the most downloaded crates: typenum's constants, 2026-12-14.)*
+
+```
+pub type U9223372036854775808 = UInt[UInt[UInt[UInt[ ... 64 levels ... ], B0], B0], B0]
+```
+
+`rim import` of typenum's `src/gen/consts.rs` never ended: compiling each
+level of `[...]` in a type took twice as long as the level inside it,
+0.43 s at 20 levels, and typenum's powers of two nest 64 deep. So did
+`xs[xs[xs[0]]]` and generic arguments in a value,
+`size_of[Wrap[Wrap[u8]]]()`. Cause: `generic_binding` (`parser/ty.rs`
+around line 257) read each argument that starts with a name and `[` to see
+whether `=` follows (`Item[u8] = T`), and when it did not, the argument
+was read again as a type, and so on at each level; `try_generic_args`
+(`parser/expr.rs` around line 602) read `[...]` after a lowercase name as
+generic arguments before reading it as an index. Both now look for the
+bracket that closes it and what follows (`closing`, `parser/mod.rs`), and
+read the arguments once. Test: `nested_generic_arguments_in_linear_time`
+in `crates/rustim/tests/speed.rs`.
 
 ## T: the rim tool
 
