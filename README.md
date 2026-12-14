@@ -78,12 +78,15 @@ fn ports(all: &[Config]) -> Result<Vec<u16>, String> {
   hover, completion, go to definition and rename, through rust-analyzer,
   and Zed has the highlighting.
 - **No lock-in.** `rim eject` writes the project out as formatted Rust,
-  comments included. `rim import` goes the other way: Rustim's own
+  comments included. `rim import` goes the other way: 100 of the most
+  downloaded crates import as the same programs, with 99.7% of their
+  items in Rustim and the rest in `rust` blocks, and Rustim's own
   compiler, imported, passes its own test suite.
-- **Fast and stable.** 100,000 lines compile in under a second, and
-  300,000 damaged files in the fuzz test never crash it. Edition 1 is
-  stable: a program that builds today keeps building, with the same
-  meaning.
+- **Fast and stable.** 100,000 lines compile in under a second, 100,000
+  generated programs compile to the Rust that a model of the spec
+  expects, and 300,000 damaged files in the fuzz test never crash the
+  compiler. Edition 1 is stable: a program that builds today keeps
+  building, with the same meaning.
 
 ## Install
 
@@ -267,6 +270,8 @@ CHANGELOG.md        the notes of each release
 packaging/          the Homebrew formula
 examples/           runnable projects
 tests/golden/       .rim inputs with their expected .rs output
+tests/generated/    generated programs that found bugs, with their expected .rs output
+tests/corpus/       the crates the corpus test imports, and the locks of those it tests
 ```
 
 Run the tests with `cargo test --workspace`, or `just test`. `just` lists
@@ -286,6 +291,26 @@ to the lexer, the compiler, the formatter and the respeller: none may panic,
 an error must point into the text, formatting twice must be formatting
 once, and formatting must not change the program. A case that fails is
 written to `target/fuzz/`.
+
+Two more check, at scale, that a translation is the same program:
+
+```
+just generated   # 100,000 generated programs against a model of the spec
+just corpus      # 100 of the most downloaded crates through rim import
+```
+
+The generated programs come from a small model of the language that
+writes each one twice: as Rustim, and as the Rust the spec says it means.
+The compiler's Rust must be the same program, and the formatter, the
+source map and the tree-sitter grammar are checked on each; `cargo test`
+runs 500 of them. A program that fails is shrunk and written to
+`target/generated/`, and those that found bugs are kept in
+`tests/generated/`, where every test run replays them. The corpus is the
+100 most downloaded crates but for generated bindings such as
+`windows-sys`. Every file that `rim import` writes must compile back to
+the same program, formatted, with the same comments, and ten of the
+crates pass their own tests as Rustim as they do as Rust, 2,647 tests in
+all. `target/corpus/report.md` lists what stays Rust and why.
 
 ## Status
 
