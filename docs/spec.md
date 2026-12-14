@@ -626,8 +626,9 @@ tests share gets a `_` on the second, and another on the third.
 
 Unchanged from Rust: `let`, `let mut`, `let ... else`, `if let`, `while let`,
 `for ... in`, `loop`, `while`, `match`, `return`, `break`, `continue`, `?`,
-`.await`, `&x`, `&mut x`, `&raw const x`, `*x`, `as`, ranges, arithmetic, comparison and bit
-operators, struct literals `S { a, b: 1, ..base }`, tuples and arrays.
+`.await`, `&x`, `&mut x`, `&raw const x`, `&raw mut x`, `*x`, `as`, ranges,
+arithmetic, comparison and bit operators, struct literals
+`S { a, b: 1, ..base }`, tuples and arrays.
 
 Changed:
 

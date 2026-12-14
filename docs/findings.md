@@ -18,7 +18,7 @@ order of importance.
 
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
-| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 21 | 21 | 0 |
+| [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 22 | 22 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 51 | 51 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 36 | 36 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 35 | 33 | 2 |
-| **All** | **213** | **209** | **4** |
+| **All** | **214** | **210** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -386,6 +386,27 @@ comments were lost on the way, without a word. They now follow the
 argument: `println!("{} and {:>4}", x /* the value */, items.len() /* how
 many */)`. Test: `tests/generated/S21.rim`, whose comments the replay
 counts in the Rust.
+
+### S22. `&raw mut const x` loses its `const` block
+
+- [x] fixed: *Keep the const block after &raw mut*
+
+*(Found in the fifth round, while the model was taught `&raw` and `const` blocks, 2026-12-14.)*
+
+```
+fn scratch() -> *mut [u8; SIZE]
+  &raw mut const [0; SIZE]
+```
+
+`const` and an expression make a `const` block (spec 7), so this is `&raw
+mut const { [0; SIZE] }`. After `&raw`, the parser took a `mut` if there was
+one and then a `const` if there was one, so after `&raw mut` it took the
+`const` of the block, which was lost without a word: `&raw mut [0; SIZE]`.
+rustc refuses both programs, since Rust takes no raw pointer to a
+temporary, but its message was about code the file does not hold. The
+parser now takes that `const` only as the second word of `&raw const`
+(`expr.rs` around line 425), and spec 7 names `&raw mut x` with the forms
+that are Rust's. Test: `tests/generated/S22.rim`.
 
 ## C: valid Rustim, Rust that does not compile
 

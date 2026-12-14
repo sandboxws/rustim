@@ -422,8 +422,13 @@ impl Parser {
                 // `&raw const x` and `&raw mut x` make raw pointers.
                 if self.at_kw("raw") && (self.kw_at(1, "const") || self.kw_at(1, "mut")) {
                     self.bump();
-                    let op = if self.eat_kw("mut") { "&raw mut " } else { "&raw const " };
-                    self.eat_kw("const");
+                    // `&raw mut const 1` takes a `const` block.
+                    let op = if self.eat_kw("mut") {
+                        "&raw mut "
+                    } else {
+                        self.eat_kw("const");
+                        "&raw const "
+                    };
                     let e = self.unary()?;
                     return Ok(self.mk(ExprKind::Unary { op, expr: Box::new(e) }, start));
                 }
