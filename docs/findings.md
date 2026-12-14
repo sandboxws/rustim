@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 36 | 36 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 37 | 37 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 18 | 18 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 19 | 17 | 2 |
-| **All** | **154** | **150** | **4** |
+| **All** | **155** | **151** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -885,6 +885,24 @@ unless the file defined a function of that name. Section 9 gives the name
 to a function the file imports or declares in an `extern` block too, and
 to a local, and then the call returns. Now the compiler asks what is in
 scope at the end of `main`, as it does for the call itself.
+
+### C37. A program's statement with an attribute on it reads `_` as `'_`
+
+- [x] fixed: *Read a program's statement as one whatever stands before it*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+@allow(unused_variables)
+let v: Vec[_] = vec(1, 2, 3)   // let v: Vec<'_>: "takes 0 lifetime arguments"
+```
+
+Section 4 makes `_` as a generic argument the lifetime `'_` in signatures
+and `impl` headers, and inference in function bodies, and section 12 makes
+the statements of a single-file program the body of `main`. The compiler
+told an item from a statement by the first word of the line, and an
+attribute or a doc comment there made it read the line as an item, outside
+any function. Now it looks past them, as it does in a block.
 
 ## R: valid Rustim, rejected
 

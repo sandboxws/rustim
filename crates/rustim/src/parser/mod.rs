@@ -485,8 +485,14 @@ impl Parser {
             if test {
                 file.items.push(self.item()?);
             } else {
-                let item = self.at_item_keyword()
-                    || matches!(self.peek(), Tok::Doc { .. } | Tok::Attr { .. } | Tok::RawRust(_));
+                // What it is shows after its attributes: `@cfg(unix) let a = 1`
+                // is a statement of `main`, `@derive(Debug) struct S` an item.
+                let save = self.pos;
+                if matches!(self.peek(), Tok::Doc { .. } | Tok::Attr { .. }) {
+                    self.meta();
+                }
+                let item = self.at_item_keyword() || matches!(self.peek(), Tok::RawRust(_));
+                self.pos = save;
                 self.body_depth = if item { 0 } else { 1 };
                 let stmt = self.stmt();
                 self.body_depth = 0;
