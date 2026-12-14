@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 39 | 39 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 22 | 22 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 23 | 23 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 25 | 23 | 2 |
-| **All** | **167** | **163** | **4** |
+| **All** | **168** | **164** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1263,6 +1263,28 @@ vec(n for o in os if let Some(n) = o and n > 0 if n < limit)
 but a lone `let` went into parentheses, and a chain with a `let` in it
 was refused there: "`let` cannot be used as a value". A chain with a
 `let` now joins the condition as it is. Test: `tests/generated/R22.rim`.
+
+### R23. `return`, `break` and a range with no end take a comprehension's next clause for their value
+
+- [x] fixed: *End return, break and a range before a comprehension's next clause*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+vec(if x > 0 then x else return for x in xs)   // expected an indented block
+vec(i.. for i in 0..n)
+(x for x in if c then v else return if x > 1)
+```
+
+Spec 7 says that in a comprehension, `for` and `if` after a complete
+expression are clauses. A `return` or `break` with no value, and a range
+with no end, took the `for` after the element, or the `for` or `if` after
+a clause, for the start of their value, and then found no block for it.
+A range already ended before a clause after the first; none of them did
+before the first `for`, where the parser did not yet know it was in a
+comprehension. Each now ends where a clause begins, in `rim` and in the
+tree-sitter grammar, where `return` and `break` without a value take the
+way a range with no end already had. Test: `tests/generated/R23.rim`.
 
 ## B: robustness
 

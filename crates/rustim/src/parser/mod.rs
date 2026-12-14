@@ -64,8 +64,13 @@ pub struct Parser {
     /// like a type (`const C: [f32; 4]`), so `C[0]` is an element of it.
     declared_values: HashSet<String>,
     /// True while parsing the iterable or condition of a comprehension
-    /// clause, where a `for` or `if` after `..` starts the next clause.
+    /// clause, where a `for` or `if` after a complete expression starts the
+    /// next clause.
     in_clause: bool,
+    /// True while parsing the first expression in parentheses or among the
+    /// arguments of a call, where a `for` after it makes it the element of
+    /// a comprehension.
+    in_element: bool,
     /// True while parsing a call argument that began with `.`, where a `.`
     /// in operand position is the argument's implicit parameter.
     in_dot: bool,
@@ -199,6 +204,7 @@ impl Parser {
             declared_types,
             declared_values,
             in_clause: false,
+            in_element: false,
             in_dot: false,
             in_header: false,
             empty_match_at: None,

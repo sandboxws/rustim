@@ -245,11 +245,24 @@ impl Parser {
         Ok(Expr { kind, span: whole })
     }
 
-    /// Whether an expression follows `..`. In a comprehension clause, `for`
-    /// and `if` start the next clause instead: `(x for x in 1.. if odd(x))`.
-    /// Nor does `|>` start one: `x.. |> f` is `f(x..)`.
+    /// Whether a comprehension's next clause starts here, after a complete
+    /// expression: `for` after its element, `for` or `if` after a clause
+    /// (spec 7).
+    fn at_clause(&self) -> bool {
+        (self.at_kw("for") && (self.in_element || self.in_clause)) || (self.at_kw("if") && self.in_clause)
+    }
+
+    /// Whether an expression follows `..`. Not where a comprehension's next
+    /// clause starts: `(x for x in 1.. if odd(x))`. Nor does `|>` start one:
+    /// `x.. |> f` is `f(x..)`.
     fn range_has_end(&self) -> bool {
-        self.can_start_expr() && !self.at("|>") && !(self.in_clause && (self.at_kw("for") || self.at_kw("if")))
+        self.can_start_expr() && !self.at("|>") && !self.at_clause()
+    }
+
+    /// Whether a value follows `return` or `break`. Not where a
+    /// comprehension's next clause starts: `vec(return for x in xs)`.
+    fn jump_has_value(&self) -> bool {
+        self.can_start_expr() && !self.at_clause()
     }
 
     /// Whether a comprehension starts with `move`, which would otherwise
@@ -472,7 +485,9 @@ impl Parser {
                     let arg_start = self.span();
                     let moves = self.eat_comprehension_move();
                     if moves || !self.at(")") {
+                        let outer_element = std::mem::replace(&mut self.in_element, true);
                         let first = self.call_arg();
+                        self.in_element = outer_element;
                         self.in_clause = outer;
                         let first = first?;
                         if self.at_kw("for") && matches!(first.kind, ExprKind::DotClosure(_)) {
@@ -800,7 +815,9 @@ impl Parser {
                 let outer = std::mem::replace(&mut self.in_clause, false);
                 let outer_header = std::mem::replace(&mut self.in_header, false);
                 let moves = self.eat_comprehension_move();
+                let outer_element = std::mem::replace(&mut self.in_element, true);
                 let first = self.expr();
+                self.in_element = outer_element;
                 self.in_clause = outer;
                 let first = first?;
                 let rest = self.paren_rest(first, moves, start);
@@ -977,13 +994,13 @@ impl Parser {
             "while" | "loop" | "for" => self.loop_expr(None),
             "return" => {
                 self.bump();
-                let value = if self.can_start_expr() { Some(Box::new(self.expr()?)) } else { None };
+                let value = if self.jump_has_value() { Some(Box::new(self.expr()?)) } else { None };
                 Ok(self.mk(ExprKind::Return(value), start))
             }
             "break" => {
                 self.bump();
                 let label = self.loop_label();
-                let value = if self.can_start_expr() { Some(Box::new(self.expr()?)) } else { None };
+                let value = if self.jump_has_value() { Some(Box::new(self.expr()?)) } else { None };
                 Ok(self.mk(ExprKind::Break { label, value }, start))
             }
             "continue" => {

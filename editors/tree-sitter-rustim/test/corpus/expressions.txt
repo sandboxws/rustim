@@ -216,6 +216,73 @@ let evens = (x for x in 1.. if x % 2 == 0).take(3)
         (integer_literal)))))
 
 ====================
+Jumps and ranges before a comprehension's clause
+====================
+
+let ys = vec(if x > 0 then x else return for x in xs)
+let zs = vec(break l for x in row)
+let n = (x for x in if c then v else return if x > 1)
+let r = vec(i.. for i in 0..n)
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (comprehension_body
+          (if_expression
+            (binary_expression
+              (identifier)
+              (integer_literal))
+            (identifier)
+            (return_expression))
+          (for_clause
+            (identifier)
+            (identifier))))))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (comprehension_body
+          (break_expression
+            (identifier))
+          (for_clause
+            (identifier)
+            (identifier))))))
+  (let_declaration
+    (identifier)
+    (comprehension
+      (comprehension_body
+        (identifier)
+        (for_clause
+          (identifier)
+          (if_expression
+            (identifier)
+            (identifier)
+            (return_expression))
+          (if_clause
+            (binary_expression
+              (identifier)
+              (integer_literal)))))))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (comprehension_body
+          (range_expression
+            (identifier))
+          (for_clause
+            (identifier)
+            (range_expression
+              (integer_literal)
+              (identifier))))))))
+
+====================
 Match
 ====================
 

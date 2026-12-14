@@ -1,0 +1,20 @@
+// R23: `return`, `break` and a range with no end took the `for` after a
+// comprehension's element, or the `for` or `if` after a clause, for the
+// start of their value: `vec(return for x in xs)` read `for x in xs` as a
+// loop and found no block for it. They end there, as a range with no end
+// already did after the first clause.
+fn show_positives(xs: Vec[i32])
+  let ys = vec(if x > 0 then x else return for x in xs)
+  println("{ys:?}")
+
+fn starts(n: usize) -> Vec[std.ops.RangeFrom[usize]] = vec(i.. for i in 0..n)
+
+fn total_before_negative(rows: Vec[Vec[i32]]) -> i32
+  let mut total = 0
+  l: for row in rows
+    total += vec(if x < 0 then break l else x for x in row).iter().sum[i32]()
+  total
+
+fn count_evens(xs: Option[Vec[i32]])
+  let n = (x for x in if let Some(v) = xs then v else return if x % 2 == 0).count()
+  println("{n}")

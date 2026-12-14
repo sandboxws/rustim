@@ -75,6 +75,8 @@ module.exports = grammar({
     [$._type_no_bounds, $.lifetime_name],
     [$.function_modifiers, $.foreign_mod_item],
     [$.range_expression],
+    [$.return_expression],
+    [$.break_expression],
     [$._type_no_bounds, $._pattern, $.binding_pattern],
     [$.tuple_type, $.tuple_pattern],
     [$.inferred_type, $._pattern],
@@ -905,12 +907,16 @@ module.exports = grammar({
     do_block: $ => seq('do', $.block),
     const_block: $ => prec.right(PREC.flow, seq('const', choice($._expression, $.block))),
 
-    return_expression: $ => prec.right(PREC.flow, seq('return', optional($._expression))),
-    break_expression: $ => prec.right(PREC.flow, seq(
-      'break',
-      optional(field('label', $.identifier)),
-      optional($._expression),
-    )),
+    // Without a value, `return` and `break` end before a comprehension's
+    // next clause: `vec(return for x in xs)`.
+    return_expression: $ => choice(
+      prec.right(PREC.flow, seq('return', $._expression)),
+      prec.dynamic(-1, prec(PREC.flow, 'return')),
+    ),
+    break_expression: $ => choice(
+      prec.right(PREC.flow, seq('break', optional(field('label', $.identifier)), $._expression)),
+      prec.dynamic(-1, prec(PREC.flow, seq('break', optional(field('label', $.identifier))))),
+    ),
     continue_expression: $ => prec.right(PREC.flow, seq('continue', optional($.identifier))),
 
     parenthesized_expression: $ => seq('(', $._element, ')'),
