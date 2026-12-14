@@ -189,6 +189,10 @@ impl Parser {
             }
             let start = self.span();
             let meta = self.meta();
+            if !meta.is_empty() && self.at("..") {
+                return Err(Diag::new("an attribute cannot go before the `..` of a pattern", self.span())
+                    .with_help("Rust takes attributes on the fields of a pattern, not on its `..`: remove it"));
+            }
             let by_ref = self.eat_kw("ref");
             let mutable = self.eat_kw("mut");
             let name = match self.peek().clone() {

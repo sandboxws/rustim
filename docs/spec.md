@@ -547,7 +547,9 @@ let formats = [Format.Png, @cfg(feature = "jpeg") Format.Jpeg]
 ```
 
 The attribute belongs to the whole element: `f(@cfg(unix) a + b)` is
-`f(#[cfg(unix)] (a + b))`.
+`f(#[cfg(unix)] (a + b))`. In a pattern, an attribute goes before a field
+of a struct pattern, not before its `..`, which Rust refuses:
+`let Config { @cfg(unix) fd, .. } = config`.
 
 The arguments of an attribute may run over several lines, with comments
 between them:
@@ -1654,7 +1656,7 @@ negative_literal = "-" ( INTEGER | FLOAT ) ;
 tuple_pattern        = "(" { pattern // "," } ")" ;
 tuple_struct_pattern = ( IDENT | pattern_path | "Self" ) "(" { pattern // "," } ")" ;
 struct_pattern       = ( IDENT | pattern_path | "Self" )
-                       "{" { { attribute } ( field_pattern | rest_pattern ) // "," } "}" ;
+                       "{" { ( { attribute } field_pattern | rest_pattern ) // "," } "}" ;
 field_pattern        = [ "ref" ] [ "mut" ] IDENT [ ":" pattern ] ;
 slice_pattern        = "[" { pattern // "," } "]" ;
 reference_pattern    = "&" [ "mut" ] pattern ;

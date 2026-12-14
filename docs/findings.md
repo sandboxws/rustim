@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 20 | 18 | 2 |
-| **All** | **157** | **153** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 21 | 19 | 2 |
+| **All** | **158** | **154** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2182,3 +2182,21 @@ program has a `main` that the compiler writes, and the spec did not say
 whether it counts. The compiler kept `fn main`, and a test that called the
 program's `main` called itself. Now it counts: `test "main"` in a program
 is `fn main_test`.
+
+### E21. Appendix A lets an attribute go before the `..` of a struct pattern
+
+- [x] fixed: *Say that no attribute goes before the .. of a pattern*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+let Config { name, @cfg(unix) .. } = c   // rustc: "expected identifier, found `..`"
+```
+
+A.6 let attributes stand before the `..` of a struct pattern as before its
+fields, as the grammar of the Rust Reference does, but rustc refuses them
+there. The compiler refused them too, saying only that it expected a
+name. The spec now says that an attribute goes before a field of a struct
+pattern and not before its `..`, as it says of the `..base` of a struct
+literal (E16), and the compiler says why it refuses one. Tree-sitter still
+takes one there: A5 compares its grammar with the compiler's.

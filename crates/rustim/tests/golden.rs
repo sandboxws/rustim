@@ -284,6 +284,11 @@ fn what_is_not_rustim_is_reported_by_rim() {
         ("test b\"bytes\"\n  assert(true)\n", "a test is named by a plain string", 1),
         ("\n@ignore\ntest f\"{1 + 1} is 2\"\n  assert(true)\n", "a test is named by a plain string", 3),
         ("test cr#\"c\"#\n  assert(true)\n", "a test is named by a plain string", 1),
+        (
+            "struct S\n  a: i32\n\nfn f(s: S)\n  let S { a, @cfg(unix) .. } = s\n",
+            "an attribute cannot go before the `..` of a pattern",
+            5,
+        ),
     ] {
         let (msg, at, _) = error(src);
         assert!(msg.contains(message), "{src}: {msg}");
