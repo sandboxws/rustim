@@ -508,6 +508,14 @@ fn syntax_errors_have_positions() {
     let (msg, _, _) = error("fn f()\n  println(\"{1 +}\")\n");
     assert!(msg.contains("format string"), "{msg}");
 
+    // A format string is a string literal, as in Rust (spec 9).
+    let (msg, line, col) = error("fn f(x: u8)\n  println(f\"{x}\")\n");
+    assert!(msg.contains("takes a string literal for its format string, not an `f"), "{msg}");
+    assert_eq!((line, col), (2, 11));
+    let (msg, line, col) = error("fn f(x: u8, s: String)\n  assert(x > 0, s)\n");
+    assert!(msg.contains("`assert` takes a string literal for its format string"), "{msg}");
+    assert_eq!((line, col), (2, 17));
+
     // A range with `..=` has its end, as in Rust.
     let (msg, line, _) = error("fn f(x: u8) -> u8\n  let r = 1..=\n  x\n");
     assert!(msg.contains("expected an expression"), "{msg}");

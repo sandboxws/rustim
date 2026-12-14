@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 45 | 45 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 46 | 46 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 28 | 28 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 27 | 25 | 2 |
-| **All** | **184** | **180** | **4** |
+| **All** | **185** | **181** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1105,6 +1105,29 @@ there, with `r#name` as the help, and so are `ref` and `extern`, which
 the parser takes as keywords only where they begin a pattern or an item.
 Words that Rust reserves and Rustim does not, such as `try`, were already
 written `r#try`. Test: seven errors in `golden.rs`.
+
+### C46. A formatting builtin whose format string is not a string literal is left to rustc
+
+- [x] fixed: *Refuse a format string that is not a string literal*
+
+*(Found in the fifth round, by hand, 2026-12-13.)*
+
+```
+println(f"{n} left")           // println!(format!("{n} left")): rustc wants a literal
+assert(x > 0, message)         // assert!(x > 0, message)
+```
+
+Rust takes a string literal for the format string of `println!` and the
+other formatting macros. `rim` passed on whatever stood there when it
+was not a plain string, so `println(f"...")`, a variable or a byte
+string gave Rust that rustc refused at the generated line. The spec did
+not say what the format string may be. It now says that it is a string
+literal, as in Rust, and that an `f"..."` string there is an error,
+since the format string fills its braces already. `rim` reports RIM0017
+for it, with the help to drop the `f`, or to put the value after a
+string that says where it goes. A raw string is a format string still,
+as in Rust. Test: two errors in `golden.rs`, and an example on the page
+of RIM0017.
 
 ## R: valid Rustim, rejected
 

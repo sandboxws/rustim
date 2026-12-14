@@ -72,6 +72,7 @@ codes! {
     "RIM0016" "a trailing closure where one cannot be" ["trailing closure", "expected the closure's parameters before `=>`"]
     "RIM0017" "macro arguments in the wrong form" [
         "only valid in `vec(value; count)`",
+        "takes a string literal for its format string",
         "a macro that stands for a type",
         "expected macro arguments",
         "need the raw form",

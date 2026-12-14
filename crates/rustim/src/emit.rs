@@ -3206,9 +3206,28 @@ impl Emitter {
                 let ExprKind::Str { raw, .. } = &args[i].kind else { unreachable!() };
                 self.format_args(raw, Some(&args[i + 1..]), args[i].span);
             }
+            // A raw string is a format string too, as in Rust.
+            Some(i) if i < args.len() && !matches!(&args[i].kind, ExprKind::Str { kind: StrKind::Other, raw } if raw.starts_with('r')) => {
+                self.not_a_format_string(name, &args[i]);
+                self.list(args);
+            }
             _ => self.list(args),
         }
         self.w(")");
+    }
+
+    /// A formatting builtin takes a string literal for its format string,
+    /// as in Rust (spec 9). An `f"..."` string there would fill its braces
+    /// a second time, and Rust takes no other value in its place.
+    fn not_a_format_string(&mut self, name: &str, arg: &Expr) {
+        let (what, help) = match &arg.kind {
+            ExprKind::Str { kind: StrKind::Format, .. } => {
+                (", not an `f\"...\"` string", "a format string fills its braces already: drop the `f`")
+            }
+            _ => ("", "put the value after a string that says where it goes: `\"{}\", value`"),
+        };
+        let msg = format!("`{name}` takes a string literal for its format string{what}");
+        self.errors.push(Diag::new(msg, arg.span).with_help(help));
     }
 
     /// Emit a format string and its arguments. Any `{expr}` that is more than a

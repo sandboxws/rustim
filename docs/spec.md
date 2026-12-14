@@ -957,6 +957,11 @@ holds for `f"..."` strings and for the format string of a formatting builtin,
 in the braces of another format string too: `f"{f"{x:?}"}"`. (The Rust
 spelling with escaped quotes, `{lookup(\"key\")}`, is also accepted.)
 
+The format string of a formatting builtin is a string literal, as in Rust.
+An `f"..."` string there is an error, since the format string fills its
+braces already, and so is any other value, which goes after the string:
+`println("{}", label)`.
+
 Ordinary strings are never touched, so `"\d{3}"` and `"{not a format}"` are
 safe everywhere else.
 
