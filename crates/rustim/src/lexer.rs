@@ -70,11 +70,13 @@ enum Ctx {
     Block(usize),
     /// Inside `()`, `[]` or `{}`. `opener` is the indentation of the line on
     /// which a block keyword (`match`, `if`, a loop, ...) was last seen in the
-    /// current element, if that keyword can still open an indented block.
+    /// current element, if that keyword can still open an indented block;
+    /// `of_if` says that the keyword is `if`.
     /// `then_form` is set once `if ... then` was used, whose `else` does not.
-    /// `before_if` is what `opener` was before the last `if`, which `then`
-    /// puts back: in `match if c then a else b`, the `match` opens a block.
-    Bracket { opener: Option<usize>, then_form: bool, before_if: Option<usize> },
+    /// `before_if` is what `opener` and `of_if` were before the last `if`,
+    /// which `then` puts back: in `match if c then a else b`, the `match`
+    /// opens a block.
+    Bracket { opener: Option<usize>, of_if: bool, then_form: bool, before_if: Option<(usize, bool)> },
 }
 
 const PUNCTS: &[&str] = &[
@@ -720,8 +722,15 @@ impl<'a> Lexer<'a> {
                     && !Self::leading_continuation(rest)
                     && !self.trailing_continuation();
                 if closure || keyword {
-                    if let Some(Ctx::Bracket { opener, .. }) = self.ctx.last_mut() {
+                    if let Some(Ctx::Bracket { opener, of_if, then_form, .. }) = self.ctx.last_mut() {
+                        // An `if` that opens its block is done with its
+                        // condition, and with any `if ... then` there: the
+                        // `else` after the block is its own.
+                        if !closure && *of_if {
+                            *then_form = false;
+                        }
                         *opener = None;
+                        *of_if = false;
                     }
                     self.push(Tok::Newline, at, at);
                     self.push(Tok::Indent, at, at);
@@ -1125,7 +1134,9 @@ impl<'a> Lexer<'a> {
             if rest.starts_with(p) {
                 let end = start + p.len();
                 match *p {
-                    "(" | "[" | "{" => self.ctx.push(Ctx::Bracket { opener: None, then_form: false, before_if: None }),
+                    "(" | "[" | "{" => {
+                        self.ctx.push(Ctx::Bracket { opener: None, of_if: false, then_form: false, before_if: None })
+                    }
                     ")" | "]" | "}" => {
                         // Close any closure bodies opened inside this bracket.
                         loop {
@@ -1150,8 +1161,9 @@ impl<'a> Lexer<'a> {
                     }
                     "," => {
                         // A comma ends the element a block keyword belonged to.
-                        if let Some(Ctx::Bracket { opener, then_form, before_if }) = self.ctx.last_mut() {
+                        if let Some(Ctx::Bracket { opener, of_if, then_form, before_if }) = self.ctx.last_mut() {
                             *opener = None;
+                            *of_if = false;
                             *then_form = false;
                             *before_if = None;
                         }
@@ -1188,23 +1200,24 @@ impl<'a> Lexer<'a> {
             return;
         }
         let line = self.line_indent;
-        let Some(Ctx::Bracket { opener, then_form, before_if }) = self.ctx.last_mut() else { return };
+        let Some(Ctx::Bracket { opener, of_if, then_form, before_if }) = self.ctx.last_mut() else { return };
         match word {
-            "match" | "while" | "loop" | "unsafe" | "do" | "async" => *opener = Some(line),
+            "match" | "while" | "loop" | "unsafe" | "do" | "async" => (*opener, *of_if) = (Some(line), false),
             // `for[a]` is a higher-ranked bound, not a loop.
-            "for" if next != Some(b'[') => *opener = Some(line),
+            "for" if next != Some(b'[') => (*opener, *of_if) = (Some(line), false),
             "if" => {
-                *before_if = *opener;
-                *opener = Some(line);
+                *before_if = opener.map(|o| (o, *of_if));
+                (*opener, *of_if) = (Some(line), true);
                 *then_form = false;
             }
             // `if c then a else b` opens no block of its own, but what came
             // before it may.
             "then" => {
-                *opener = before_if.take();
+                let back = before_if.take();
+                (*opener, *of_if) = (back.map(|(o, _)| o), back.is_some_and(|(_, i)| i));
                 *then_form = true;
             }
-            "else" if !*then_form => *opener = Some(line),
+            "else" if !*then_form => (*opener, *of_if) = (Some(line), false),
             _ => {}
         }
     }

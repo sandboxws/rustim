@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 21 | 21 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 51 | 51 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 32 | 32 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 33 | 33 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 5 | 5 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 35 | 33 | 2 |
-| **All** | **206** | **202** | **4** |
+| **All** | **207** | **203** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1784,6 +1784,30 @@ read, and a block comment was not: the lines below were taken for Rustim,
 which gave "expected an item" or "unexpected indentation". Any comments
 that close on the line may now follow, of either kind. Test:
 `tests/generated/R32.rim`.
+
+### R33. Inside brackets, an `if` whose condition holds `if ... then` loses its `else` block
+
+- [x] fixed: *Open the else block of an if whose condition holds a one-line if*
+
+*(Found in the fifth round, while the model was taught blocks inside brackets, 2026-12-14.)*
+
+```
+fn pick(c: bool, a: i32, b: i32) -> i32
+  clamp(if if c then a > b else b > a
+    a
+  else
+    let d = b - a
+    d * 2
+  , 100)
+```
+
+Spec 2: inside brackets, `else` opens its block when the next line is
+deeper, and only the one-line `if c then a else b` opens none. The lexer
+noted the `then` of the condition and still held it after the block of
+the `if`, so the `else` below was taken for the one-line form's and
+opened nothing: "`let` cannot be used as a value". An `if` that opens its
+block is now done with its condition (`lexer.rs` around line 722).
+Test: `tests/generated/R33.rim`.
 
 ## B: robustness
 
