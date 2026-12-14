@@ -797,7 +797,8 @@ let pairs = vec((a, b) for a in 0..3 for b in "xy".chars() if a > 0)
   iterator.
 - A lazy comprehension borrows the variables it mentions. To return one
   from a function, or to hand it to a thread, start it with `move`:
-  `(move x * k for x in xs)`.
+  `(move x * k for x in xs)`. In the eager form, which has no closure,
+  `move` changes nothing.
 - `if let` is a filter that also binds: `vec(n for o in options if let Some(n) = o)`.
 - A comprehension may be spread over several lines inside its brackets.
   There, `for` and `if` after a complete expression are clauses and open no
@@ -806,9 +807,14 @@ let pairs = vec((a, b) for a in 0..3 for b in "xy".chars() if a > 0)
 - Without parentheses a comprehension is the only argument of its call. To
   pass others, give it its own: `zip((x for x in xs), ys)`.
 - Not allowed, with an error that says why: `?`, `.await` and `return` in
-  the lazy form (use `vec(...)`); a second `for` in the lazy form; `break`
-  and `continue` without a label in either form, since the loop is not
-  yours to leave.
+  the lazy form (use `vec(...)`), and `break` and `continue` out of it,
+  with a label or without; a second `for` in the lazy form; `break` and
+  `continue` without a label in either form, since the loop is not yours
+  to leave. An eager form inside a lazy one is part of the lazy one.
+- The first iterable is evaluated at once, where the comprehension stands,
+  as in Python, so none of that applies to it: `(x * 2 for x in load()?)`
+  is allowed, and a `break` there leaves a loop around the comprehension.
+  Each later `for` and `if` runs inside the comprehension.
 - With a single `for` and no `if`, the eager form reserves the Vec's
   capacity from the iterator's size hint, as `collect` would. Otherwise
   each `for` is a loop inside the one before it, and the `if` clauses after

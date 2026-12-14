@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 24 | 22 | 2 |
-| **All** | **164** | **160** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 25 | 23 | 2 |
+| **All** | **165** | **161** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2318,3 +2318,26 @@ variables: the shorthand's parameter was "a name that the file does not
 use", and `out` and `iter` were not mentioned. It now says all of it.
 Each name is the first of `it`, `it2`, ... that is no word of the file,
 in comments and strings too, and one inside another takes the same name.
+
+### E25. The spec does not say where a comprehension's first iterable runs, nor what `move` does in the eager form
+
+- [x] fixed: *Say where a comprehension's first iterable runs, and what move does in the eager form*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+(x * 2 for x in load()?)             // is the `?` in the lazy form?
+vec(move x for x in xs)              // and what does `move` do here?
+```
+
+The spec forbade `?`, `.await` and `return` "in the lazy form", which
+reads as if the iterable were part of it. `rim` takes them in the first
+iterable, which is evaluated at once, where the comprehension stands, as
+in Python: the Rust is `IntoIterator::into_iter(load()?).map(...)`. The
+spec now says so, and that a `break` there leaves a loop around the
+comprehension, while each later `for` and `if` runs inside it. It also
+says that `break` and `continue` cannot leave the lazy form even with a
+label, which `rim` refuses as it should, that an eager form inside a lazy
+one is part of it, and that `move` changes nothing in the eager form. The
+page of RIM0014 said that `break` and `continue` work in neither form; it
+now says that a label names a loop of yours in `vec(...)`.
