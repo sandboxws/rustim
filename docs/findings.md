@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 9 | 9 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 30 | 28 | 2 |
-| **All** | **192** | **188** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 31 | 29 | 2 |
+| **All** | **193** | **189** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2808,7 +2808,26 @@ expression starts a clause, the grammar made `..=` complete, so the `if`
 after it was a clause. Both rules now give `..=` its end, as the
 tree-sitter grammar already did for expressions.
 
-###### E30. The spec leaves out the generics and attributes of an operator's impl
+####### E31. The spec sends the `@doc` attributes of an extension trait's function to the impl
+
+- [x] fixed: *Say that the @doc attributes of an extension trait's function are the trait's*
+
+*(Found in the fifth round, by hand, while the model was taught extension traits, 2026-12-13.)*
+
+```
+trait Shout for str               // trait Shout { #[doc(alias = "yell")] fn shout(&self) -> String; }
+  @doc(alias = "yell")            // impl Shout for str { fn shout(&self) -> String { .. } }
+  fn shout(self) -> String = self.to_uppercase()
+```
+
+Spec 6 sent doc comments, `@deprecated` and `@must_use` to the trait,
+and every other attribute to the function in the impl. `rim` sends
+`@doc(...)` to the trait too, with the doc comments it belongs with:
+`@doc(hidden)` on the impl's function would not hide the method from the
+trait's page. Rust takes both. The spec now names `@doc` attributes with
+the doc comments.
+
+## E30. The spec leaves out the generics and attributes of an operator's impl
 
 - [x] fixed: *Say how an operator's impl takes the generics and attributes around it*
 

@@ -487,10 +487,10 @@ impl Shout for str { fn shout(&self) -> String { format!("{}!", self.to_uppercas
   halves: `trait Tally[T: Hash + Eq] for Vec[T]` is `trait Tally<T: Hash + Eq>`
   and `impl<T: Hash + Eq> Tally<T> for Vec<T>`.
 - Supertraits come before `for`: `trait Longest[a]: Sized for &a [&a str]`.
-- Doc comments, `@deprecated` and `@must_use` on a function go to the
-  trait; other attributes (`@inline`) go to the function in the impl, and a
-  `@cfg` goes to both. A `cfg` on the header goes to both halves; its other
-  attributes are the trait's.
+- Doc comments and `@doc` attributes, `@deprecated` and `@must_use` on a
+  function go to the trait; other attributes (`@inline`) go to the function
+  in the impl, and a `@cfg` goes to both. A `cfg` on the header goes to
+  both halves; its other attributes are the trait's.
 - The trait has its name like any other. Another file brings the methods
   into scope with `use crate.text.Shout`.
 
