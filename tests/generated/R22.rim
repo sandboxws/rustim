@@ -1,0 +1,9 @@
+// R22: a `let` chain was refused as one of several `if` clauses of a
+// comprehension, which make one condition: each clause but a lone `let`
+// went into parentheses, where a `let` cannot stand. A chain with a `let`
+// in it now joins the condition as it is.
+fn positives(os: Vec[Option[i32]], limit: i32) -> Vec[i32]
+  vec(n for o in os if let Some(n) = o and n > 0 if n < limit)
+
+fn count_above(os: &[Option[i32]], floor: i32) -> usize
+  (o for o in os if floor > 0 if let Some(n) = o and *n > floor).count()

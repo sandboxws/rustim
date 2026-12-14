@@ -249,6 +249,16 @@ fn is_comparison(op: &str) -> bool {
     matches!(op, "==" | "!=" | "<" | ">" | "<=" | ">=")
 }
 
+/// Whether a condition is a `let`, or a chain joined with `&&` that has
+/// one: it goes into a chain of conditions as it is, not in parentheses.
+fn let_chain(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Let { .. } => true,
+        ExprKind::Binary { op: "&&", lhs, rhs, .. } => let_chain(lhs) || let_chain(rhs),
+        _ => false,
+    }
+}
+
 /// Whether an expression, written out, ends with `as Type`.
 fn ends_with_cast(e: &Expr) -> bool {
     match &e.kind {
@@ -1430,7 +1440,7 @@ impl Emitter {
             if i > 0 {
                 self.w(" && ");
             }
-            let wrap = conds.len() > 1 && !matches!(cond.kind, ExprKind::Let { .. });
+            let wrap = conds.len() > 1 && !let_chain(cond);
             if wrap {
                 self.w("(");
                 self.no_cond(|s| s.expr(cond, Ctx::Value));

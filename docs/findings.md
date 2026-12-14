@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 18 | 18 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 39 | 39 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 21 | 21 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 22 | 22 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 11 | 11 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 25 | 23 | 2 |
-| **All** | **166** | **162** | **4** |
+| **All** | **167** | **163** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1247,6 +1247,22 @@ no range, though A.7 gives it a `condition`, as `if` has. A range at its
 start was refused. One after a value ended the clauses, and then took the
 whole comprehension for its start. The clause is now read as `if` reads
 its condition. Test: `tests/generated/R21.rim`.
+
+### R22. A `let` chain is refused as one of several `if` clauses of a comprehension
+
+- [x] fixed: *Let a let chain be one of several if clauses of a comprehension*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```
+vec(n for o in os if let Some(n) = o and n > 0 if n < limit)
+(o for o in os if floor > 0 if let Some(n) = o and *n > floor)
+```
+
+`if` clauses in a row are one condition, joined with `&&`. Each clause
+but a lone `let` went into parentheses, and a chain with a `let` in it
+was refused there: "`let` cannot be used as a value". A chain with a
+`let` now joins the condition as it is. Test: `tests/generated/R22.rim`.
 
 ## B: robustness
 
