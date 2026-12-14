@@ -341,6 +341,20 @@ impl Parser {
         }
     }
 
+    /// A name after `.` or `::`. A keyword of both languages is a name
+    /// only as `r#name` there too, and Rustim's own words `then`, `and`,
+    /// `or` and `not` are plain (spec 3).
+    fn member_name(&mut self) -> PResult<String> {
+        if let Tok::Ident(s) = self.peek()
+            && KEYWORDS.contains(&s.as_str())
+            && !matches!(s.as_str(), "then" | "and" | "or" | "not")
+        {
+            let help = format!("a name that is a keyword is written `r#{s}`");
+            return Err(Diag::new(format!("expected a name, found the keyword `{s}`"), self.span()).with_help(help));
+        }
+        self.ident_any()
+    }
+
     /// Any identifier token, keywords included (`self`, `crate`, ...).
     fn ident_any(&mut self) -> PResult<String> {
         match self.peek() {

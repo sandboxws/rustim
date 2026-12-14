@@ -19,7 +19,7 @@ order of importance.
 | Section | Findings | Fixed | Open |
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 20 | 20 | 0 |
-| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 44 | 44 | 0 |
+| [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 45 | 45 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 28 | 28 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
@@ -27,7 +27,7 @@ order of importance.
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 27 | 25 | 2 |
-| **All** | **183** | **179** | **4** |
+| **All** | **184** | **180** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1082,6 +1082,27 @@ knew of the lazy form when it wrote the eager one, so `?` and `return`
 there were taken and left to rustc, which refused them in the closure. It
 now keeps that, and refuses them as in the lazy form itself. Test:
 `comprehensions_say_what_is_not_allowed` in `golden.rs`.
+
+### C45. A keyword after `.` or `::` is taken as a name, and written as it is
+
+- [x] fixed: *Refuse a keyword after a dot or ::, which is a name only as r#name*
+
+*(Found in the fifth round, by hand, while the model was taught the closure shorthand, 2026-12-13.)*
+
+```
+w.match + Shape::loop          // Rust: w.match + Shape::loop, which rustc refuses
+use std.fn
+users.iter().map(.do)          // |it| it.do
+```
+
+Spec 3 writes a name that is a keyword of both languages as `r#name`,
+`do` "after a dot too", and leaves only Rustim's own words `then`, `and`,
+`or` and `not` plain after a dot. The parser took any word after `.` and
+`::`, in an expression, a pattern or a `use` path, and the Rust kept it,
+which rustc refused at the generated line. Such a word is now refused
+there, with `r#name` as the help. Words that Rust reserves and Rustim
+does not, such as `try`, were already written `r#try`. Test: five errors
+in `golden.rs`.
 
 ## R: valid Rustim, rejected
 

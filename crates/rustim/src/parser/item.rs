@@ -273,7 +273,7 @@ impl Parser {
                 self.expect("}")?;
                 return Ok(UseTree::Group { segments, children });
             }
-            segments.push(self.ident_any()?);
+            segments.push(self.member_name()?);
             if !(self.eat(".") || self.eat("::")) {
                 break;
             }

@@ -88,7 +88,7 @@ impl Parser {
         let mut segments = vec![self.ident_any()?];
         while (self.at(".") || self.at("::")) && matches!(self.peek_at(1), Tok::Ident(_)) {
             self.bump();
-            segments.push(self.ident_any()?);
+            segments.push(self.member_name()?);
         }
         Ok(segments)
     }

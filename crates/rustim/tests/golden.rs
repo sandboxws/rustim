@@ -516,6 +516,21 @@ fn syntax_errors_have_positions() {
     assert!(msg.contains("expected the end of the range after `..=`"), "{msg}");
     assert_eq!((line, col), (3, 10));
 
+    // A keyword of both languages is a name only as `r#name`, after `.`
+    // and `::` too; Rustim's own words are plain there (spec 3).
+    for (src, word, at) in [
+        ("fn f(w: u8)\n  w.match\n", "match", (2, 5)),
+        ("fn f(w: u8)\n  g(.do)\n", "do", (2, 6)),
+        ("fn f()\n  Shape::loop\n", "loop", (2, 10)),
+        ("use std.fn\n", "fn", (1, 9)),
+        ("fn f(w: u8)\n  match w\n    Shape.match -> 1\n", "match", (3, 11)),
+    ] {
+        let (msg, line, col) = error(src);
+        assert!(msg.contains(&format!("found the keyword `{word}`")), "{msg}");
+        assert_eq!((line, col), at, "{src}");
+    }
+    assert!(rustim::compile("fn f(w: u8)\n  w.r#match + w.then(w.not()).or(w.and) + w.r#do\n").is_ok());
+
     // A nested `impl` has nowhere to carry an attribute.
     let (msg, line, _) = error("struct P\n  x: u8\n\n  @cfg(unix)\n  impl Display\n    fn fmt(self, f: &mut Formatter) -> fmt.Result = Ok(())\n");
     assert!(msg.contains("a nested `impl` cannot have attributes or `pub`"), "{msg}");

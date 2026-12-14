@@ -471,8 +471,8 @@ impl Parser {
                         Tok::Ident(n) if n.starts_with("::") => {
                             return self.err(format!("expected a name after `.`, found `{n}`"));
                         }
-                        Tok::Ident(name) => {
-                            self.bump();
+                        Tok::Ident(_) => {
+                            let name = self.member_name()?;
                             e = self.mk(ExprKind::Field { base: Box::new(e), name }, start);
                         }
                         Tok::Num(name) => {
@@ -488,7 +488,7 @@ impl Parser {
                         let args = self.generic_args()?;
                         e = self.mk(ExprKind::Generic { base: Box::new(e), args }, start);
                     } else {
-                        let name = self.ident_any()?;
+                        let name = self.member_name()?;
                         e = self.mk(ExprKind::PathSeg { base: Box::new(e), name }, start);
                     }
                 }
