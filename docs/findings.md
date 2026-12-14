@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 29 | 27 | 2 |
-| **All** | **190** | **186** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 30 | 28 | 2 |
+| **All** | **191** | **187** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2795,7 +2795,31 @@ expression starts a clause, the grammar made `..=` complete, so the `if`
 after it was a clause. Both rules now give `..=` its end, as the
 tree-sitter grammar already did for expressions.
 
-##### E29. The spec does not say where the impls of operator functions go
+###### E30. The spec leaves out the generics and attributes of an operator's impl
+
+- [x] fixed: *Say how an operator's impl takes the generics and attributes around it*
+
+*(Found in the fifth round, by hand, while the model was taught operator functions, 2026-12-13.)*
+
+```
+@cfg(unix)
+struct W[a, T]                // #[cfg(unix)] #[cfg(feature = "x")]
+  r: &a T                     // impl<'a, 'b, T, U> core::ops::Add<&'b U> for W<'a, T>
+
+  @cfg(feature = "x")
+  fn +[b, U](own self, o: &b U) -> W[a, T] = self
+```
+
+Spec 6 said that the generic parameters of an operator function move to
+its impl, and that a `@cfg` on it is its impl's, but not how they join
+those of the type or the block: Rust wants lifetimes first, and a
+program's Rust is the spec's to say. `rim` puts the function's
+parameters after the type's as it does for a nested `impl`, lifetimes
+first, the function's `cfg` after the type's or the block's attributes,
+and a top-level block's doc comments on the first of its impls only. The
+spec now says so.
+
+## E29. The spec does not say where the impls of operator functions go
 
 - [x] fixed: *Say where the impls of operator functions go, and their traits' paths*
 

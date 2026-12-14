@@ -431,17 +431,23 @@ method name read off the signature:
   `self` form. `==` takes `self`.
 - Generic parameters and a `where` clause written on the function move to
   the impl: `fn *[S: Into[f64]](own self, k: S) -> Vec2` is
-  `impl<S: Into<f64>> Mul<S> for Vec2`.
+  `impl<S: Into<f64>> Mul<S> for Vec2`. They come after the type's, as
+  those of a nested `impl` do: the function's lifetimes after the type's
+  lifetimes, its other parameters last, and its `where` clause after the
+  type's.
 - An operator function has no `pub`: it is as public as the types it works
   on.
 - In a type body, the impls of the operator functions come right after the
   type, in the order written, and then its inherent `impl` and the impls
   of its nested `impl` blocks.
 - In a top-level `impl Type` block, each operator function becomes an impl
-  of its own, which has the attributes of the block. These impls come
-  after the block's other members, which stay in an `impl Type` of their
-  own if there are any. A `@cfg` on an operator function is its impl's;
-  its other attributes stay on it.
+  of its own, which has the attributes of the block; the block's doc
+  comments go on the first of its impls. These impls come after the
+  block's other members, which stay in an `impl Type` of their own if
+  there are any.
+- A `@cfg` on an operator function is its impl's, after the type's or the
+  block's attributes; its other attributes and its doc comments stay on
+  it.
 - In an operator that takes `self` and is implemented for a reference,
   write the type's name instead of `Self`, in the signature and in the
   body: there `Self` would mean the reference. Indexing and `==` are
