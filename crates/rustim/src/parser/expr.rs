@@ -984,8 +984,16 @@ impl Parser {
     /// follow the call.
     fn check_closure_fits(&self, head: usize) -> PResult<()> {
         let mut depth = 0usize;
+        // The line of the arrow, which a string over several lines that
+        // starts on it runs on to (spec 2).
         let mut arrow = None;
         for i in head..self.pos {
+            if let Some(line) = arrow
+                && matches!(self.toks[i].tok, Tok::Str { .. })
+                && self.line_of(self.toks[i].span.start) <= line
+            {
+                arrow = Some(self.line_of(self.toks[i].span.end.saturating_sub(1)).max(line));
+            }
             match &self.toks[i].tok {
                 Tok::Punct("(" | "[" | "{") => depth += 1,
                 Tok::Punct(")" | "]" | "}") => depth = depth.saturating_sub(1),

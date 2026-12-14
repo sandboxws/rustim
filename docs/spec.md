@@ -58,6 +58,9 @@ fn classify(n: i32) -> &static str
 - Indent with spaces. Tabs are an error. Any width works as long as the lines
   of one block line up.
 - A statement ends at the end of its line. `;` is not a statement separator.
+- A string may run over several lines. It belongs to the line it starts on:
+  the lines it runs over are its text, so their spaces are no indentation,
+  and the code after it on its last line is still on that first line.
 - `// comment` and `/* comment */` are comments. `/// doc` and `//! inner doc`
   are doc comments. All of them are carried over to the generated Rust.
 

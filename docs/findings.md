@@ -20,14 +20,14 @@ order of importance.
 |---|---|---|---|
 | [S: wrong without a word, or loses files](#s-wrong-without-a-word-or-loses-files) | 21 | 21 | 0 |
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 51 | 51 | 0 |
-| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 33 | 33 | 0 |
+| [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 34 | 34 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 5 | 5 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 35 | 33 | 2 |
-| **All** | **207** | **203** | **4** |
+| **All** | **208** | **204** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1808,6 +1808,28 @@ the `if`, so the `else` below was taken for the one-line form's and
 opened nothing: "`let` cannot be used as a value". An `if` that opens its
 block is now done with its condition (`lexer.rs` around line 722).
 Test: `tests/generated/R33.rim`.
+
+### R34. A one-line closure body is refused when code follows a string over several lines
+
+- [x] fixed: *Read a string over several lines as part of the line it starts on*
+
+*(Found in the fifth round, while the model was taught strings over several lines, 2026-12-14.)*
+
+```
+fn lengths(names: Vec[String]) -> Vec[usize]
+  let all = names.iter().map x => "Dear
+  ".len() + x.len()
+  all.collect()
+```
+
+The one-line body of a trailing closure is an expression that stays on
+the line (spec 7). The parser compared the line each token starts on with
+the arrow's, so the `.len()` after the string was on a second line: "a
+trailing closure with a one-line body ends on that line". The lexer
+already read a string over several lines as part of the line it starts
+on, for indentation and for blocks inside brackets. The parser now does
+the same (`expr.rs` around line 985), and spec 2 says so. Test:
+`tests/generated/R34.rim`.
 
 ## B: robustness
 
