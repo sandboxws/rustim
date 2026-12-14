@@ -254,6 +254,7 @@ pub fn same_with_semi(e: &Expr) -> bool {
                 | BinOp::ShrAssign(_)
         ),
         Expr::Macro(m) => unit_macro(&m.mac),
+        Expr::Paren(p) => same_with_semi(&p.expr),
         _ => false,
     }
 }
@@ -747,6 +748,8 @@ mod tests {
         same("fn f() -> u8 { return 1; }", "fn f() -> u8 { return 1 }");
         same("fn f() -> u8 { match a { A => 1, B => { panic!(\"b\"); } } }", "fn f() -> u8 { match a { A => 1, B => panic!(\"b\"), } }");
         same("fn f(v: &mut u8) { let g = || { *v += 1; }; }", "fn f(v: &mut u8) { let g = || *v += 1; }");
+        // In parentheses too.
+        same("fn f() -> u8 { if a { (return 1) } else { 2 } }", "fn f() -> u8 { if a { return 1; } else { 2 } }");
     }
 
     #[test]

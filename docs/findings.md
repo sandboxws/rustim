@@ -23,11 +23,11 @@ order of importance.
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 23 | 23 | 0 |
 | [B: robustness](#b-robustness) | 6 | 6 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
-| [I: rim import](#i-rim-import) | 11 | 11 | 0 |
+| [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 25 | 23 | 2 |
-| **All** | **168** | **164** | **4** |
+| **All** | **169** | **165** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -1839,6 +1839,25 @@ from, so the item was kept as Rust. A.4: the default of a const parameter
 is a literal, a negative literal or a name. Cause: the emitter wrote the
 default as it writes a const generic argument, in braces unless it is a
 literal.
+
+### I12. The check of an import takes a last `(return)` and `return;` for different programs
+
+- [x] fixed: *Let a last statement that never returns be in parentheses*
+
+*(Found in the fifth round: generated programs checked against a model of the spec, 2026-12-13.)*
+
+```rust
+fn f() -> u8 { if a { (return 1) } else { 2 } }
+fn f() -> u8 { if a { return 1; } else { 2 } }      // the same program
+```
+
+`rim import` checks each item it writes by compiling it back and comparing
+the two with the "same program" relation of `normalize.rs`. That relation
+lets the last statement of a block go with or without `;` where it never
+returns, as `return` does, but not where it stood in parentheses, as a
+`return` in the middle of a line has to in Rustim. The generated programs
+of the fifth round compare with that relation, and showed it. A unit test
+of `normalize.rs` now has the case.
 
 ## P: rustc's messages respelled
 
