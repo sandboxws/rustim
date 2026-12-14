@@ -688,14 +688,17 @@ let sum = fold(0, 1) (a, b) => a + b
 These are `app.get("/users/:id", req => ...)`, `thread.spawn(move () => ...)`,
 `items.iter().for_each(x => ...)` and `fold(0, 1, (a, b) => ...)`.
 
-- After a call's closing `)`, the closure is `x => ...`, `(a, b) => ...`,
-  `() => ...`, or any of these after `move`.
+- After a call's closing `)`, the closure is `x => ...`, `_ => ...`,
+  `(a, b) => ...`, `() => ...`, or any of these after `move`.
 - After a function's name with no parentheses, the closure starts with a
-  parameter name or `move`: `for_each x => ...`, `spawn move () => ...`. A
-  `(` straight after a name always opens the arguments, so a closure with a
-  parameter list needs the call's own parentheses first: `run() () => 5`.
+  parameter name, `_` or `move`: `for_each x => ...`,
+  `spawn move () => ...`. A `(` straight after a name always opens the
+  arguments, so a closure with a parameter list needs the call's own
+  parentheses first: `run() () => 5`.
 - The closure starts on the line the call ends on.
-- A trailing closure ends its statement. The body is an indented block, or
+- The body goes as far as any closure's would, so a trailing closure ends
+  its statement, or the argument, the brackets or the branch it is in:
+  `twice(1, x => twice(x) y => y + 1)`. The body is an indented block, or
   an expression that stays on the line. To go on after the call (a method
   chain, `?`, an operator), pass the closure in parentheses as usual.
 - It cannot be used in the head of `if`, `while`, `for` or `match`, where

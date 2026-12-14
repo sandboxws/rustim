@@ -26,8 +26,8 @@ order of importance.
 | [I: rim import](#i-rim-import) | 12 | 12 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 8 | 8 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 4 | 4 | 0 |
-| [E: editors, playground, docs](#e-editors-playground-docs) | 27 | 25 | 2 |
-| **All** | **186** | **182** | **4** |
+| [E: editors, playground, docs](#e-editors-playground-docs) | 28 | 26 | 2 |
+| **All** | **187** | **183** | **4** |
 
 ## S: wrong without a word, or loses files
 
@@ -2748,7 +2748,28 @@ expression starts a clause, the grammar made `..=` complete, so the `if`
 after it was a clause. Both rules now give `..=` its end, as the
 tree-sitter grammar already did for expressions.
 
-### E27. The spec makes the value of `matches` a closure in a shorthand
+#### E28. The spec ends a trailing closure with its statement, and leaves out `_`
+
+- [x] fixed: *Say where a trailing closure's body ends, and that its parameter may be _*
+
+*(Found in the fifth round, by hand, while the model was taught trailing closures, 2026-12-13.)*
+
+```
+let nested = twice(1, x => twice(x) y => y + 1)   // golden.rim: ends in an argument
+let n = if ready then run() x => x else 0          // ends in a branch
+items.iter().for_each _ => tick()                   // `_` for the parameter
+```
+
+Spec 7 said that a trailing closure ends its statement, and listed
+`x => ...`, `(a, b) => ...` and `() => ...` as the closures that may
+trail. `rim`, the tree-sitter grammar and the golden files go further:
+the body of a trailing closure goes as far as any closure's, so the
+closure may end an argument, the brackets or the branch of a one-line
+`if` it stands in, and `_ => ...` trails as `x => ...` does, since the
+grammar gives a closure one parameter as `IDENT` or `_`. The spec now
+says both.
+
+## E27. The spec makes the value of `matches` a closure in a shorthand
 
 - [x] fixed: *Say that the value of matches is no argument for the closure shorthand*
 
