@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 53 | 53 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 38 | 38 | 0 |
 | [B: robustness](#b-robustness) | 8 | 8 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 34 | 33 | 1 |
+| [T: the rim tool](#t-the-rim-tool) | 35 | 34 | 1 |
 | [I: rim import](#i-rim-import) | 13 | 13 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 46 | 45 | 1 |
-| **All** | **235** | **233** | **2** |
+| **All** | **236** | **234** | **2** |
 
 ## S: wrong without a word, or loses files
 
@@ -2536,6 +2536,24 @@ between every two members of an `impl` or a trait, also where the source
 has none (`type Item` and `type IntoIter`). Besides respellings, these
 were the only differences between the imported crates' Rust and the
 originals. The showcase's Rust changes with the fix (`examples/showcase/rust`).
+
+### T35. Two `rim` commands at once on one project fail to write its shadow copy
+
+- [x] fixed: *Let two rim commands write one shadow copy at the same time*
+
+*(Found in the sixth round: editor support, 2026-12-14. A test ran the `rim test` of a code lens while the language server checked the project it had just opened.)*
+
+`rim test` failed with "cannot carry over .../expected.txt: File exists",
+and the same for `crates/app/data`. A `rim` that writes the shadow copy
+links into it the files that are not Rust: it removes what is there, then
+makes the link. Two at once both find nothing there, and the second link
+fails. The language server checks a project when one of its files is
+opened or saved, so a test run from the editor, or `rim build` in a
+terminal, at that moment was enough. A link that is already there and
+leads to the same file is now no failure, nor is something already
+removed; on Windows, where the files are copied, a copy that fails is
+tried again. Test: `two_rims_at_once_carry_the_same_files_over`, which
+failed in the first of its 50 rounds before the fix.
 
 ## I: rim import
 

@@ -1299,23 +1299,46 @@ fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+// Another `rim` may write the same shadow copy at the same time: an
+// editor's check, and a command in a terminal or one the editor runs. What
+// one of them does first is no failure of the other.
+
 #[cfg(unix)]
 fn link(from: &Path, to: &Path) -> std::io::Result<()> {
-    if fs::read_link(to).is_ok_and(|target| target == from) {
+    let made = || fs::read_link(to).is_ok_and(|target| target == from);
+    if made() {
         return Ok(());
     }
     if let Some(parent) = to.parent() {
         fs::create_dir_all(parent)?;
     }
     if let Ok(meta) = fs::symlink_metadata(to) {
-        if meta.is_dir() { fs::remove_dir_all(to)? } else { fs::remove_file(to)? }
+        let removed = if meta.is_dir() { fs::remove_dir_all(to) } else { fs::remove_file(to) };
+        if let Err(e) = removed
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e);
+        }
     }
-    std::os::unix::fs::symlink(from, to)
+    match std::os::unix::fs::symlink(from, to) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && made() => Ok(()),
+        result => result,
+    }
 }
 
 #[cfg(not(unix))]
 fn link(from: &Path, to: &Path) -> std::io::Result<()> {
-    mirror(from, to)
+    // The other may hold a file that this one copies too, until it is done.
+    let mut tries = 0;
+    loop {
+        match mirror(from, to) {
+            Err(_) if tries < 5 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
 }
 
 /// Make `to` a copy of `from`, copying only what changed and removing what
@@ -1798,6 +1821,37 @@ mod tests {
         assert!(!dest.join("data/y.txt").exists());
         assert!(!dest.join("README.md").exists());
         assert!(dest.join("target").is_dir() && dest.join("src").is_dir());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// An editor's check and a command in a terminal may write a project's
+    /// shadow copy at the same time. Both carry the same files over, and
+    /// neither fails for what the other did first.
+    #[test]
+    fn two_rims_at_once_carry_the_same_files_over() {
+        let dir = std::env::temp_dir().join(format!("rim-together-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (project, shadow) = (dir.join("project"), dir.join("shadow"));
+        fs::create_dir_all(project.join("data")).unwrap();
+        fs::write(project.join("data/x.txt"), "x").unwrap();
+        fs::write(project.join("notes.txt"), "n").unwrap();
+        for round in 0..50 {
+            let _ = fs::remove_dir_all(&shadow);
+            let start = std::sync::Barrier::new(2);
+            let failures: Vec<String> = std::thread::scope(|scope| {
+                let carry = || {
+                    start.wait();
+                    let failed = ["data", "notes.txt"].into_iter().filter_map(|name| {
+                        link(&project.join(name), &shadow.join(name)).err().map(|e| format!("{name}: {e}"))
+                    });
+                    failed.collect::<Vec<_>>()
+                };
+                let runs = [scope.spawn(carry), scope.spawn(carry)];
+                runs.into_iter().flat_map(|run| run.join().unwrap()).collect()
+            });
+            assert!(failures.is_empty(), "round {round}: {failures:?}");
+        }
+        assert_eq!(fs::read_to_string(shadow.join("data/x.txt")).unwrap(), "x");
         let _ = fs::remove_dir_all(&dir);
     }
 
