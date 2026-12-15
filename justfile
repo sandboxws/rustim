@@ -89,9 +89,15 @@ vscode:
     cargo build -p rustim-cli
     cd editors/vscode && npm ci && npm test
 
-# What CI ran on Linux, in order: the tests, clippy, the MSRV, the playground, speed and fuzz, the generated programs and the corpus, the grammar.
+# The Zed extension, built for WebAssembly as Zed builds it.
 [group('dev')]
-ci: test clippy msrv website speed fuzz generated corpus tree-sitter
+zed:
+    rustup target add wasm32-wasip2
+    cd editors/zed && cargo build --release --target wasm32-wasip2
+
+# What CI ran on Linux, in order: the tests, clippy, the MSRV, the playground, speed and fuzz, the generated programs and the corpus, the grammar, and the Zed extension.
+[group('dev')]
+ci: test clippy msrv website speed fuzz generated corpus tree-sitter zed
 
 # Recipes for one's own machines, kept out of git.
 import? 'local.just'

@@ -40,7 +40,10 @@ test `"testPath"`, the name `cargo test` gives it. It means: run `rim` with
 The VS Code extension runs it in a terminal; another editor needs a handler
 of its own for the command. The custom request `rim/runnables`, with a
 `textDocument`, answers the same list without the lenses, for any `.rim`
-file: one that is not open is read from disk.
+file: one that is not open is read from disk. An editor that can do
+neither can run `rim test FILE.rim:LINE`, the test written over a line,
+and `rim test FILE.rim`, the tests written in a file: `rim` gives them
+their names.
 
 Rustim does no type checking of its own, so for the rust-analyzer rows the server
 runs rust-analyzer on the Rust it generates and translates positions in both
@@ -127,11 +130,22 @@ cp editors/tree-sitter-rustim/queries/helix/*.scm ~/.config/helix/runtime/querie
 
 ## Zed
 
-[zed](zed) is an extension with the grammar, highlighting, the outline and
-bracket matching. Zed builds the grammar from a Git repository, at the
-commit named in `zed/extension.toml`, so the extension as it is in the
-repository works once that commit is on GitHub. To install it from a
-checkout instead:
+[zed](zed) is an extension with the grammar, highlighting, the outline,
+bracket matching and the language server. It starts `rim lsp` with the
+`rim` on the PATH, or with the one the settings name:
+
+```json
+"lsp": { "rim": { "binary": { "path": "/path/to/rim" } } }
+```
+
+Each `test "..."` gets a run button, whose tasks run
+`rim test file.rim:LINE`, the test written there, or `rim test file.rim`,
+the tests of the file. Zed builds the extension's code for WebAssembly,
+with Rust installed by rustup.
+
+Zed builds the grammar from a Git repository, at the commit named in
+`zed/extension.toml`, so the extension as it is in the repository works
+once that commit is on GitHub. To install it from a checkout instead:
 
 ```
 editors/zed/dev-extension.sh
@@ -141,9 +155,6 @@ This writes `target/zed-extension`, a copy of the extension that takes the
 grammar from the checkout, at its last commit. In Zed, run
 `zed: install dev extension` and choose that directory. Run the script
 again after committing a change to the grammar.
-
-It does not start the language server yet: that takes extension code,
-which is not written.
 
 The Helix and Zed setups were written from those editors' documentation and
 checked against the grammar (every query compiles), but have not been run in

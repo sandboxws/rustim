@@ -133,7 +133,7 @@ mod tests {
             let on_disk = std::fs::read_to_string(path).unwrap_or_default();
             assert!(on_disk == *text, "{} is out of date; rerun with RIM_BLESS=1", path.display());
         }
-        for name in ["brackets.scm", "outline.scm", "indents.scm"] {
+        for name in ["brackets.scm", "outline.scm", "indents.scm", "runnables.scm"] {
             let text = std::fs::read_to_string(zed.join(name)).unwrap();
             tree_sitter::Query::new(&language, &text).unwrap_or_else(|e| panic!("{name}: {e}"));
         }

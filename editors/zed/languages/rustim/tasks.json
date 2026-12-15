@@ -1,0 +1,16 @@
+[
+  {
+    "label": "rim test $ZED_FILENAME:$ZED_ROW",
+    "command": "rim",
+    "args": ["test", "$ZED_FILENAME:$ZED_ROW"],
+    "cwd": "$ZED_DIRNAME",
+    "tags": ["rim-test"]
+  },
+  {
+    "label": "rim test $ZED_FILENAME",
+    "command": "rim",
+    "args": ["test", "$ZED_FILENAME"],
+    "cwd": "$ZED_DIRNAME",
+    "tags": ["rim-test"]
+  }
+]

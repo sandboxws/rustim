@@ -43,6 +43,7 @@ fn every_file_names_the_version_of_the_workspace() {
         ("editors/vscode/README.md", format!("rustim-{v}")),
         ("editors/tree-sitter-rustim/tree-sitter.json", format!("\"version\": \"{v}\",")),
         ("editors/zed/extension.toml", format!("\nversion = \"{v}\"\n")),
+        ("editors/zed/Cargo.toml", format!("\nversion = \"{v}\"\n")),
         ("packaging/homebrew/rustim.rb", format!("/archive/refs/tags/v{v}.tar.gz\"")),
         ("README.md", format!("rustim-{v}")),
     ];

@@ -17,6 +17,9 @@ fi
 rm -rf "$out"
 mkdir -p "$out"
 cp -R "$here/languages" "$out/languages"
+cp -R "$here/src" "$out/src"
+cp "$here/Cargo.toml" "$here/LICENSE" "$out/"
+if [ -f "$here/Cargo.lock" ]; then cp "$here/Cargo.lock" "$out/"; fi
 sed -e "s|^repository = \"https://github.com/[^\"]*\"\$|repository = \"file://$root\"|" \
     -e "s|^rev = .*|rev = \"$rev\"|" \
     "$here/extension.toml" > "$out/extension.toml"

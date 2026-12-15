@@ -1,6 +1,6 @@
 id = "rustim"
 name = "Rustim"
-description = "Rustim: syntax highlighting, outline and brackets."
+description = "Rustim: highlighting, the outline, the rim language server, and test runs."
 version = "1.0.0"
 schema_version = 1
 authors = ["Ahmed Elhossaini"]
@@ -16,3 +16,8 @@ repository = "https://github.com/sandboxws/rustim"
 repository = "https://github.com/sandboxws/rustim"
 rev = "2aa8028ed65699669fd73f3463374a906a1926b6"
 path = "editors/tree-sitter-rustim"
+
+# `rim lsp`, which src/lib.rs starts.
+[language_servers.rim]
+name = "rim lsp"
+languages = ["Rustim"]

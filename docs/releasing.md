@@ -23,7 +23,7 @@ marketplace link to it.
 1. **Version.** Set `version` in the root `Cargo.toml` (`[workspace.package]`)
    and the `version` of the `rustim` dependency in `crates/rim/Cargo.toml`;
    `version` in `editors/vscode/package.json` (and `npm install` for its
-   lock file), `editors/zed/extension.toml` and
+   lock file), `editors/zed/extension.toml`, `editors/zed/Cargo.toml` and
    `editors/tree-sitter-rustim/tree-sitter.json`; the tag in the `url` of
    `packaging/homebrew/rustim.rb`; the `rustim-X.Y.Z` in `README.md` and
    `editors/vscode/README.md`. Write the release notes as the first section
@@ -34,7 +34,8 @@ marketplace link to it.
    - On Linux, `just ci` passes: the tests, clippy, the oldest Rust the
      `rust-version` names, the playground, the optimized speed and fuzz
      tests of the README, 100,000 generated programs, the corpus of
-     crates, and the tree-sitter grammar's tests. On Windows,
+     crates, the tree-sitter grammar's tests, and the Zed extension, built
+     for WebAssembly as Zed builds it. On Windows,
      `just test`, `just clippy` and `just vscode` pass. (The CI workflow
      that ran these is in `.github/workflows-disabled`.)
    - On a Mac, `just test` passes, with the components of Rust that the
