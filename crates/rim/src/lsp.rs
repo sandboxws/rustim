@@ -12,7 +12,7 @@
 //! shadow copy and translates positions both ways (see `analyzer.rs`).
 //! Without rust-analyzer everything else still works.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -401,6 +401,23 @@ fn check_loop(shared: Arc<Shared>, requests: Receiver<PathBuf>) {
     }
 }
 
+/// The canonical path of a file, or, for one that is gone, the canonical
+/// path of its directory with its name.
+fn canonical_or_gone(path: &Path) -> PathBuf {
+    project::canonical(path)
+        .ok()
+        .or_else(|| Some(project::canonical(path.parent()?).ok()?.join(path.file_name()?)))
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Whether `path` is in the `target` directory of a package: cargo's
+/// output, and the shadow copy.
+fn in_target(path: &Path) -> bool {
+    path.ancestors()
+        .skip(1)
+        .any(|dir| dir.file_name().is_some_and(|n| n == "target") && dir.parent().is_some_and(|p| p.join("Cargo.toml").is_file()))
+}
+
 // ---- the outline ----
 
 mod kind {
@@ -603,6 +620,9 @@ struct Server {
     watches_files: bool,
     /// The editor can be told that its inlay hints have changed.
     refreshes_hints: bool,
+    /// The roots of the projects whose files have been opened: those whose
+    /// files, changed on disk, are checked again.
+    roots: HashSet<PathBuf>,
     shutdown: bool,
 }
 
@@ -661,6 +681,9 @@ impl Server {
         let Some(path) = uri_to_path(uri) else { return };
         let path = project::canonical(&path).unwrap_or(path);
         self.shared.diagnostics.lock().unwrap_or_else(PoisonError::into_inner).uris.insert(path.clone(), uri.to_string());
+        if let Some(layout) = path.parent().and_then(|dir| project::layout(dir).ok()) {
+            self.roots.insert(layout.root);
+        }
         let (analyzer, shadow_file) = self.analyzer(&path).unzip();
         let script = !path.ancestors().skip(1).any(|dir| dir.join("Cargo.toml").is_file());
         let doc = Doc {
@@ -850,14 +873,7 @@ impl Server {
     /// A manifest changed: dependencies may have, and with them what every
     /// name means. rust-analyzer is started again on a fresh shadow copy for
     /// each project that has the manifest in it.
-    fn manifests_changed(&mut self, params: &Value) {
-        let changed: Vec<PathBuf> = params["changes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|c| c["uri"].as_str().and_then(uri_to_path))
-            .map(|p| project::canonical(&p).unwrap_or(p))
-            .collect();
+    fn manifests_changed(&mut self, changed: &[PathBuf]) {
         let roots: Vec<PathBuf> =
             self.analyzers.keys().filter(|root| changed.iter().any(|c| c.starts_with(root))).cloned().collect();
         for root in roots {
@@ -881,6 +897,34 @@ impl Server {
                     (doc.analyzer, doc.shadow_file, doc.sent) = (analyzer, shadow_file, 0);
                 }
                 self.compile(&uri);
+                let _ = self.checks.send(path);
+            }
+        }
+    }
+
+    /// Files changed on disk: saved by the editor, or changed by something
+    /// else, such as `git checkout` or `rim fmt` in a terminal. A changed
+    /// manifest starts rust-analyzer again. A project with a changed file
+    /// is checked again, which writes its shadow copy anew, and
+    /// rust-analyzer reads the new Rust from there. Only the projects whose
+    /// files were opened count: the editor watches all of its folders, which
+    /// may hold Rust that is no business of Rustim's. A file open in the
+    /// editor is left to it: its text is what counts, and it is checked when
+    /// it is saved.
+    fn files_changed(&mut self, params: &Value) {
+        let changed: Vec<PathBuf> = params["changes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c["uri"].as_str().and_then(uri_to_path))
+            .map(|p| canonical_or_gone(&p))
+            // The shadow copy, and cargo's other output, change with each check.
+            .filter(|p| !in_target(p) && self.roots.iter().any(|root| p.starts_with(root)))
+            .collect();
+        let manifests: Vec<PathBuf> = changed.iter().filter(|p| p.file_name().is_some_and(|n| n == "Cargo.toml")).cloned().collect();
+        self.manifests_changed(&manifests);
+        for path in changed {
+            if !self.docs.values().any(|d| d.path == path) {
                 let _ = self.checks.send(path);
             }
         }
@@ -1001,7 +1045,11 @@ impl Server {
                     }
                 }
                 "initialized" if self.watches_files => {
-                    let watchers = json!([{ "globPattern": "**/Cargo.toml" }]);
+                    let watchers = json!([
+                        { "globPattern": "**/Cargo.toml" },
+                        { "globPattern": "**/*.rim" },
+                        { "globPattern": "**/*.rs" },
+                    ]);
                     let registration = json!({
                         "id": "rim-manifests",
                         "method": "workspace/didChangeWatchedFiles",
@@ -1009,7 +1057,7 @@ impl Server {
                     });
                     self.shared.client.request("client/registerCapability", json!({ "registrations": [registration] }));
                 }
-                "workspace/didChangeWatchedFiles" => self.manifests_changed(params),
+                "workspace/didChangeWatchedFiles" => self.files_changed(params),
                 "exit" => return false,
                 _ => {}
             }
@@ -1030,7 +1078,7 @@ impl Server {
                 }
                 let semantic = self.analyzer_command.is_some();
                 self.watches_files =
-                    semantic && params["capabilities"]["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"] == json!(true);
+                    params["capabilities"]["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"] == json!(true);
                 self.refreshes_hints = params["capabilities"]["workspace"]["inlayHint"]["refreshSupport"] == json!(true);
                 let mut capabilities = json!({
                     "positionEncoding": "utf-16",
@@ -1255,6 +1303,7 @@ pub fn run(analyzer_command: Option<String>) -> Result<i32, String> {
         analyzer_command,
         watches_files: false,
         refreshes_hints: false,
+        roots: HashSet::new(),
         shutdown: false,
     };
     let mut input = BufReader::new(io::stdin().lock());

@@ -515,6 +515,42 @@ fn rename_hints_signatures_imports_and_a_changed_manifest() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A file changed outside the editor, by `git checkout` say, is checked
+/// again once the editor reports the change, without a save.
+#[test]
+fn a_file_changed_outside_the_editor_is_checked_again() {
+    let dir = workspace("outside");
+    let watching = json!({ "workspace": { "didChangeWatchedFiles": { "dynamicRegistration": true } } });
+    let mut editor = Editor::start_with(&["--no-rust-analyzer"], watching);
+    let (main_uri, _) = editor.open(&dir.join("crates/app/src/main.rim"));
+    assert!(editor.diagnostics(&main_uri, |d| d.is_empty()).is_empty());
+
+    // The server asks to be told of changes to Rustim and Rust files, as
+    // well as to manifests.
+    let registration = editor.wait_for("a request to watch files", |m| m["method"] == "client/registerCapability");
+    let watchers = registration["params"]["registrations"][0]["registerOptions"]["watchers"].as_array().unwrap().clone();
+    let globs: Vec<&str> = watchers.iter().map(|w| w["globPattern"].as_str().unwrap()).collect();
+    assert_eq!(globs, ["**/Cargo.toml", "**/*.rim", "**/*.rs"]);
+
+    // A mistake written into a file that is not open.
+    let lib = dir.join("crates/shapes/src/lib.rim");
+    let before = fs::read_to_string(&lib).unwrap();
+    fs::write(&lib, format!("{before}\npub fn wrong() -> i32 = \"text\"\n")).unwrap();
+    let changed = json!({ "changes": [{ "uri": uri(&lib), "type": 2 }] });
+    editor.notify("workspace/didChangeWatchedFiles", changed.clone());
+    let errors = |d: &[Value]| d.iter().any(|d| d["severity"] == 1);
+    let found = editor.diagnostics(&uri(&lib), errors);
+    assert_eq!(found[0]["source"], "rustc", "{found:?}");
+
+    // Put back as it was, the file has no error again.
+    fs::write(&lib, &before).unwrap();
+    editor.notify("workspace/didChangeWatchedFiles", changed);
+    editor.diagnostics(&uri(&lib), |d| !errors(d));
+
+    editor.stop();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A file in no package is a single-file program, as `rim run` takes it:
 /// its statements are no error, and its functions are in the outline.
 #[test]

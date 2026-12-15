@@ -23,8 +23,10 @@ Two parts, which an editor can use together or alone:
 | hints: types that were not written, parameter names | rust-analyzer |
 | quick fix: import a name that is not in scope | rust-analyzer |
 
-A change to a `Cargo.toml` starts rust-analyzer again, if the editor reports
-file changes (`workspace/didChangeWatchedFiles`, as VS Code does).
+If the editor reports file changes (`workspace/didChangeWatchedFiles`, as
+VS Code does), a change to a `Cargo.toml` starts rust-analyzer again, and a
+`.rim` or `.rs` file changed outside the editor, by `git checkout` say, is
+checked again, and rust-analyzer is given its new Rust.
 
 Rustim does no type checking of its own, so for the rust-analyzer rows the server
 runs rust-analyzer on the Rust it generates and translates positions in both
