@@ -211,6 +211,16 @@ fn a_unicode_escape_in_a_format_string_is_one_character() {
     assert!(rust.contains(r#"println!("\u{1f}{c} and \u{a}")"#), "{rust}");
 }
 
+/// A name that Rustim reserves and Rust does not is written raw in a
+/// format string too, and stays inline as Rust spells it; a raw name that
+/// Rust reserves is moved out, as Rust cannot take it inline.
+#[test]
+fn a_raw_name_in_a_format_string_stays_inline() {
+    let src = "fn f(r#not: bool, r#type: u8) -> String = format(\"{r#not} {r#not:?} {r#type}\")\n";
+    let rust = rustim::compile(src).unwrap().rust;
+    assert!(rust.contains(r#"format!("{not} {not:?} {}", r#type)"#), "{rust}");
+}
+
 /// A comment that starts a line before a closing bracket is in the middle
 /// of the expression, whatever its column: it goes after the statement,
 /// and not into a block that ends before it.

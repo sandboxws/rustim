@@ -7,7 +7,7 @@ use syn::spanned::Spanned;
 use syn::visit::Visit;
 use syn::*;
 
-use super::normalize::attrs_of;
+use super::normalize::{RESERVED, attrs_of};
 use super::print::{Printer, R, no};
 
 /// An expression that is written with an indented block.
@@ -411,6 +411,11 @@ impl Printer<'_> {
         match e {
             Expr::Lit(l) => {
                 let text = self.source(l.lit.span());
+                let at = l.lit.span().start();
+                if self.format_strings.contains(&(at.line, at.column)) {
+                    self.w(&raw_captures(text));
+                    return Ok(());
+                }
                 self.w(text);
                 // `1.` would leave a dot for the next thing to hang on.
                 if matches!(l.lit, Lit::Float(_)) && text.ends_with('.') {
@@ -917,7 +922,7 @@ impl Printer<'_> {
             let written = self.source(text.span());
             if written.starts_with('"') && !written.contains('\n') {
                 self.w("f");
-                self.w(written);
+                self.w(&raw_captures(written));
                 return Ok(());
             }
         }
@@ -942,6 +947,12 @@ impl Printer<'_> {
                 return Ok(());
             }
             let Some(args) = exprs() else { return Err(format!("these arguments of `{name}!`")) };
+            if let Some(i) = rustim::resolve::format_arg_index(&name)
+                && let Some(Expr::Lit(ExprLit { lit: Lit::Str(text), .. })) = args.iter().nth(i)
+            {
+                let at = text.span().start();
+                self.format_strings.insert((at.line, at.column));
+            }
             return self.args(&args);
         }
         self.w(&names.join("."));
@@ -990,6 +1001,33 @@ impl Printer<'_> {
         }
         Ok(())
     }
+}
+
+/// A format string of Rust, as Rustim writes it: the code in its braces is
+/// Rustim, where `{not}` would be the operator, so a name that Rustim
+/// reserves is written raw, `{r#not}`, which stays inline in the Rust.
+fn raw_captures(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(['{', '}']) {
+        out.push_str(&rest[..i]);
+        let brace = &rest[i..i + 1];
+        rest = &rest[i + 1..];
+        // `{{` and `}}` are braces of the text.
+        if rest.starts_with(brace) {
+            out.push_str(brace);
+            out.push_str(brace);
+            rest = &rest[1..];
+            continue;
+        }
+        out.push_str(brace);
+        let end = rest.find(|c: char| !(c == '_' || c.is_alphanumeric())).unwrap_or(rest.len());
+        if brace == "{" && RESERVED.contains(&&rest[..end]) && rest[end..].starts_with(['}', ':']) {
+            out.push_str("r#");
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The places of the macro calls in a piece of syntax.

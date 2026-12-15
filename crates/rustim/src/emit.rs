@@ -335,6 +335,15 @@ fn is_plain_capture(s: &str) -> bool {
         && !crate::parser::KEYWORDS.contains(&s)
 }
 
+/// The name of a raw identifier in a format string's braces that Rust can
+/// take inline: one Rust does not reserve, such as `not` of `{r#not}`.
+fn raw_capture(s: &str) -> Option<&str> {
+    let name = s.strip_prefix("r#")?;
+    let mut chars = name.chars();
+    let plain = chars.next().is_some_and(|c| c == '_' || c.is_alphabetic()) && chars.all(|c| c == '_' || c.is_alphanumeric());
+    (plain && name != "_" && !RUST_KEYWORDS.contains(&name)).then_some(name)
+}
+
 /// Split the inside of `{expr:spec}` at the first `:` of the code that is
 /// not in a bracket, a literal or a `::`.
 fn split_spec(content: &str) -> (&str, Option<&str>) {
@@ -3544,6 +3553,10 @@ impl Emitter {
                     } else if is_plain_capture(trimmed) && (places || !trimmed.starts_with(|c: char| c.is_ascii_digit())) {
                         by_place |= trimmed.chars().all(|c| c.is_ascii_digit());
                         pieces.push(Piece::Kept(format!("{trimmed}{spec_text}")));
+                    } else if let Some(name) = raw_capture(trimmed) {
+                        // `{r#not}` is a plain name too, which Rust writes
+                        // without the `r#`, as it reserves no `not`.
+                        pieces.push(Piece::Kept(format!("{name}{spec_text}")));
                     } else {
                         pieces.push(Piece::Lifted(trimmed.to_string(), spec.map(str::to_string)));
                     }

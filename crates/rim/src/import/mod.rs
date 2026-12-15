@@ -673,6 +673,14 @@ fn inc(n: u8) -> u8
         assert_eq!(got, "fn pick(r#then: u8, r#not: bool) -> u8\n  if r#not then 0 else r#then\n");
     }
 
+    /// In a format string too, where `{not}` would be the operator.
+    #[test]
+    fn a_name_that_rustim_reserves_is_written_raw_in_a_format_string() {
+        let got = rim("fn h(not: &str, and: u8) -> String {\n    format!(\"{not} {and:>3} {{not}}\")\n}\n\nfn k(not: bool) {\n    println!(\"{not:?} {}\", not);\n}\n");
+        assert!(got.contains(r#"f"{r#not} {r#and:>3} {{not}}""#), "{got}");
+        assert!(got.contains(r#"println("{r#not:?} {}", r#not)"#), "{got}");
+    }
+
     #[test]
     fn a_function_named_like_a_builtin_macro_does_not_hide_the_macro() {
         let got = rim("fn format(n: u8) -> String {\n    format!(\"<{}>\", n)\n}\n");

@@ -162,6 +162,9 @@ pub struct Printer<'a> {
     /// Macro calls, by line and column, whose arguments are passed through
     /// as tokens even though they would parse as expressions.
     pub raw_macros: HashSet<(usize, usize)>,
+    /// String literals, by line and column, that are the format string of
+    /// a standard macro: the code in their braces is Rustim.
+    pub(super) format_strings: HashSet<(usize, usize)>,
     /// Inside the body of a function, where the translator reads `_`
     /// among generic arguments as a type to infer.
     pub(super) in_body: bool,
@@ -198,6 +201,7 @@ impl<'a> Printer<'a> {
             spans: Vec::new(),
             failed: Vec::new(),
             raw_macros: HashSet::new(),
+            format_strings: HashSet::new(),
             in_body: false,
         };
         p.declare(&file.items);

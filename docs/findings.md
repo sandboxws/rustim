@@ -23,11 +23,11 @@ order of importance.
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 38 | 38 | 0 |
 | [B: robustness](#b-robustness) | 8 | 8 | 0 |
 | [T: the rim tool](#t-the-rim-tool) | 35 | 34 | 1 |
-| [I: rim import](#i-rim-import) | 13 | 13 | 0 |
+| [I: rim import](#i-rim-import) | 14 | 14 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 46 | 45 | 1 |
-| **All** | **236** | **234** | **2** |
+| **All** | **237** | **235** | **2** |
 
 ## S: wrong without a word, or loses files
 
@@ -2729,6 +2729,31 @@ was the same, so the importer's check passed. Cause: `attr` in
 only when the attribute ran over several lines; now it does on one line
 too. Test: `a_comment_inside_an_attribute_is_written_once` in
 `crates/rim/src/import/mod.rs`.
+
+### I14. A format string that names a word Rustim reserves is kept in Rust
+
+- [x] fixed: *Import a format string that names a word Rustim reserves*
+
+*(Found in the sixth round: editor support, 2026-12-14. The importer's test over this workspace met `"{not}"` in a new unit test of the tool.)*
+
+```rust
+fn h(not: &str) -> String { format!("{not}") }
+```
+
+was kept in a `rust` block: "in `{not}` of this format string: expected
+an expression, found the end of the line". The importer writes a name
+that Rustim reserves (`then`, `and`, `or`, `not`) raw, `r#not`, everywhere
+but in a format string, which it copied as written, and the code in the
+braces of a format string is Rustim, where `not` is the operator. It now
+writes `{r#not}` there. The compiler moved `{r#not}` out as an argument,
+`format!("{}", r#not)`: the same program, but not the same text, and the
+importer's check would have failed it. Spec 9 keeps a plain name inline,
+and `r#not` is the name `not`, so it now stays inline, as `{not}`. A raw
+name that Rust reserves, `{r#type}`, is still moved out, since Rust cannot
+take it inline. Tests:
+`a_name_that_rustim_reserves_is_written_raw_in_a_format_string` in
+`crates/rim/src/import/mod.rs`, and `a_raw_name_in_a_format_string_stays_inline`
+in `crates/rustim/tests/golden.rs`.
 
 ## P: rustc's messages respelled
 
