@@ -13,6 +13,7 @@
 //! Without rust-analyzer everything else still works.
 
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,7 +26,7 @@ use rustim::ast::{self, Fields, ItemKind, Member};
 use rustim::{Diag, SourceMap, Span};
 use serde_json::{Value, json};
 
-use crate::analyzer::Analyzer;
+use crate::analyzer::{Analyzer, Sources};
 use crate::{cargo, project, report};
 
 /// Text put at the cursor so that a line still being typed can be compiled
@@ -265,7 +266,7 @@ struct Place {
 /// Translate one rustc message into diagnostics on the project's own files.
 fn rustc_diagnostics(
     shared: &Shared,
-    layout: &project::Layout,
+    layout: Option<&project::Layout>,
     project: &project::Project,
     msg: &Value,
     found: &mut HashMap<PathBuf, Vec<Value>>,
@@ -289,7 +290,7 @@ fn rustc_diagnostics(
             if let Some(s) = g.map.locate(&g.source, &g.rust, start as usize, end as usize) {
                 places.push(Place { path: g.rim_path.clone(), range: range(&g.source, s), primary, label });
             }
-        } else if let Some(real) = layout.source_path(&project.shadow, &project.shadow.join(file)) {
+        } else if let Some(real) = layout.and_then(|l| l.source_path(&project.shadow, &project.shadow.join(file))) {
             // A hand-written Rust file: rustc's own position is right.
             let at = |line: &str, column: &str| {
                 json!({
@@ -351,8 +352,39 @@ fn rustc_diagnostics(
     }
 }
 
+/// Whether `path` is in no package: a single-file program, as `rim run`
+/// takes it.
+fn is_script(path: &Path) -> bool {
+    !path.ancestors().skip(1).any(|dir| dir.join("Cargo.toml").is_file())
+}
+
+/// Check a single-file program, in the package that `rim run` builds it in.
+/// Its results are kept under its own path, as a project's are under its root.
+fn check_script(shared: &Shared, file: &Path) {
+    let Ok(source) = fs::read_to_string(file) else { return };
+    let mut found: HashMap<PathBuf, Vec<Value>> = HashMap::new();
+    match rustim::compile_script(&source) {
+        Err(diag) => found.entry(file.to_path_buf()).or_default().push(syntax_diagnostic(&source, &diag)),
+        Ok(output) => match project::script_project(file, source, output) {
+            Ok(project) => {
+                let args = ["check", "--all-targets"].map(String::from);
+                let result =
+                    cargo::run(&project.shadow, &args, &mut |msg| rustc_diagnostics(shared, None, &project, msg, &mut found));
+                if let Err(e) = result {
+                    shared.client.log(&format!("rim: {e}"));
+                }
+            }
+            Err(e) => shared.client.log(&format!("rim: {e}")),
+        },
+    }
+    shared.set_checked(file, found);
+}
+
 /// Translate the project that `file` belongs to and run `cargo check` on it.
 fn check(shared: &Shared, file: &Path) {
+    if is_script(file) {
+        return check_script(shared, file);
+    }
     let Some(dir) = file.parent() else { return };
     let Ok(layout) = project::layout(dir) else { return };
     let shadow = layout.root.join("target").join("rim");
@@ -364,7 +396,7 @@ fn check(shared: &Shared, file: &Path) {
         Ok(project) => {
             let args = ["check", "--workspace", "--all-targets"].map(String::from);
             let result = cargo::run(&project.shadow, &args, &mut |msg| {
-                rustc_diagnostics(shared, &layout, &project, msg, &mut found);
+                rustc_diagnostics(shared, Some(&layout), &project, msg, &mut found);
             });
             if let Err(e) = result {
                 shared.client.log(&format!("rim: {e}"));
@@ -388,7 +420,11 @@ fn check_loop(shared: Arc<Shared>, requests: Receiver<PathBuf>) {
         files.extend(requests.try_iter());
         let mut roots: Vec<PathBuf> = Vec::new();
         for file in files {
-            let root = file.parent().and_then(|d| project::layout(d).ok()).map(|l| l.root);
+            let root = if is_script(&file) {
+                Some(file.clone())
+            } else {
+                file.parent().and_then(|d| project::layout(d).ok()).map(|l| l.root)
+            };
             if let Some(root) = root
                 && !roots.contains(&root)
             {
@@ -647,19 +683,38 @@ impl Server {
         }
     }
 
-    /// The rust-analyzer for the project that `path` is in, started if needed.
-    fn analyzer(&mut self, path: &Path) -> Option<(Arc<Analyzer>, PathBuf)> {
+    /// The rust-analyzer for the project that `path` is in, or for the
+    /// package of a single-file program, started if needed.
+    fn analyzer(&mut self, path: &Path, script: bool) -> Option<(Arc<Analyzer>, PathBuf)> {
         let command = self.analyzer_command.clone()?;
-        let layout = project::layout(path.parent()?).ok()?;
-        let shadow = layout.root.join("target").join("rim");
-        let shadow_file = layout.shadow_path(&shadow, path)?;
-        if !self.analyzers.contains_key(&layout.root) {
-            // rust-analyzer needs the shadow copy to exist before it starts.
-            // Files with syntax errors are simply missing from it for now.
-            let _ = project::generate(&layout, &shadow, false, &mut |_, _, _, _| {});
-            let root = layout.root.clone();
+        let (key, shadow, shadow_file, sources) = if script {
+            // rust-analyzer needs the package to exist before it starts,
+            // with a `main.rs`. It is given the program's Rust once the text
+            // compiles, and the check writes it.
+            let (dir, _) = project::script_package(path).ok()?;
+            let main = dir.join("src").join("main.rs");
+            if !main.is_file() {
+                let _ = fs::create_dir_all(dir.join("src"));
+                let _ = fs::write(&main, "fn main() {}\n");
+            }
+            // rust-analyzer names its files by the path it is started at.
+            let dir = project::canonical(&dir).unwrap_or(dir);
+            let main = dir.join("src").join("main.rs");
+            (dir.clone(), dir, main, Sources::Script(path.to_path_buf()))
+        } else {
+            let layout = project::layout(path.parent()?).ok()?;
+            let shadow = layout.root.join("target").join("rim");
+            let shadow_file = layout.shadow_path(&shadow, path)?;
+            if !self.analyzers.contains_key(&layout.root) {
+                // rust-analyzer needs the shadow copy to exist before it starts.
+                // Files with syntax errors are simply missing from it for now.
+                let _ = project::generate(&layout, &shadow, false, &mut |_, _, _, _| {});
+            }
+            (layout.root.clone(), shadow, shadow_file, Sources::Project(layout))
+        };
+        if !self.analyzers.contains_key(&key) {
             let editor = self.refreshes_hints.then(|| self.shared.client.clone());
-            let started = match Analyzer::start(&command, layout, shadow, editor) {
+            let started = match Analyzer::start(&command, sources, shadow, editor) {
                 Ok(analyzer) => Some(analyzer),
                 Err(e) => {
                     self.shared.client.log(&format!(
@@ -669,10 +724,9 @@ impl Server {
                     None
                 }
             };
-            self.analyzers.insert(root.clone(), started);
-            return self.analyzers[&root].clone().map(|a| (a, shadow_file));
+            self.analyzers.insert(key.clone(), started);
         }
-        self.analyzers[&layout.root].clone().map(|a| (a, shadow_file))
+        self.analyzers[&key].clone().map(|a| (a, shadow_file))
     }
 
     fn open(&mut self, params: &Value) {
@@ -684,8 +738,8 @@ impl Server {
         if let Some(layout) = path.parent().and_then(|dir| project::layout(dir).ok()) {
             self.roots.insert(layout.root);
         }
-        let (analyzer, shadow_file) = self.analyzer(&path).unzip();
-        let script = !path.ancestors().skip(1).any(|dir| dir.join("Cargo.toml").is_file());
+        let script = is_script(&path);
+        let (analyzer, shadow_file) = self.analyzer(&path, script).unzip();
         let doc = Doc {
             uri: uri.to_string(),
             path: path.clone(),
@@ -891,8 +945,8 @@ impl Server {
                 .map(|d| d.uri.clone())
                 .collect();
             for uri in uris {
-                let path = self.docs[&uri].path.clone();
-                let (analyzer, shadow_file) = self.analyzer(&path).unzip();
+                let (path, script) = (self.docs[&uri].path.clone(), self.docs[&uri].script);
+                let (analyzer, shadow_file) = self.analyzer(&path, script).unzip();
                 if let Some(doc) = self.docs.get_mut(&uri) {
                     (doc.analyzer, doc.shadow_file, doc.sent) = (analyzer, shadow_file, 0);
                 }

@@ -1370,6 +1370,74 @@ pub fn sync_lock(project: &Project) {
     }
 }
 
+/// Where the build of a single-file program is kept between runs.
+fn script_dir(file: &Path, name: &str) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    // An empty variable counts as unset, and the XDG rules ignore a
+    // relative path: either would put the cache in the current directory.
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let absolute = |name: &str| var(name).filter(|p| p.is_absolute());
+    let base = var("RIM_CACHE_DIR")
+        .or_else(|| absolute("XDG_CACHE_HOME").map(|d| d.join("rim")))
+        .or_else(|| absolute("HOME").map(|d| d.join(".cache").join("rim")))
+        .unwrap_or_else(|| std::env::temp_dir().join("rim"));
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    file.hash(&mut hasher);
+    base.join("scripts").join(format!("{name}-{:016x}", hasher.finish()))
+}
+
+/// The package that a single-file program is built in: a `.rim` file with
+/// no `Cargo.toml`, whose top-level statements are the program. It is a
+/// directory of the cache, the same one for a file each time, so that
+/// cargo's build is kept between runs. `rim run` builds the program there,
+/// and the language server checks it there and runs rust-analyzer on it.
+/// Its manifest is written; `src/main.rs` is left to the caller. Returns
+/// the directory and the name of the package.
+pub fn script_package(file: &Path) -> Result<(PathBuf, String), Failure> {
+    let rim_path = canonical(file).map_err(|e| format!("cannot find {}: {e}", file.display()))?;
+    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("script");
+    let mut name: String =
+        stem.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect();
+    // cargo keeps directories of these names next to the programs it builds,
+    // and Windows makes no file of the others.
+    let lower = name.to_ascii_lowercase();
+    let cargo_dir = matches!(lower.as_str(), "build" | "deps" | "examples" | "incremental");
+    let device = matches!(lower.as_str(), "con" | "prn" | "aux" | "nul")
+        || (lower.len() == 4 && (lower.starts_with("com") || lower.starts_with("lpt")) && lower.ends_with(|c: char| c.is_ascii_digit()));
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || cargo_dir || device {
+        name.insert_str(0, "script-");
+    }
+    let dir = script_dir(&rim_path, &name);
+    let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n");
+    write_if_changed(&dir.join("Cargo.toml"), manifest.as_bytes())?;
+    Ok((dir, name))
+}
+
+/// A single-file program as a project: its Rust written to the
+/// `src/main.rs` of its package (`script_package`).
+pub fn script_project(file: &Path, source: String, output: rustim::Output) -> Result<Project, Failure> {
+    let (dir, name) = script_package(file)?;
+    write_if_changed(&dir.join("src").join("main.rs"), output.rust.as_bytes())?;
+    let rim_path = canonical(file).map_err(|e| format!("cannot find {}: {e}", file.display()))?;
+    Ok(Project {
+        root: rim_path.parent().map(Path::to_path_buf).unwrap_or_default(),
+        shadow: dir.clone(),
+        cwd: dir,
+        package: Some(name.clone()),
+        files: vec![Generated {
+            rs_rel: PathBuf::from("src/main.rs"),
+            package_dir: PathBuf::new(),
+            package: Some(name),
+            display_path: file.display().to_string(),
+            rim_path,
+            source,
+            rust: output.rust,
+            map: output.map,
+        }],
+        own_harness: false,
+    })
+}
+
 /// Mark the package written to `dir` as a workspace of its own, so that
 /// cargo does not look for one in the directories above it.
 pub fn stand_alone(dir: &Path) -> Result<(), Failure> {

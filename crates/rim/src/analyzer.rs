@@ -31,8 +31,17 @@ enum Origin {
     Rim(String, Arc<Compiled>),
 }
 
+/// What rust-analyzer works on, to find the file of the project that a
+/// file it names stands for.
+pub enum Sources {
+    /// A package or a workspace, in its shadow copy.
+    Project(Layout),
+    /// A single-file program, the `src/main.rs` of a package of its own.
+    Script(PathBuf),
+}
+
 pub struct Analyzer {
-    layout: Layout,
+    sources: Sources,
     shadow: PathBuf,
     stdin: Mutex<ChildStdin>,
     child: Mutex<Child>,
@@ -47,7 +56,7 @@ impl Analyzer {
     /// Start rust-analyzer on the shadow copy at `shadow`. If `editor` is
     /// given, it is asked to refresh its inlay hints whenever rust-analyzer
     /// says that its own have changed.
-    pub fn start(command: &str, layout: Layout, shadow: PathBuf, editor: Option<Client>) -> io::Result<Arc<Analyzer>> {
+    pub fn start(command: &str, sources: Sources, shadow: PathBuf, editor: Option<Client>) -> io::Result<Arc<Analyzer>> {
         let mut child = Command::new(command)
             .current_dir(&shadow)
             .stdin(Stdio::piped())
@@ -57,7 +66,7 @@ impl Analyzer {
         let stdin = child.stdin.take().expect("stdin is piped");
         let stdout = child.stdout.take().expect("stdout is piped");
         let analyzer = Arc::new(Analyzer {
-            layout,
+            sources,
             shadow,
             stdin: Mutex::new(stdin),
             child: Mutex::new(child),
@@ -208,7 +217,10 @@ impl Analyzer {
     /// or it cannot be read.
     fn origin(&self, uri: &Value, open: &OpenFiles) -> Option<Origin> {
         let path = uri.as_str().and_then(uri_to_path)?;
-        let source = self.layout.source_path(&self.shadow, &path)?;
+        let source = match &self.sources {
+            Sources::Project(layout) => layout.source_path(&self.shadow, &path)?,
+            Sources::Script(rim) => (path == self.shadow.join("src").join("main.rs")).then(|| rim.clone())?,
+        };
         if source.extension().and_then(|e| e.to_str()) != Some("rim") {
             return Some(Origin::Rust(path_to_uri(&source)));
         }
@@ -217,7 +229,11 @@ impl Analyzer {
         }
         // Not open in the editor: what is on disk is what was translated.
         let src = fs::read_to_string(&source).ok()?;
-        let out = rustim::compile(&src).ok()?;
+        let out = match self.sources {
+            Sources::Project(_) => rustim::compile(&src),
+            Sources::Script(_) => rustim::compile_script(&src),
+        }
+        .ok()?;
         Some(Origin::Rim(path_to_uri(&source), Arc::new(Compiled { src, rust: out.rust, map: out.map })))
     }
 

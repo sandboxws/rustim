@@ -727,30 +727,6 @@ fn pick_executable(result: &cargo::BuildResult, wanted: Option<&str>, strict: bo
     }
 }
 
-/// Where the build of a single-file program is kept between runs.
-fn script_dir(file: &Path, name: &str) -> PathBuf {
-    use std::hash::{Hash, Hasher};
-    // An empty variable counts as unset, and the XDG rules ignore a
-    // relative path: either would put the cache in the current directory.
-    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let absolute = |name: &str| var(name).filter(|p| p.is_absolute());
-    let base = var("RIM_CACHE_DIR")
-        .or_else(|| absolute("XDG_CACHE_HOME").map(|d| d.join("rim")))
-        .or_else(|| absolute("HOME").map(|d| d.join(".cache").join("rim")))
-        .unwrap_or_else(|| std::env::temp_dir().join("rim"));
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    file.hash(&mut hasher);
-    base.join("scripts").join(format!("{name}-{:016x}", hasher.finish()))
-}
-
-/// Write `text` to `path` unless it is already there, so cargo sees no change.
-fn write_if_changed(path: &Path, text: &str) -> Result<(), String> {
-    if fs::read_to_string(path).is_ok_and(|old| old == text) {
-        return Ok(());
-    }
-    fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
-}
-
 /// Run a single-file program: a `.rim` file with no `Cargo.toml`, whose
 /// top-level statements are the program.
 fn run_script(file: &Path, release: bool, args: &[String]) -> Result<i32, String> {
@@ -766,43 +742,8 @@ fn run_script(file: &Path, release: bool, args: &[String]) -> Result<i32, String
             return Ok(1);
         }
     };
-    let rim_path = project::canonical(file).map_err(|e| format!("cannot find {display}: {e}"))?;
-    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("script");
-    let mut name: String =
-        stem.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect();
-    // cargo keeps directories of these names next to the programs it builds,
-    // and Windows makes no file of the others.
-    let lower = name.to_ascii_lowercase();
-    let cargo_dir = matches!(lower.as_str(), "build" | "deps" | "examples" | "incremental");
-    let device = matches!(lower.as_str(), "con" | "prn" | "aux" | "nul")
-        || (lower.len() == 4 && (lower.starts_with("com") || lower.starts_with("lpt")) && lower.ends_with(|c: char| c.is_ascii_digit()));
-    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || cargo_dir || device {
-        name.insert_str(0, "script-");
-    }
-    let dir = script_dir(&rim_path, &name);
-    fs::create_dir_all(dir.join("src")).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let manifest = format!(
-        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n"
-    );
-    write_if_changed(&dir.join("Cargo.toml"), &manifest)?;
-    write_if_changed(&dir.join("src").join("main.rs"), &output.rust)?;
-    let project = Project {
-        root: rim_path.parent().map(Path::to_path_buf).unwrap_or_default(),
-        shadow: dir.clone(),
-        cwd: dir,
-        package: Some(name.clone()),
-        files: vec![project::Generated {
-            rs_rel: PathBuf::from("src/main.rs"),
-            package_dir: PathBuf::new(),
-            package: Some(name.clone()),
-            display_path: display,
-            rim_path,
-            source,
-            rust: output.rust,
-            map: output.map,
-        }],
-        own_harness: false,
-    };
+    let project = project::script_project(file, source, output)?;
+    let name = project.package.clone().unwrap_or_default();
     let mut cargo_args = vec!["build".to_string(), "--quiet".to_string()];
     if release {
         cargo_args.push("--release".into());

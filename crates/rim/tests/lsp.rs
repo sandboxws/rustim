@@ -1,13 +1,14 @@
 //! Tests for `rim lsp`: a scripted editor talks to the real server.
 //!
-//! The second test needs `rust-analyzer` and is skipped when it is not
-//! installed. It waits for rust-analyzer to load the standard library, which
-//! takes a few seconds.
+//! The tests of hover, rename and the like need `rust-analyzer` and are
+//! skipped when it is not installed. They wait for rust-analyzer to load the
+//! standard library, which takes a few seconds.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -75,6 +76,8 @@ struct Editor {
     /// Messages read while waiting for something else.
     seen: Vec<Value>,
     next_id: i64,
+    /// Where the server builds single-file programs.
+    cache: PathBuf,
 }
 
 impl Editor {
@@ -84,9 +87,15 @@ impl Editor {
 
     /// Start the server for an editor with these capabilities.
     fn start_with(args: &[&str], capabilities: Value) -> Editor {
+        // Single-file programs are built in the cache: one for each server,
+        // removed when it stops.
+        static SERVERS: AtomicUsize = AtomicUsize::new(0);
+        let n = SERVERS.fetch_add(1, Ordering::Relaxed);
+        let cache = std::env::temp_dir().join(format!("rim-lsp-{}-cache-{n}", std::process::id()));
         let mut child = Command::new(env!("CARGO_BIN_EXE_rim"))
             .arg("lsp")
             .args(args)
+            .env("RIM_CACHE_DIR", &cache)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -117,7 +126,7 @@ impl Editor {
                 }
             }
         });
-        let mut editor = Editor { child, stdin, incoming, seen: Vec::new(), next_id: 0 };
+        let mut editor = Editor { child, stdin, incoming, seen: Vec::new(), next_id: 0, cache };
         let result = editor.request("initialize", json!({ "processId": null, "capabilities": capabilities }));
         assert_eq!(result["serverInfo"]["name"], "rim");
         editor.notify("initialized", json!({}));
@@ -216,6 +225,7 @@ impl Editor {
         assert_eq!(self.request("shutdown", Value::Null), Value::Null);
         self.notify("exit", Value::Null);
         assert!(self.child.wait().unwrap().success());
+        let _ = fs::remove_dir_all(&self.cache);
     }
 }
 
@@ -552,7 +562,8 @@ fn a_file_changed_outside_the_editor_is_checked_again() {
 }
 
 /// A file in no package is a single-file program, as `rim run` takes it:
-/// its statements are no error, and its functions are in the outline.
+/// its statements are no error, and its functions are in the outline. It is
+/// checked in the package `rim run` builds it in, so rustc's errors are found.
 #[test]
 fn a_single_file_program_is_read_as_one() {
     let dir = std::env::temp_dir().join(format!("rim-lsp-{}-script", std::process::id()));
@@ -569,6 +580,45 @@ fn a_single_file_program_is_read_as_one() {
     editor.replace(&file_uri, &text.replace("double(21))", "double(21)"));
     let found = editor.diagnostics(&file_uri, |d| !d.is_empty());
     assert_eq!(found[0]["source"], "rim", "{found:?}");
+
+    // A mistake of types, saved, is rustc's, at the place it is in the file.
+    let typed = "fn double(n: i32) -> i32 = n * 2\n\nlet half: String = double(21)\nprintln(\"{half}\")\n";
+    fs::write(&file, typed).unwrap();
+    editor.replace(&file_uri, typed);
+    editor.notify("textDocument/didSave", json!({ "textDocument": { "uri": file_uri } }));
+    let found = editor.diagnostics(&file_uri, |d| d.iter().any(|d| d["source"] == "rustc"));
+    let error = found.iter().find(|d| d["source"] == "rustc" && d["severity"] == 1).unwrap_or_else(|| panic!("{found:?}"));
+    assert_eq!(error["code"], "E0308", "{error}");
+    assert_eq!(error["range"]["start"]["line"], 2, "{error}");
+    editor.stop();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// rust-analyzer works on a single-file program too, in its package.
+#[test]
+fn a_single_file_program_has_hover_and_definitions() {
+    if !has_rust_analyzer() {
+        eprintln!("skipped: rust-analyzer is not installed");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rim-lsp-{}-script-ra", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("hello.rim");
+    fs::write(&file, "fn double(n: i32) -> i32 = n * 2\n\nprintln(\"{}\", double(21))\n").unwrap();
+    let mut editor = Editor::start(&[]);
+    let (file_uri, text) = editor.open(&file);
+    let document = json!({ "uri": file_uri });
+
+    let on_call = at(&text, "double(21)", 0, 2);
+    let hover = editor.answered("textDocument/hover", json!({ "textDocument": document, "position": on_call }));
+    let shown = hover["contents"]["value"].as_str().unwrap_or_default();
+    assert!(shown.contains("fn double(n: i32) -> i32"), "{hover}");
+
+    let found = editor.answered("textDocument/definition", json!({ "textDocument": document, "position": on_call }));
+    let target = if found.is_array() { found[0].clone() } else { found };
+    assert_eq!(target["uri"], file_uri, "{target}");
+    assert_eq!(target["range"]["start"], at(&text, "double(n", 0, 0), "{target}");
     editor.stop();
     let _ = fs::remove_dir_all(&dir);
 }

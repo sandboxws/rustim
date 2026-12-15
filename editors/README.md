@@ -28,6 +28,10 @@ VS Code does), a change to a `Cargo.toml` starts rust-analyzer again, and a
 `.rim` or `.rs` file changed outside the editor, by `git checkout` say, is
 checked again, and rust-analyzer is given its new Rust.
 
+A `.rim` file in no package is a single-file program, as `rim run` takes it,
+and has every row too: the server checks it and runs rust-analyzer on it in
+the package that `rim run` builds it in, in the cache directory (spec 12).
+
 Rustim does no type checking of its own, so for the rust-analyzer rows the server
 runs rust-analyzer on the Rust it generates and translates positions in both
 directions. `rustup component add rust-analyzer` installs it. Signatures in a
