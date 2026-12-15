@@ -22,12 +22,12 @@ order of importance.
 | [C: valid Rustim, Rust that does not compile](#c-valid-rustim-rust-that-does-not-compile) | 53 | 53 | 0 |
 | [R: valid Rustim, rejected](#r-valid-rustim-rejected) | 38 | 38 | 0 |
 | [B: robustness](#b-robustness) | 8 | 8 | 0 |
-| [T: the rim tool](#t-the-rim-tool) | 34 | 32 | 2 |
+| [T: the rim tool](#t-the-rim-tool) | 34 | 33 | 1 |
 | [I: rim import](#i-rim-import) | 13 | 13 | 0 |
 | [P: rustc's messages respelled](#p-rustcs-messages-respelled) | 10 | 10 | 0 |
 | [F: rim fmt](#f-rim-fmt) | 8 | 8 | 0 |
 | [E: editors, playground, docs](#e-editors-playground-docs) | 46 | 45 | 1 |
-| **All** | **235** | **232** | **3** |
+| **All** | **235** | **233** | **2** |
 
 ## S: wrong without a word, or loses files
 
@@ -2484,7 +2484,7 @@ that `--version` succeed, as the showcase's test does for rustfmt.
 
 ### T32. An inlay hint named a slice where the type is a `Vec` *(seen once)*
 
-- [ ] open
+- [x] fixed: *Tell the editor when rust-analyzer's inlay hints have changed*
 
 *(Found in the third round: the first `just test` on macOS after these fixes, 2026-12-12, in step 2 of releasing.md.)*
 
@@ -2501,6 +2501,12 @@ rather than empty. An editor would show such a hint until it asked again:
 the server does not tell rust-analyzer it takes
 `workspace/inlayHint/refresh`, so rust-analyzer never says that its hints
 have changed.
+
+When the editor takes the refresh, the server now says to rust-analyzer
+that it takes it too, and passes each one on: the editor asks again, and
+an early hint is replaced. The test waits for the refresh that comes once
+rust-analyzer has loaded the project, and after a hint that is not the
+type, for the next one, as an editor does.
 
 ### T33. A `.rim` file that the code reads as text is not in the shadow copy
 

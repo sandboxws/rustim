@@ -169,6 +169,20 @@ impl Editor {
         }
     }
 
+    /// Wait for a message from the server that satisfies `wanted`, and take
+    /// it out of the messages seen.
+    fn wait_for(&mut self, what: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(240);
+        loop {
+            if let Some(i) = self.seen.iter().position(&wanted) {
+                return self.seen.remove(i);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            let message = self.incoming.recv_timeout(left).unwrap_or_else(|_| panic!("{what} never came"));
+            self.seen.push(message);
+        }
+    }
+
     /// Wait for diagnostics on `uri` that satisfy `wanted`.
     fn diagnostics(&mut self, uri: &str, wanted: impl Fn(&[Value]) -> bool) -> Vec<Value> {
         let deadline = Instant::now() + Duration::from_secs(180);
@@ -380,8 +394,11 @@ fn rename_hints_signatures_imports_and_a_changed_manifest() {
         return;
     }
     let dir = workspace("editing");
-    let watching = json!({ "workspace": { "didChangeWatchedFiles": { "dynamicRegistration": true } } });
-    let mut editor = Editor::start_with(&[], watching);
+    let capabilities = json!({ "workspace": {
+        "didChangeWatchedFiles": { "dynamicRegistration": true },
+        "inlayHint": { "refreshSupport": true },
+    } });
+    let mut editor = Editor::start_with(&[], capabilities);
     let main = dir.join("crates/app/src/main.rim");
     let (main_uri, text) = editor.open(&main);
     let document = json!({ "uri": main_uri });
@@ -395,13 +412,27 @@ fn rename_hints_signatures_imports_and_a_changed_manifest() {
     assert!(editor.seen.iter().any(|m| m["method"] == "client/registerCapability"
         && m["params"]["registrations"][0]["method"] == "workspace/didChangeWatchedFiles"));
 
+    // Once it has loaded the project, rust-analyzer says that its inlay
+    // hints have changed, and the server passes that on.
+    let refresh = |m: &Value| m["method"] == "workspace/inlayHint/refresh" && m["id"].is_string();
+    editor.wait_for("a refresh of the inlay hints", refresh);
+
     // Types that were not written, in Rustim spelling and at the name they
-    // belong to; and the name of a parameter, before its argument.
+    // belong to; and the name of a parameter, before its argument. A hint
+    // asked for before the analysis is done can be wrong (T32): the editor
+    // asks again at the next refresh.
     let whole = json!({ "start": { "line": 0, "character": 0 }, "end": at(&text, "assert(HEADING", 0, 0) });
-    let hints = editor.answered("textDocument/inlayHint", json!({ "textDocument": document, "range": whole }));
+    let on_all = at(&text, "let all", 0, 7);
+    let hints = loop {
+        let hints = editor.answered("textDocument/inlayHint", json!({ "textDocument": document, "range": whole }));
+        if hints.as_array().unwrap().iter().any(|h| h["position"] == on_all && h["label"] == ": Vec[Shape]") {
+            break hints;
+        }
+        editor.wait_for(&format!("a refresh after the hints {hints}"), refresh);
+    };
     let hints = hints.as_array().unwrap();
     let hint_at = |position: Value| hints.iter().find(|h| h["position"] == position).map(|h| h["label"].as_str().unwrap().to_string());
-    assert_eq!(hint_at(at(&text, "let all", 0, 7)).as_deref(), Some(": Vec[Shape]"), "{hints:?}");
+    assert_eq!(hint_at(on_all).as_deref(), Some(": Vec[Shape]"), "{hints:?}");
     assert_eq!(hint_at(at(&text, "for shape in", 0, 9)).as_deref(), Some(": &Shape"), "{hints:?}");
     assert_eq!(hint_at(at(&text, "largest(&all)", 0, 8)).as_deref(), Some("shapes:"), "{hints:?}");
 

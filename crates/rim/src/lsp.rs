@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -79,9 +80,16 @@ impl Client {
         self.send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
     }
 
-    /// Ask the editor for something whose answer is not needed.
-    fn request(&self, method: &str, params: Value) {
-        self.send(json!({ "jsonrpc": "2.0", "id": format!("rim:{method}"), "method": method, "params": params }));
+    /// Ask the editor for something whose answer is not needed. A request
+    /// with no parameters has no `params`.
+    pub fn request(&self, method: &str, params: Value) {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let mut message = json!({ "jsonrpc": "2.0", "id": format!("rim:{method}:{n}"), "method": method });
+        if !params.is_null() {
+            message["params"] = params;
+        }
+        self.send(message);
     }
 
     pub fn reply(&self, id: &Value, result: Value) {
@@ -593,6 +601,8 @@ struct Server {
     analyzer_command: Option<String>,
     /// The editor can be asked to say when a manifest changes.
     watches_files: bool,
+    /// The editor can be told that its inlay hints have changed.
+    refreshes_hints: bool,
     shutdown: bool,
 }
 
@@ -628,7 +638,8 @@ impl Server {
             // Files with syntax errors are simply missing from it for now.
             let _ = project::generate(&layout, &shadow, false, &mut |_, _, _, _| {});
             let root = layout.root.clone();
-            let started = match Analyzer::start(&command, layout, shadow) {
+            let editor = self.refreshes_hints.then(|| self.shared.client.clone());
+            let started = match Analyzer::start(&command, layout, shadow, editor) {
                 Ok(analyzer) => Some(analyzer),
                 Err(e) => {
                     self.shared.client.log(&format!(
@@ -1020,6 +1031,7 @@ impl Server {
                 let semantic = self.analyzer_command.is_some();
                 self.watches_files =
                     semantic && params["capabilities"]["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"] == json!(true);
+                self.refreshes_hints = params["capabilities"]["workspace"]["inlayHint"]["refreshSupport"] == json!(true);
                 let mut capabilities = json!({
                     "positionEncoding": "utf-16",
                     "textDocumentSync": { "openClose": true, "change": 2, "save": true },
@@ -1235,8 +1247,16 @@ pub fn run(analyzer_command: Option<String>) -> Result<i32, String> {
         .spawn(move || check_loop(checker, requests))
         .map_err(|e| format!("cannot start a thread: {e}"))?;
 
-    let mut server =
-        Server { shared, docs: HashMap::new(), checks, analyzers: HashMap::new(), analyzer_command, watches_files: false, shutdown: false };
+    let mut server = Server {
+        shared,
+        docs: HashMap::new(),
+        checks,
+        analyzers: HashMap::new(),
+        analyzer_command,
+        watches_files: false,
+        refreshes_hints: false,
+        shutdown: false,
+    };
     let mut input = BufReader::new(io::stdin().lock());
     loop {
         match read_frame(&mut input) {

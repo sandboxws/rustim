@@ -17,7 +17,7 @@ use std::thread;
 
 use serde_json::{Value, json};
 
-use crate::lsp::{Compiled, OpenFiles, offset, path_to_uri, range, read_frame, uri_to_path, write_message};
+use crate::lsp::{Client, Compiled, OpenFiles, offset, path_to_uri, range, read_frame, uri_to_path, write_message};
 use crate::project::Layout;
 
 /// Who waits for an answer, and whether they want to be told of an error.
@@ -38,11 +38,16 @@ pub struct Analyzer {
     child: Mutex<Child>,
     pending: Pending,
     next_id: AtomicI64,
+    /// The editor, to be told when rust-analyzer's inlay hints have changed;
+    /// `None` if it cannot be told.
+    editor: Option<Client>,
 }
 
 impl Analyzer {
-    /// Start rust-analyzer on the shadow copy at `shadow`.
-    pub fn start(command: &str, layout: Layout, shadow: PathBuf) -> io::Result<Arc<Analyzer>> {
+    /// Start rust-analyzer on the shadow copy at `shadow`. If `editor` is
+    /// given, it is asked to refresh its inlay hints whenever rust-analyzer
+    /// says that its own have changed.
+    pub fn start(command: &str, layout: Layout, shadow: PathBuf, editor: Option<Client>) -> io::Result<Arc<Analyzer>> {
         let mut child = Command::new(command)
             .current_dir(&shadow)
             .stdin(Stdio::piped())
@@ -58,6 +63,7 @@ impl Analyzer {
             child: Mutex::new(child),
             pending: Arc::default(),
             next_id: AtomicI64::new(1),
+            editor,
         });
 
         let reader = analyzer.clone();
@@ -96,6 +102,9 @@ impl Analyzer {
                         },
                         "definition": { "linkSupport": false },
                     },
+                    // A hint asked for before the analysis is done can be
+                    // wrong (T32): rust-analyzer says when it has better ones.
+                    "workspace": { "inlayHint": { "refreshSupport": analyzer.editor.is_some() } },
                 },
                 // `rim` runs `cargo check` itself and reports what it finds
                 // against the .rim files, so rust-analyzer need not.
@@ -154,6 +163,13 @@ impl Analyzer {
                     _ => Value::Null,
                 };
                 self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+                // Its hints have changed, and so have the editor's, which
+                // are made from them.
+                if method == "workspace/inlayHint/refresh"
+                    && let Some(editor) = &self.editor
+                {
+                    editor.request("workspace/inlayHint/refresh", Value::Null);
+                }
             }
             // Progress reports and its own diagnostics, which are not used.
             Some(_) => {}
