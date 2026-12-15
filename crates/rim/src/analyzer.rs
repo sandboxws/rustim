@@ -107,7 +107,14 @@ impl Analyzer {
                         },
                         "hover": { "contentFormat": ["markdown", "plaintext"] },
                         "completion": {
-                            "completionItem": { "snippetSupport": false, "documentationFormat": ["markdown", "plaintext"] },
+                            "completionItem": {
+                                "snippetSupport": false,
+                                "documentationFormat": ["markdown", "plaintext"],
+                                // rust-analyzer offers a name that needs a `use` only to a
+                                // client that takes that edit later. The server writes the
+                                // `use` line itself, from the path that comes with the name.
+                                "resolveSupport": { "properties": ["additionalTextEdits"] },
+                            },
                         },
                         "definition": { "linkSupport": false },
                     },

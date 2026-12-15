@@ -17,7 +17,7 @@ Two parts, which an editor can use together or alone:
 | formatting (the same as `rim fmt`) | nothing |
 | outline of the file | nothing |
 | hover, go to definition, type definition, implementations, references | rust-analyzer |
-| completion | rust-analyzer |
+| completion, with the `use` line of a name not yet imported | rust-analyzer |
 | rename, across the `.rim` and `.rs` files of the project | rust-analyzer |
 | signature help | rust-analyzer |
 | hints: types that were not written, parameter names | rust-analyzer |
@@ -145,7 +145,9 @@ the editors themselves. The Neovim one was run in Neovim 0.12.
   that exists only in the generated Rust has nothing to change.
 - The only code action is the import fix. rust-analyzer's other assists are
   edits to the generated Rust.
-- Completion inserts names only. It does not add `use` lines.
+- Completion inserts a name, and a `use` line where one is needed. Other
+  edits that rust-analyzer adds to a completion are to the generated Rust
+  and are left out.
 - rustc's errors are as fresh as the last save, as with rust-analyzer's own
   `cargo check`.
 - A string is one token to the highlighters: the code inside the braces of a

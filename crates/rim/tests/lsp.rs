@@ -63,6 +63,13 @@ fn has_rust_analyzer() -> bool {
 }
 
 /// The LSP position of the `nth` occurrence of `needle`, plus `delta` characters.
+/// The completion of `name` that comes with a `use` line.
+fn imported(result: &Value, name: &str) -> Value {
+    let items = result["items"].as_array().cloned().unwrap_or_default();
+    let found = items.into_iter().find(|i| i["insertText"] == name && i["additionalTextEdits"].is_array());
+    found.unwrap_or_else(|| panic!("no completion of {name} with a `use` line in {result}"))
+}
+
 fn at(text: &str, needle: &str, nth: usize, delta: usize) -> Value {
     let found = text.match_indices(needle).nth(nth).unwrap_or_else(|| panic!("`{needle}` #{nth} not in the text")).0 + delta;
     let line_start = text[..found].rfind('\n').map(|i| i + 1).unwrap_or(0);
@@ -393,6 +400,18 @@ fn hover_definition_references_and_completion() {
     let items = result["items"].as_array().unwrap();
     assert!(items.iter().all(|i| i.get("textEdit").is_none()), "edits in the Rust file are not passed on");
 
+    // A name that is not imported yet comes with its `use` line, in Rustim,
+    // after the last `use` of the file.
+    let typing = text.replace("    println(\"largest:", "    let counts = HashM\n    println(\"largest:");
+    editor.replace(&main_uri, &typing);
+    let params = json!({ "textDocument": document, "position": at(&typing, "HashM\n", 0, 5) });
+    let result = editor.answered("textDocument/completion", params);
+    let item = imported(&result, "HashMap");
+    assert_eq!(item["label"], "HashMap(use std.collections.HashMap)", "{item}");
+    let after_uses = json!({ "line": 2, "character": 0 });
+    let edit = json!([{ "range": { "start": after_uses, "end": after_uses }, "newText": "use std.collections.HashMap\n" }]);
+    assert_eq!(item["additionalTextEdits"], edit, "{item}");
+
     editor.stop();
     let _ = fs::remove_dir_all(&dir);
 }
@@ -619,6 +638,16 @@ fn a_single_file_program_has_hover_and_definitions() {
     let target = if found.is_array() { found[0].clone() } else { found };
     assert_eq!(target["uri"], file_uri, "{target}");
     assert_eq!(target["range"]["start"], at(&text, "double(n", 0, 0), "{target}");
+
+    // In a program of statements alone, a `use` line goes above the first,
+    // below a comment that heads the file.
+    let typing = "// Counting.\n\nlet counts = HashM\n";
+    editor.replace(&file_uri, typing);
+    let params = json!({ "textDocument": document, "position": at(typing, "HashM\n", 0, 5) });
+    let item = imported(&editor.answered("textDocument/completion", params), "HashMap");
+    let above = json!({ "line": 2, "character": 0 });
+    let edit = json!([{ "range": { "start": above, "end": above }, "newText": "use std.collections.HashMap\n" }]);
+    assert_eq!(item["additionalTextEdits"], edit, "{item}");
     editor.stop();
     let _ = fs::remove_dir_all(&dir);
 }

@@ -626,11 +626,17 @@ impl Doc {
         }
     }
 
+    /// The text with a marker name at `at`, which makes `user.` into
+    /// `user.marker`, so that it compiles there.
+    fn marked(&self, at: usize) -> String {
+        format!("{}{CURSOR}{}", &self.text[..at], &self.text[at..])
+    }
+
     /// Put a marker at `at` so that the text compiles there, and give
     /// rust-analyzer the result without the marker. Returns that Rust and
     /// where in it the marker was.
     fn sync_at_cursor(&mut self, at: usize) -> Option<(String, usize)> {
-        let marked = format!("{}{CURSOR}{}", &self.text[..at], &self.text[at..]);
+        let marked = self.marked(at);
         let out = if self.script { rustim::compile_script(&marked) } else { rustim::compile(&marked) }.ok()?;
         let target = out.rust.find(CURSOR)?;
         let rust = out.rust.replace(CURSOR, "");
@@ -913,12 +919,12 @@ impl Server {
             for action in result.as_array().into_iter().flatten() {
                 let title = action["title"].as_str().unwrap_or("");
                 let Some(path) = title.strip_prefix("Import `").and_then(|t| t.strip_suffix('`')) else { continue };
-                let path = path.replace("::", ".");
                 let start = json!({ "line": line, "character": 0 });
-                let edit = json!({ "range": { "start": start, "end": start }, "newText": format!("{indent}use {path}\n") });
+                let edit = json!({ "range": { "start": start, "end": start }, "newText": use_line(&indent, path) });
                 let mut changes = serde_json::Map::new();
                 changes.insert(uri.clone(), json!([edit]));
-                actions.push(json!({ "title": format!("Import `{path}`"), "kind": "quickfix", "edit": { "changes": changes } }));
+                let title = format!("Import `{}`", path.replace("::", "."));
+                actions.push(json!({ "title": title, "kind": "quickfix", "edit": { "changes": changes } }));
             }
             client.reply(&id, json!(actions));
         });
@@ -1023,6 +1029,9 @@ impl Server {
             return client.reply(id, Value::Null);
         };
         let at = offset(&doc.text, &params["position"]);
+        // Where the `use` line of a name that needs one goes. The marker
+        // adds no line, so a place in the marked text is one in the text.
+        let place = import_place(&doc.marked(at), at);
         let Some((rust, target)) = doc.sync_at_cursor(at) else { return client.reply(id, Value::Null) };
 
         let mut forwarded = json!({ "textDocument": { "uri": path_to_uri(&file) }, "position": position(&rust, target) });
@@ -1044,7 +1053,25 @@ impl Server {
                     other["isIncomplete"].as_bool().unwrap_or(false),
                 ),
             };
-            let items: Vec<Value> = items.iter().map(completion_item).collect();
+            let items: Vec<Value> = items
+                .iter()
+                .map(|item| {
+                    let mut out = completion_item(item);
+                    // A name that is not in scope yet comes with the paths
+                    // to import, which rust-analyzer would turn into an
+                    // edit of the Rust file only when asked again.
+                    let paths = item["data"]["imports"].as_array().into_iter().flatten();
+                    let paths: Vec<&str> = paths.filter_map(|i| i["full_import_path"].as_str()).collect();
+                    if let Some((line, indent)) = &place
+                        && !paths.is_empty()
+                    {
+                        let start = json!({ "line": line, "character": 0 });
+                        let lines: String = paths.iter().map(|path| use_line(indent, path)).collect();
+                        out["additionalTextEdits"] = json!([{ "range": { "start": start, "end": start }, "newText": lines }]);
+                    }
+                    out
+                })
+                .collect();
             client.reply(&id, json!({ "isIncomplete": incomplete, "items": items }));
         });
     }
@@ -1264,23 +1291,31 @@ fn inlay_hint(compiled: &Compiled, hint: &Value) -> Option<Value> {
     Some(out)
 }
 
+/// The `use` line that imports a path rust-analyzer gave, in Rust.
+fn use_line(indent: &str, path: &str) -> String {
+    format!("{indent}use {}\n", path.replace("::", "."))
+}
+
 /// Where a new `use` line goes for code at `at`: the line (counted from
 /// zero) and its indentation. It follows the last `use` of the module that
-/// `at` is in, or comes before that module's first item.
+/// `at` is in, or comes before that module's first item, or the first
+/// statement of a single-file program.
 fn import_place(src: &str, at: usize) -> Option<(usize, String)> {
     // A single-file program's statements are no items.
     let file = rustim::parser::parse(src).or_else(|_| rustim::parser::parse_script_with_comments(src).map(|(f, _)| f)).ok()?;
     let mut items: &[ast::Item] = &file.items;
+    let mut statement = file.script.first().map(|s| s.span.start);
     // Into the inline modules around the position.
     while let Some(inner) = items.iter().find_map(|item| match &item.kind {
         ItemKind::Mod { items: Some(inner), .. } if item.span.start <= at && at <= item.span.end && !inner.is_empty() => Some(inner),
         _ => None,
     }) {
         items = inner;
+        statement = None;
     }
     let line_of = |offset: usize| src[..offset.min(src.len())].matches('\n').count();
     let lines: Vec<&str> = src.lines().collect();
-    let first = items.first()?;
+    let first = items.first().map(|item| item.span.start).into_iter().chain(statement).min()?;
     let indent = |line: usize| {
         let text = lines.get(line).copied().unwrap_or("");
         text[..text.len() - text.trim_start().len()].to_string()
@@ -1291,7 +1326,7 @@ fn import_place(src: &str, at: usize) -> Option<(usize, String)> {
     }
     // Above the first item, and above the comments and attributes that are
     // its own. What starts the file itself (`//!`, `@!`) stays on top.
-    let mut line = line_of(first.span.start);
+    let mut line = line_of(first);
     let own = indent(line);
     while line > 0 {
         let above = lines[line - 1];
@@ -1313,6 +1348,12 @@ fn import_place(src: &str, at: usize) -> Option<(usize, String)> {
 /// and the editor replaces the word at the cursor.
 fn completion_item(item: &Value) -> Value {
     let mut out = json!({ "label": item["label"] });
+    // A name that needs a `use` says which: `HashMap(use std::collections::HashMap)`.
+    if let Some(label) = item["label"].as_str()
+        && let Some(at) = label.find("(use ")
+    {
+        out["label"] = json!(format!("{}{}", &label[..at], label[at..].replace("::", ".")));
+    }
     for key in ["kind", "detail", "documentation", "sortText", "filterText", "deprecated", "tags", "labelDetails", "preselect"] {
         if !item[key].is_null() {
             out[key] = item[key].clone();
