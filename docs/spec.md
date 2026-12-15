@@ -1121,7 +1121,7 @@ declared in `Cargo.toml` exactly as in Rust, and every crate works.
 | `rim run <file.rim> [-- args]` | run a single-file program |
 | `rim build [--release] [cargo options]` | build; cargo's options such as `--features x`, `--example demo` or `--all-targets` are taken as `cargo build` takes them |
 | `rim check [cargo options]` | report errors without producing a binary |
-| `rim test [testname] [-- args]` | run `test` blocks and any other Rust tests, as `cargo test` does: a test name runs only the tests whose name contains it, cargo's options such as `--release` or `--lib` go before `--`, and the test runner's after it |
+| `rim test [testname] [-- args]` | run `test` blocks and any other Rust tests, as `cargo test` does: a test name runs only the tests whose name contains it, cargo's options such as `--release` or `--lib` go before `--`, and the test runner's after it. In place of a name, `file.rim` runs the tests written in a file, and `file.rim:LINE` the one written over that line, in the file's package |
 | `rim bench [-- args]` | run the benchmarks |
 | `rim clippy [cargo options] [-- args]` | lint with Clippy: `rim clippy --all-targets -- -D warnings` |
 | `rim doc [--open] [--no-deps]` | build the documentation |

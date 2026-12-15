@@ -169,6 +169,44 @@ fn rim_test_takes_the_arguments_of_cargo_test() {
     assert!(stderr(&out).contains("--no-such-option"), "{}", stderr(&out));
 }
 
+/// `rim test FILE.rim:LINE` runs the test written over that line, and
+/// `rim test FILE.rim` the tests written in the file: in the file's
+/// package, from wherever it is run. An editor that knows where a test is,
+/// and not its name, runs it so.
+#[test]
+fn rim_test_runs_the_tests_written_at_a_place() {
+    let ran = |cwd: &Path, place: String| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rim")).args(["test", &place]).env("NO_COLOR", "1").current_dir(cwd).output().unwrap();
+        (out.status.success(), stdout(&out), stderr(&out))
+    };
+    let elsewhere = std::env::temp_dir();
+    let dsu = root().join("examples/dsa/src/dsu.rim");
+    let text = fs::read_to_string(&dsu).unwrap();
+    let header = text.lines().position(|l| l == "test \"an empty DSU has no groups\"").unwrap() + 1;
+    // The header, and a line of the body.
+    for line in [header, header + 1] {
+        let (ok, out, err) = ran(&elsewhere, format!("{}:{line}", path_str(&dsu)));
+        assert!(ok, "{err}");
+        assert!(out.contains("1 passed; 0 failed; 0 ignored; 0 measured; 105 filtered out"), "line {line}: {out}");
+    }
+    let (ok, out, err) = ran(&elsewhere, path_str(&dsu).to_string());
+    assert!(ok, "{err}");
+    assert!(out.contains("3 passed; 0 failed; 0 ignored; 0 measured; 103 filtered out"), "{out}");
+    let (ok, out, err) = ran(&root().join("examples/dsa"), "src/dsu.rim:1".into());
+    assert!(!ok, "{out}");
+    assert!(err.contains("no test is written at src/dsu.rim:1"), "{err}");
+    // As Zed's task runs it: in the file's directory, by the file's name.
+    let (ok, out, err) = ran(&root().join("examples/dsa/src"), format!("dsu.rim:{header}"));
+    assert!(ok, "{err}");
+    assert!(out.contains("1 passed; 0 failed; 0 ignored; 0 measured; 105 filtered out"), "{out}");
+
+    // From the root of a workspace, only the tests of the file's package.
+    let workspace = root().join("examples/workspace");
+    let (ok, out, err) = ran(&workspace, "crates/shapes/src/lib.rim".into());
+    assert!(ok, "{err}");
+    assert!(out.contains("2 passed") && !out.contains("1 passed"), "{out}");
+}
+
 /// The programs of the `showcase` example, each with its source: one per
 /// `src/bin/<name>.rim`, or `src/bin/<name>/main.rim` for one with modules.
 fn showcase_programs() -> Vec<(String, PathBuf)> {

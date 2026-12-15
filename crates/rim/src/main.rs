@@ -145,9 +145,10 @@ enum Cmd {
     Test {
         #[command(flatten)]
         scope: Scope,
-        /// Run only the tests whose name contains TESTNAME. Options of
-        /// `cargo test`, such as `--release`, `--lib` or `--no-fail-fast`,
-        /// can go here too
+        /// Run only the tests whose name contains TESTNAME. In its place,
+        /// FILE.rim runs the tests written in a file, and FILE.rim:LINE the
+        /// one written over that line. Options of `cargo test`, such as
+        /// `--release`, `--lib` or `--no-fail-fast`, can go here too
         #[arg(value_name = "TESTNAME", allow_hyphen_values = true)]
         cargo: Vec<String>,
         /// Arguments for the test runner, after `--`: `rim test -- --nocapture`
@@ -337,7 +338,11 @@ fn dispatch(cmd: Cmd) -> Result<i32, String> {
         Cmd::Test { mut scope, mut cargo, mut args } => {
             take_path(&mut cargo, &mut scope.path);
             take_runner_args(&mut cargo, &mut args);
+            let places = take_test_places(&mut cargo, &mut scope.path)?;
             let Some(project) = generate(&scope.path)? else { return Ok(1) };
+            if !places.is_empty() {
+                name_tests_by_place(&places, &mut args)?;
+            }
             // The build is a run of its own, so that rustc's messages are
             // shown in Rustim spelling. It takes cargo's options as given,
             // so that the tests that run next are the ones it built.
@@ -695,6 +700,66 @@ fn take_path(args: &mut Vec<String>, path: &mut PathBuf) {
             i += 1;
         }
     }
+}
+
+/// `rim test src/shapes.rim:12` runs the test written over that line, and
+/// `rim test src/shapes.rim` the tests of the file: an editor that cannot
+/// ask `rim lsp` for a test's name runs it by where it is. Take each such
+/// place out of `cargo`, put the options of its target in, and run in its
+/// package. Each place is the file, its line, and the place as written.
+fn take_test_places(cargo: &mut Vec<String>, path: &mut PathBuf) -> Result<Vec<(PathBuf, Option<usize>, String)>, String> {
+    let mut places = Vec::new();
+    let mut package: Option<PathBuf> = None;
+    let mut rest = Vec::new();
+    let mut targets: Vec<Vec<String>> = Vec::new();
+    for arg in std::mem::take(cargo) {
+        let Some((file, line)) = runnables::location(&arg) else {
+            rest.push(arg);
+            continue;
+        };
+        let full = project::canonical(&file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+        let Some((dir, target)) = runnables::test_target(&full) else {
+            return Err(format!("{} is in no package's src, tests, examples or benches, where tests are", file.display()));
+        };
+        if package.as_ref().is_some_and(|p| *p != dir) {
+            return Err("the places are in different packages: name the tests of one package at a time".into());
+        }
+        package = Some(dir);
+        if !target.is_empty() && !targets.contains(&target) {
+            targets.push(target);
+        }
+        places.push((full, line, arg));
+    }
+    *cargo = rest;
+    cargo.extend(targets.into_iter().flatten());
+    if let Some(dir) = package {
+        *path = dir;
+    }
+    Ok(places)
+}
+
+/// The tests that places name, for the test runner: `--exact` and their
+/// names, which the compiler gives them, before the arguments given.
+fn name_tests_by_place(places: &[(PathBuf, Option<usize>, String)], args: &mut Vec<String>) -> Result<(), String> {
+    let mut names = Vec::new();
+    for (file, line, given) in places {
+        let src = fs::read_to_string(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+        let parsed = rustim::parser::parse(&src).map_err(|_| format!("{} has a syntax error", file.display()))?;
+        let found = runnables::test_names(file, &src, &parsed, *line);
+        if found.is_empty() {
+            return Err(match line {
+                Some(_) => format!("no test is written at {given}"),
+                None => format!("no test is written in {given}"),
+            });
+        }
+        names.extend(found);
+    }
+    if !args.iter().any(|a| a == "--exact") {
+        names.insert(0, "--exact".into());
+    }
+    names.append(args);
+    *args = names;
+    Ok(())
 }
 
 /// They take `--` too, and what comes after it, which is for the program

@@ -51,7 +51,10 @@ test "counts what was added"
 `rim emit` shows the Rust: a `struct` with one field, an `impl` with three
 methods taking `&mut self` and `&self`, a function returning
 `Result<(String, u32), std::num::ParseIntError>`, and a `#[cfg(test)]`
-module with one `#[test]` function.
+module with one `#[test]` function. `rim test` runs it. Saved as
+`src/lib.rim`, it can also be named by where it is written:
+`rim test src/lib.rim:19` runs the test written over line 19, and
+`rim test src/lib.rim` the tests written in the file.
 
 ## What is spelled differently
 

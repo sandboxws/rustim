@@ -2,7 +2,8 @@
 //! and the file itself when it is a single-file program. The language
 //! server shows each as a code lens over the line it is written on, and
 //! gives the list to an editor that asks for it (`rim/runnables`), so that
-//! no editor has to know how tests are named.
+//! no editor has to know how tests are named. `rim test FILE.rim:LINE`
+//! runs a test by where it is written, for an editor that cannot ask.
 
 use std::path::{Path, PathBuf};
 
@@ -84,13 +85,7 @@ pub fn of(path: &Path, src: &str, file: &File, script: bool) -> Vec<Runnable> {
             });
         }
     }
-    let target_args: Vec<String> = match &place.target {
-        Target::LibOrBin => Vec::new(),
-        Target::Bin(name) => vec!["--bin".into(), name.clone()],
-        Target::Test(name) => vec!["--test".into(), name.clone()],
-        Target::Example(name) => vec!["--example".into(), name.clone()],
-        Target::Bench(name) => vec!["--bench".into(), name.clone()],
-    };
+    let target_args = target_args(&place.target);
     for test in rustim::emit::test_functions(file) {
         let path = place.module.iter().chain(&test.path).cloned().collect::<Vec<_>>().join("::");
         let mut args = vec!["test".to_string()];
@@ -107,6 +102,69 @@ pub fn of(path: &Path, src: &str, file: &File, script: bool) -> Vec<Runnable> {
     }
     out.sort_by_key(|r| r.at);
     out
+}
+
+/// The options of `cargo test` that choose a target.
+fn target_args(target: &Target) -> Vec<String> {
+    match target {
+        Target::LibOrBin => Vec::new(),
+        Target::Bin(name) => vec!["--bin".into(), name.clone()],
+        Target::Test(name) => vec!["--test".into(), name.clone()],
+        Target::Example(name) => vec!["--example".into(), name.clone()],
+        Target::Bench(name) => vec!["--bench".into(), name.clone()],
+    }
+}
+
+/// A place that `rim test` takes where a test's name would go: `FILE.rim`
+/// for the tests written in a file, `FILE.rim:LINE` for the test written
+/// over a line of it, counted from 1. `None` for a name or an option.
+pub fn location(arg: &str) -> Option<(PathBuf, Option<usize>)> {
+    if arg.starts_with('-') {
+        return None;
+    }
+    if let Some((file, line)) = arg.rsplit_once(':')
+        && file.ends_with(".rim")
+        && !line.is_empty()
+        && line.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Some((PathBuf::from(file), Some(line.parse().ok()?)));
+    }
+    arg.ends_with(".rim").then(|| (PathBuf::from(arg), None))
+}
+
+/// Where the tests of `file` run: the directory of its package, and the
+/// options of `cargo test` that choose the target the file is part of.
+pub fn test_target(file: &Path) -> Option<(PathBuf, Vec<String>)> {
+    let place = place(file)?;
+    Some((place.package, target_args(&place.target)))
+}
+
+/// The names `cargo test` knows the tests of `file` by: each test written
+/// in it, or the one written over `line`, its attributes included.
+pub fn test_names(file: &Path, src: &str, parsed: &File, line: Option<usize>) -> Vec<String> {
+    let Some(place) = place(file) else { return Vec::new() };
+    let lines = line.map(|n| line_span(src, n));
+    rustim::emit::test_functions(parsed)
+        .into_iter()
+        .filter(|test| match lines {
+            None => true,
+            Some(None) => false,
+            Some(Some((start, end))) => test.span.start <= end && start < test.span.end,
+        })
+        .map(|test| place.module.iter().chain(&test.path).cloned().collect::<Vec<_>>().join("::"))
+        .collect()
+}
+
+/// Where line `n` of `src` is, counted from 1, without its line break.
+fn line_span(src: &str, n: usize) -> Option<(usize, usize)> {
+    let mut start = 0;
+    for (i, line) in src.split_inclusive('\n').enumerate() {
+        if i + 1 == n {
+            return Some((start, start + line.trim_end_matches(['\n', '\r']).len()));
+        }
+        start += line.len();
+    }
+    None
 }
 
 /// The start of the line of an item's keyword: an item's span starts at
@@ -217,6 +275,53 @@ mod tests {
         assert_eq!(args, ["test --test api helpers::rim_tests::says_hi -- --exact"]);
 
         assert!(runnables(&dir, "build.rim", src).is_empty(), "a build script runs no test");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_place_names_the_tests_written_there() {
+        assert_eq!(location("src/shapes.rim:12"), Some((PathBuf::from("src/shapes.rim"), Some(12))));
+        assert_eq!(location("src/shapes.rim"), Some((PathBuf::from("src/shapes.rim"), None)));
+        assert_eq!(location(r"C:\p\src\shapes.rim:3"), Some((PathBuf::from(r"C:\p\src\shapes.rim"), Some(3))));
+        assert_eq!(location(r"C:\p\src\shapes.rim"), Some((PathBuf::from(r"C:\p\src\shapes.rim"), None)));
+        for arg in ["area", "shapes::rim_tests::area", "--lib", "src/shapes.rs:12", "src/shapes.rim:", "src/shapes.rim:x"] {
+            assert_eq!(location(arg), None, "{arg}");
+        }
+
+        let dir = std::env::temp_dir().join(format!("rim-places-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
+        let src = [
+            "fn area() -> u8 = 1",  // 1
+            "",                     // 2
+            "@ignore",              // 3
+            "test \"area\"",        // 4
+            "  assert(area() == 1)", // 5
+            "",                     // 6
+            "mod inner",            // 7
+            "  test \"area\"",      // 8
+            "    assert(true)",     // 9
+        ]
+        .join("\n")
+            + "\n";
+        let file = rustim::parser::parse(&src).unwrap();
+        let shapes = dir.join("src/shapes.rim");
+        let names = |line| test_names(&shapes, &src, &file, line);
+        assert_eq!(names(None), ["shapes::rim_tests::area_test", "shapes::inner::rim_tests::area"]);
+        for line in [3, 4, 5] {
+            assert_eq!(names(Some(line)), ["shapes::rim_tests::area_test"], "line {line}");
+        }
+        for line in [8, 9] {
+            assert_eq!(names(Some(line)), ["shapes::inner::rim_tests::area"], "line {line}");
+        }
+        for line in [0, 1, 2, 6, 7, 10] {
+            assert!(names(Some(line)).is_empty(), "line {line}");
+        }
+
+        assert_eq!(test_target(&shapes), Some((dir.clone(), vec![])));
+        assert_eq!(test_target(&dir.join("tests/api.rim")), Some((dir.clone(), vec!["--test".into(), "api".into()])));
+        assert_eq!(test_target(&dir.join("build.rim")), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
