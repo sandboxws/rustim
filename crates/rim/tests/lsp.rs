@@ -607,16 +607,27 @@ fn code_lenses_run_a_test_or_the_program() {
     // The library's other test is the one filtered out.
     assert!(said.contains("1 passed; 0 failed") && said.contains("1 filtered out"), "{said}");
 
-    // A program: a lens to run it, and one for its test.
-    let (main_uri, main_text) = editor.open(&dir.join("crates/app/src/main.rim"));
+    // An open document is found by its path too, however its URI is
+    // spelled, and its text counts, not the file's.
+    let more = format!("{lib_text}\ntest \"one more\"\n  assert(true)\n");
+    editor.replace(&lib_uri, &more);
+    let spelled = lib_uri.replace("/shapes/", "/%73hapes/");
+    let found = editor.request("rim/runnables", json!({ "textDocument": { "uri": spelled } }));
+    assert_eq!(found[2]["testPath"], "rim_tests::one_more", "{found}");
+
+    // A program: a lens to run it, and one for its test. A file that is
+    // not open is read from disk.
+    let main = dir.join("crates/app/src/main.rim");
+    let commands = |runnables: &Value| -> Vec<String> {
+        let list = runnables.as_array().unwrap().iter();
+        list.map(|r| r["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect::<Vec<_>>().join(" ")).collect()
+    };
+    let expected = ["run", "test rim_tests::the_heading_ends_with_a_line_break -- --exact"];
+    let on_disk = editor.request("rim/runnables", json!({ "textDocument": { "uri": uri(&main) } }));
+    assert_eq!(commands(&on_disk), expected);
+    let (main_uri, main_text) = editor.open(&main);
     let runnables = editor.request("rim/runnables", json!({ "textDocument": { "uri": main_uri } }));
-    let commands: Vec<String> = runnables
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect::<Vec<_>>().join(" "))
-        .collect();
-    assert_eq!(commands, ["run", "test rim_tests::the_heading_ends_with_a_line_break -- --exact"]);
+    assert_eq!(commands(&runnables), expected);
     assert_eq!(runnables[0]["range"]["start"], at(&main_text, "fn main", 0, 0));
     assert_eq!(runnables[0]["kind"], "run");
 

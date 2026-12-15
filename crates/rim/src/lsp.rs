@@ -1110,24 +1110,44 @@ impl Server {
         }
     }
 
-    /// What can be run from a document: its tests, its `fn main`, or the
-    /// document itself as a single-file program. Each is `rim` with `args`
-    /// in `cwd`; a test also has the name `cargo test` gives it.
+    /// An open document: by the URI it was opened with, or by its path,
+    /// which an editor may spell another way in a request of its own.
+    fn doc_for(&self, uri: &str) -> Option<&Doc> {
+        self.docs.get(uri).or_else(|| {
+            let path = uri_to_path(uri)?;
+            let path = project::canonical(&path).unwrap_or(path);
+            self.docs.values().find(|d| d.path == path)
+        })
+    }
+
+    /// What can be run from a file: its tests, its `fn main`, or the file
+    /// itself as a single-file program. Each is `rim` with `args` in `cwd`;
+    /// a test also has the name `cargo test` gives it. A file that is not
+    /// open is read from disk: an editor that finds a test by that name, in
+    /// what a run printed, may ask about any file.
     fn runnables(&self, params: &Value) -> Vec<Value> {
-        let Some(doc) = params["textDocument"]["uri"].as_str().and_then(|uri| self.docs.get(uri)) else {
-            return Vec::new();
+        let Some(uri) = params["textDocument"]["uri"].as_str() else { return Vec::new() };
+        let (path, text, script) = match self.doc_for(uri) {
+            Some(doc) => (doc.path.clone(), doc.text.clone(), doc.script),
+            None => {
+                let Some(path) = uri_to_path(uri) else { return Vec::new() };
+                let path = project::canonical(&path).unwrap_or(path);
+                let Ok(text) = fs::read_to_string(&path) else { return Vec::new() };
+                let script = is_script(&path);
+                (path, text, script)
+            }
         };
-        let parsed = if doc.script {
-            rustim::parser::parse_script_with_comments(&doc.text).map(|(file, _)| file)
+        let parsed = if script {
+            rustim::parser::parse_script_with_comments(&text).map(|(file, _)| file)
         } else {
-            rustim::parser::parse(&doc.text)
+            rustim::parser::parse(&text)
         };
         let Ok(file) = parsed else { return Vec::new() };
-        let found = runnables::of(&doc.path, &doc.text, &file, doc.script);
+        let found = runnables::of(&path, &text, &file, script);
         found
             .into_iter()
             .map(|r| {
-                let at = position(&doc.text, r.at);
+                let at = position(&text, r.at);
                 let mut out = json!({
                     "kind": if r.test { "test" } else { "run" },
                     "label": r.label,

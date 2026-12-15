@@ -39,7 +39,8 @@ test `"testPath"`, the name `cargo test` gives it. It means: run `rim` with
 `args` in the directory `cwd`, such as `rim test rim_tests::adds -- --exact`.
 The VS Code extension runs it in a terminal; another editor needs a handler
 of its own for the command. The custom request `rim/runnables`, with a
-`textDocument`, answers the same list without the lenses.
+`textDocument`, answers the same list without the lenses, for any `.rim`
+file: one that is not open is read from disk.
 
 Rustim does no type checking of its own, so for the rust-analyzer rows the server
 runs rust-analyzer on the Rust it generates and translates positions in both
