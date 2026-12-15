@@ -16,6 +16,7 @@ Two parts, which an editor can use together or alone:
 | rustc's errors and warnings, on open and on save | cargo |
 | formatting (the same as `rim fmt`) | nothing |
 | outline of the file | nothing |
+| code lenses that run a test, `fn main` or a single-file program | nothing |
 | hover, go to definition, type definition, implementations, references | rust-analyzer |
 | completion, with the `use` line of a name not yet imported | rust-analyzer |
 | rename, across the `.rim` and `.rs` files of the project | rust-analyzer |
@@ -31,6 +32,14 @@ checked again, and rust-analyzer is given its new Rust.
 A `.rim` file in no package is a single-file program, as `rim run` takes it,
 and has every row too: the server checks it and runs rust-analyzer on it in
 the package that `rim run` builds it in, in the cache directory (spec 12).
+
+A code lens carries the command `rustim.run`, which the editor carries out,
+with one argument: `{ "kind", "label", "range", "cwd", "args" }`, and for a
+test `"testPath"`, the name `cargo test` gives it. It means: run `rim` with
+`args` in the directory `cwd`, such as `rim test rim_tests::adds -- --exact`.
+The VS Code extension runs it in a terminal; another editor needs a handler
+of its own for the command. The custom request `rim/runnables`, with a
+`textDocument`, answers the same list without the lenses.
 
 Rustim does no type checking of its own, so for the rust-analyzer rows the server
 runs rust-analyzer on the Rust it generates and translates positions in both

@@ -580,6 +580,50 @@ fn a_file_changed_outside_the_editor_is_checked_again() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A lens over each test and over `fn main` carries the `rim` command that
+/// runs it. A test's runs that test and no other, by the name the compiler
+/// gave its function.
+#[test]
+fn code_lenses_run_a_test_or_the_program() {
+    let dir = workspace("lenses");
+    let mut editor = Editor::start(&["--no-rust-analyzer"]);
+    let (lib_uri, lib_text) = editor.open(&dir.join("crates/shapes/src/lib.rim"));
+    let lenses = editor.request("textDocument/codeLens", json!({ "textDocument": { "uri": lib_uri } }));
+    let lenses = lenses.as_array().unwrap();
+    assert_eq!(lenses.len(), 2, "{lenses:?}");
+    assert_eq!(lenses[0]["range"]["start"], at(&lib_text, "test \"a square", 0, 0));
+    assert_eq!(lenses[0]["command"]["title"], "▶ Run test");
+    assert_eq!(lenses[0]["command"]["command"], "rustim.run");
+    let runnable = &lenses[0]["command"]["arguments"][0];
+    assert_eq!(runnable["label"], "test \"a square beats a small circle\"");
+    assert_eq!(runnable["testPath"], "rim_tests::a_square_beats_a_small_circle");
+    let cwd = PathBuf::from(runnable["cwd"].as_str().unwrap());
+    assert!(cwd.ends_with("crates/shapes"), "{runnable}");
+
+    let args: Vec<&str> = runnable["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+    let ran = Command::new(env!("CARGO_BIN_EXE_rim")).args(&args).current_dir(&cwd).output().unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+    assert!(ran.status.success(), "{said}");
+    // The library's other test is the one filtered out.
+    assert!(said.contains("1 passed; 0 failed") && said.contains("1 filtered out"), "{said}");
+
+    // A program: a lens to run it, and one for its test.
+    let (main_uri, main_text) = editor.open(&dir.join("crates/app/src/main.rim"));
+    let runnables = editor.request("rim/runnables", json!({ "textDocument": { "uri": main_uri } }));
+    let commands: Vec<String> = runnables
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(commands, ["run", "test rim_tests::the_heading_ends_with_a_line_break -- --exact"]);
+    assert_eq!(runnables[0]["range"]["start"], at(&main_text, "fn main", 0, 0));
+    assert_eq!(runnables[0]["kind"], "run");
+
+    editor.stop();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A file in no package is a single-file program, as `rim run` takes it:
 /// its statements are no error, and its functions are in the outline. It is
 /// checked in the package `rim run` builds it in, so rustc's errors are found.
@@ -595,6 +639,10 @@ fn a_single_file_program_is_read_as_one() {
     assert!(editor.diagnostics(&file_uri, |d| d.is_empty()).is_empty());
     let outline = editor.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": file_uri } }));
     assert_eq!(outline[0]["name"], "double", "{outline}");
+    // Its lens runs it as `rim run` does, over its first statement.
+    let lenses = editor.request("textDocument/codeLens", json!({ "textDocument": { "uri": file_uri } }));
+    assert_eq!(lenses[0]["range"]["start"], at(&text, "println", 0, 0), "{lenses}");
+    assert_eq!(lenses[0]["command"]["arguments"][0]["args"], json!(["run", "hello.rim"]), "{lenses}");
     // A mistake in it is still one.
     editor.replace(&file_uri, &text.replace("double(21))", "double(21)"));
     let found = editor.diagnostics(&file_uri, |d| !d.is_empty());

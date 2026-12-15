@@ -33,6 +33,23 @@ async function start() {
   }
 }
 
+// Runs what a code lens of the server carries: `rim` with its arguments, in
+// the directory it names, in a terminal of its own. Running the same thing
+// again takes the place of the last run.
+function run(runnable) {
+  const rim = vscode.workspace.getConfiguration("rustim").get("server.path") || "rim";
+  for (const old of vscode.window.terminals.filter((t) => t.name === runnable.label)) {
+    old.dispose();
+  }
+  const terminal = vscode.window.createTerminal({
+    name: runnable.label,
+    cwd: runnable.cwd,
+    shellPath: rim,
+    shellArgs: runnable.args,
+  });
+  terminal.show();
+}
+
 async function stop() {
   const running = client;
   client = undefined;
@@ -47,6 +64,7 @@ function activate(context) {
       await stop();
       await start();
     }),
+    vscode.commands.registerCommand("rustim.run", run),
     vscode.workspace.onDidChangeConfiguration(async (event) => {
       if (event.affectsConfiguration("rustim")) {
         await stop();

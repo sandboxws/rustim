@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- A code lens over each test and each `fn main` runs it in a terminal, as
+  does one over the first statement of a single-file program.
+
 ## 1.0.0
 
 The first version.

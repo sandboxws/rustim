@@ -7,6 +7,7 @@ mod lsp;
 mod project;
 mod relay;
 mod report;
+mod runnables;
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -492,6 +492,76 @@ fn module_names(items: &[Item]) -> Vec<String> {
     out
 }
 
+/// A function that a `test` block becomes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TestFn {
+    /// What the test's string says.
+    pub name: String,
+    /// Where the `test` block is, from its attributes on.
+    pub span: Span,
+    /// Its path from the module of the file: the inline modules it is in,
+    /// `rim_tests` and the function. After the path of the file's module,
+    /// it is the name `cargo test` and `rim test` know the test by.
+    pub path: Vec<String>,
+}
+
+/// The test functions of a file, in the order they are written.
+pub fn test_functions(file: &File) -> Vec<TestFn> {
+    fn walk(items: &[Item], program: bool, path: &mut Vec<String>, out: &mut Vec<TestFn>) {
+        let mut names = test_fn_names(items, program).into_iter();
+        for item in items {
+            match &item.kind {
+                ItemKind::Test { name, .. } => {
+                    let Some(function) = names.next() else { return };
+                    let mut full = path.clone();
+                    full.extend([TEST_MODULE.to_string(), function]);
+                    out.push(TestFn { name: name.clone(), span: item.span, path: full });
+                }
+                ItemKind::Mod { name, items: Some(inner), .. } => {
+                    path.push(name.clone());
+                    walk(inner, false, path, out);
+                    path.pop();
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&file.items, !file.script.is_empty(), &mut Vec::new(), &mut out);
+    out
+}
+
+/// The module that the tests of a module go in, inside it.
+const TEST_MODULE: &str = "rim_tests";
+
+/// The names of the functions that the tests among `items`, the items of
+/// one module, become, in order. `program`: they are the items of the top
+/// of a single-file program, whose `main` a test may call.
+fn test_fn_names(items: &[Item], program: bool) -> Vec<String> {
+    // A test named like something of its module would hide it from the
+    // tests, which see the module through `use super::*`, and one named
+    // like a function of the prelude would hide that.
+    let mut taken = module_names(items);
+    taken.extend(PRELUDE_FUNCTIONS.iter().map(|f| f.to_string()));
+    if program {
+        taken.push("main".to_string());
+    }
+    let mut used: Vec<String> = Vec::new();
+    for item in items {
+        if let ItemKind::Test { name, .. } = &item.kind {
+            let mut fn_name = slug(name);
+            if taken.contains(&fn_name) {
+                fn_name.push_str("_test");
+            }
+            while taken.contains(&fn_name) || used.contains(&fn_name) {
+                fn_name.push('_');
+            }
+            used.push(fn_name);
+        }
+    }
+    used
+}
+
 fn slug(name: &str) -> String {
     let mut s = String::new();
     for c in name.chars() {
@@ -950,12 +1020,12 @@ impl Emitter {
         // Those of a program's top, not of a module in it.
         let program = std::mem::take(&mut self.program_items);
         let stmts = std::mem::take(&mut self.program_stmts);
-        // Each test, with its name, its body and the range its comments are in.
-        let mut tests: Vec<(&Item, &String, &Block, (usize, usize))> = Vec::new();
+        // Each test, with its body and the range its comments are in.
+        let mut tests: Vec<(&Item, &Block, (usize, usize))> = Vec::new();
         for (i, item) in items.iter().enumerate() {
             let lo = if i > 0 { items[i - 1].span.end } else { 0 };
             self.keep_for_main(&stmts, lo, item.span.start);
-            if let ItemKind::Test { name, body } = &item.kind {
+            if let ItemKind::Test { body, .. } = &item.kind {
                 // The inner attributes above a test, at the top of what it
                 // is in, are that module's: they stay where they are.
                 let inner: Vec<&Meta> = item.meta.iter().filter(|m| is_inner(m)).collect();
@@ -986,7 +1056,7 @@ impl Emitter {
                         p.state = State::Held;
                     }
                 }
-                tests.push((item, name, body, (lo, hi)));
+                tests.push((item, body, (lo, hi)));
                 continue;
             }
             // Keep the source's grouping: `use` lines stay together.
@@ -1007,32 +1077,16 @@ impl Emitter {
         self.blank_line();
         self.w("#[cfg(test)]");
         self.nl();
-        self.w("mod rim_tests {");
+        self.w("mod ");
+        self.w(TEST_MODULE);
+        self.w(" {");
         self.indent += 1;
         self.nl();
         self.w("#[allow(unused_imports)]");
         self.nl();
         self.w("use super::*;");
-        // A test named like something of its module would hide it from
-        // the tests, which see the module through `use super::*`, and one
-        // named like a function of the prelude would hide that.
-        let mut taken = module_names(items);
-        taken.extend(PRELUDE_FUNCTIONS.iter().map(|f| f.to_string()));
-        // A program's `main`, which a test may call.
-        if program {
-            taken.push("main".to_string());
-        }
-        let mut used: Vec<String> = Vec::new();
-        for (test, name, body, (lo, hi)) in tests {
+        for ((test, body, (lo, hi)), fn_name) in tests.into_iter().zip(test_fn_names(items, program)) {
             let span = test.span;
-            let mut fn_name = slug(name);
-            if taken.contains(&fn_name) {
-                fn_name.push_str("_test");
-            }
-            while taken.contains(&fn_name) || used.contains(&fn_name) {
-                fn_name.push('_');
-            }
-            used.push(fn_name.clone());
             self.blank_line();
             self.set_state(lo, hi, State::Held, State::Waiting);
             self.comments_before(span.start);

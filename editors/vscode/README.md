@@ -8,7 +8,9 @@ For Rustim (`.rim`) files:
   errors and warnings on save, formatting, the outline, and with
   rust-analyzer installed, hover, go to definition, find references,
   completion, rename, signature help, type and parameter hints, and a quick
-  fix that imports a name.
+  fix that imports a name;
+- a code lens over each test, each `fn main` and each single-file program
+  that runs it in a terminal.
 
 ## Install from this repository
 

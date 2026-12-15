@@ -868,3 +868,97 @@ fn rust_and_and_or_between_operands_are_errors() {
     assert!(rust.contains("let x = &&a;"), "{rust}");
     assert!(rust.contains("a & &b + **x"), "{rust}");
 }
+
+/// The paths of the `#[test]` functions in generated Rust.
+fn test_paths_in(items: &[syn::Item], path: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
+    for item in items {
+        match item {
+            syn::Item::Fn(f) if f.attrs.iter().any(|a| a.path().is_ident("test")) => {
+                let mut full = path.clone();
+                full.push(f.sig.ident.to_string());
+                out.push(full);
+            }
+            syn::Item::Mod(m) => {
+                if let Some((_, inner)) = &m.content {
+                    path.push(m.ident.to_string());
+                    test_paths_in(inner, path, out);
+                    path.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What editors are told a test is called is what it is called in the
+/// generated Rust.
+#[test]
+fn the_listed_tests_are_the_generated_ones() {
+    let mut files = Vec::new();
+    rim_files(&root().join("tests/golden"), &mut files);
+    rim_files(&root().join("examples"), &mut files);
+    let mut seen = 0;
+    for path in files {
+        let src = fs::read_to_string(&path).unwrap();
+        let Ok(file) = rustim::parser::parse(&src) else { continue };
+        let mut listed: Vec<Vec<String>> = rustim::emit::test_functions(&file).into_iter().map(|t| t.path).collect();
+        let mut generated = Vec::new();
+        test_paths_in(&compile_to_syntax(&path).items, &mut Vec::new(), &mut generated);
+        listed.sort();
+        generated.sort();
+        assert_eq!(listed, generated, "{}", path.display());
+        seen += listed.len();
+    }
+    assert!(seen >= 20, "expected the tests of the golden files and the examples, found {seen}");
+}
+
+#[test]
+fn test_names_avoid_the_names_around_them() {
+    let src = "\
+use std.collections.HashMap
+
+fn area() -> i32 = 1
+
+test \"area\"
+  assert_eq(area(), 1)
+
+/// Twice.
+@ignore
+test \"area\"
+  assert_eq(area(), 1)
+
+test \"match\"
+  assert(true)
+
+test \"drop\"
+  assert(true)
+
+test \"2 \\t HashMap's\"
+  assert(true)
+
+mod inner
+  test \"area\"
+    assert(true)
+";
+    let file = rustim::parser::parse(src).unwrap();
+    let tests = rustim::emit::test_functions(&file);
+    let paths: Vec<String> = tests.iter().map(|t| t.path.join("::")).collect();
+    assert_eq!(
+        paths,
+        [
+            "rim_tests::area_test",
+            "rim_tests::area_test_",
+            "rim_tests::test_match",
+            "rim_tests::drop_test",
+            "rim_tests::test_2_hashmap_s",
+            "inner::rim_tests::area",
+        ]
+    );
+    assert_eq!(tests[4].name, "2 \t HashMap's", "the name is what the string says");
+    assert!(src[tests[1].span.start..].starts_with("/// Twice."), "the span starts at the attributes");
+
+    // A program's `main` is taken too.
+    let program = rustim::parser::parse_script_with_comments("test \"main\"\n  assert(true)\n\nprintln(\"hi\")\n").unwrap().0;
+    let paths: Vec<String> = rustim::emit::test_functions(&program).iter().map(|t| t.path.join("::")).collect();
+    assert_eq!(paths, ["rim_tests::main_test"]);
+}

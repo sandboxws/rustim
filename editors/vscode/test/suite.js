@@ -99,6 +99,23 @@ const checks = {
     assert.deepStrictEqual(symbols[0].children.map((s) => s.name), ["name", "sides"]);
   },
 
+  async "a lens over fn main runs the program in a terminal"() {
+    const uri = file("main.rim");
+    const lenses = await eventually(
+      "code lenses",
+      async () => vscode.commands.executeCommand("vscode.executeCodeLensProvider", uri),
+      (list) => Array.isArray(list) && list.length > 0,
+      60
+    );
+    assert.strictEqual(lenses.length, 1);
+    assert.strictEqual(lenses[0].range.start.line, 7, "the line of `fn main`");
+    const { command, arguments: [runnable] } = lenses[0].command;
+    assert.strictEqual(command, "rustim.run");
+    assert.deepStrictEqual(runnable.args, ["run"]);
+    await vscode.commands.executeCommand(command, runnable);
+    assert.ok(vscode.window.terminals.some((t) => t.name === runnable.label), "a terminal runs it");
+  },
+
   async "hover comes from rust-analyzer, in Rustim spelling"() {
     const uri = file("main.rim");
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri));

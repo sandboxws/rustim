@@ -27,7 +27,7 @@ use rustim::{Diag, SourceMap, Span};
 use serde_json::{Value, json};
 
 use crate::analyzer::{Analyzer, Sources};
-use crate::{cargo, project, report};
+use crate::{cargo, project, report, runnables};
 
 /// Text put at the cursor so that a line still being typed can be compiled
 /// and the cursor found again in the output.
@@ -1110,6 +1110,53 @@ impl Server {
         }
     }
 
+    /// What can be run from a document: its tests, its `fn main`, or the
+    /// document itself as a single-file program. Each is `rim` with `args`
+    /// in `cwd`; a test also has the name `cargo test` gives it.
+    fn runnables(&self, params: &Value) -> Vec<Value> {
+        let Some(doc) = params["textDocument"]["uri"].as_str().and_then(|uri| self.docs.get(uri)) else {
+            return Vec::new();
+        };
+        let parsed = if doc.script {
+            rustim::parser::parse_script_with_comments(&doc.text).map(|(file, _)| file)
+        } else {
+            rustim::parser::parse(&doc.text)
+        };
+        let Ok(file) = parsed else { return Vec::new() };
+        let found = runnables::of(&doc.path, &doc.text, &file, doc.script);
+        found
+            .into_iter()
+            .map(|r| {
+                let at = position(&doc.text, r.at);
+                let mut out = json!({
+                    "kind": if r.test { "test" } else { "run" },
+                    "label": r.label,
+                    "range": { "start": at, "end": at },
+                    "cwd": r.cwd.to_string_lossy(),
+                    "args": r.args,
+                });
+                if let Some(path) = r.test_path {
+                    out["testPath"] = json!(path);
+                }
+                out
+            })
+            .collect()
+    }
+
+    /// A lens over each runnable, whose command the editor carries out:
+    /// `rustim.run`, with the runnable.
+    fn code_lenses(&self, params: &Value) -> Value {
+        let lenses: Vec<Value> = self
+            .runnables(params)
+            .into_iter()
+            .map(|r| {
+                let title = if r["kind"] == "test" { "▶ Run test" } else { "▶ Run" };
+                json!({ "range": r["range"], "command": { "title": title, "command": "rustim.run", "arguments": [r] } })
+            })
+            .collect();
+        json!(lenses)
+    }
+
     /// Handle one message from the editor. Returns false when it is time to stop.
     fn handle(&mut self, message: &Value) -> bool {
         let method = message["method"].as_str().unwrap_or("");
@@ -1166,6 +1213,7 @@ impl Server {
                     "textDocumentSync": { "openClose": true, "change": 2, "save": true },
                     "documentFormattingProvider": true,
                     "documentSymbolProvider": true,
+                    "codeLensProvider": { "resolveProvider": false },
                 });
                 if semantic {
                     capabilities["hoverProvider"] = json!(true);
@@ -1193,6 +1241,8 @@ impl Server {
             }
             "textDocument/formatting" => client.reply(id, self.format(params)),
             "textDocument/documentSymbol" => client.reply(id, self.outline(params)),
+            "textDocument/codeLens" => client.reply(id, self.code_lenses(params)),
+            "rim/runnables" => client.reply(id, json!(self.runnables(params))),
             "textDocument/hover"
             | "textDocument/definition"
             | "textDocument/typeDefinition"
