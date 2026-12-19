@@ -489,7 +489,13 @@ fn dispatch(cmd: Cmd) -> Result<i32, String> {
                     Ok(Ok(formatted)) => {
                         changed += 1;
                         if check {
-                            outln!("would reformat {name}");
+                            // The first line it changes, and why, if a rule
+                            // about blank lines says.
+                            match rustim::fmt::first_change(&source) {
+                                Some((line, Some(why))) => outln!("would reformat {name}:{line}: {why}"),
+                                Some((line, None)) => outln!("would reformat {name}:{line}"),
+                                None => outln!("would reformat {name}"),
+                            }
                         } else {
                             fs::write(file, formatted).map_err(|e| format!("cannot write {name}: {e}"))?;
                             outln!("formatted {name}");

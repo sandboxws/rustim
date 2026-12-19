@@ -5,7 +5,9 @@
 //!
 //! - indentation becomes two spaces per level;
 //! - spacing inside a line is normalized (`a+b` becomes `a + b`);
-//! - trailing whitespace goes, runs of blank lines collapse to one.
+//! - trailing whitespace goes, runs of blank lines collapse to one;
+//! - blank lines go where a block of several lines ends, and around items,
+//!   and out from the start of a block (the `blank` module has the rules).
 //!
 //! Safety: the result is lexed again and must produce exactly the tokens of
 //! the input (layout tokens included) and the same comments. Since the parser
@@ -20,6 +22,8 @@ use crate::span::{Diag, Span};
 
 /// The width past which the formatter breaks a line.
 pub use crate::wrap::MAX_WIDTH;
+
+mod blank;
 
 const INDENT: usize = 2;
 
@@ -836,7 +840,30 @@ fn with_carriage_returns(src: &str, offset: usize) -> usize {
     offset + removed
 }
 
+/// Where formatting first changes `src`, for `rim fmt --check`: the line,
+/// counted from 1, and the rule about blank lines that changes it there, if
+/// one does. `None` when formatting changes nothing, or cannot be done.
+pub fn first_change(src: &str) -> Option<(usize, Option<&'static str>)> {
+    let text = src.strip_prefix('\u{feff}').unwrap_or(src).replace("\r\n", "\n");
+    let (formatted, changes) = format_noted(&text).ok()?;
+    if formatted == text {
+        return None;
+    }
+    let (old, new): (Vec<&str>, Vec<&str>) = (text.lines().collect(), formatted.lines().collect());
+    let at = (0..old.len().max(new.len())).find(|&i| old.get(i) != new.get(i)).unwrap_or(old.len().saturating_sub(1));
+    // A blank line put in shows as an empty line of the result, one taken
+    // out as an empty line of the source.
+    let added = new.get(at).is_some_and(|line| line.is_empty());
+    Some((at + 1, changes.iter().find(|c| c.line == at && c.added == added).map(|c| c.rule.describe())))
+}
+
 fn format_lf(src: &str) -> Result<String, Diag> {
+    format_noted(src).map(|(text, _)| text)
+}
+
+/// Format text with `\n` line endings, and say which blank lines the rules
+/// put in or took out.
+fn format_noted(src: &str) -> Result<(String, Vec<blank::Change>), Diag> {
     let lexed = lex_full(src)?;
     let formatted = Formatter::new(src, &lexed).run();
     let again = lex_full(&formatted)
@@ -845,7 +872,9 @@ fn format_lf(src: &str) -> Result<String, Diag> {
         return Err(Diag::new("formatter bug: formatting would change the code here", span)
             .with_help("the file was left untouched; please report this"));
     }
-    Ok(wrap_long_lines(src, &lexed, formatted, again))
+    // Blank lines last: `wrap_long_lines` compares what the file compiles
+    // to, and the generated Rust has the blank lines of the file.
+    Ok(blank::apply(&wrap_long_lines(src, &lexed, formatted, again)))
 }
 
 /// What a file means: the Rust it is translated to, as a file of a project

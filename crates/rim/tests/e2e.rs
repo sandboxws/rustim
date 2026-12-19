@@ -677,6 +677,19 @@ fn fmt_cleans_a_file_without_changing_what_it_does() {
     assert_eq!(fs::read_to_string(dir.join("src/main.rim")).unwrap(), clean);
     assert!(rim(&["fmt", "--check", "--path", path_str(&dir)]).status.success());
 
+    // `--check` names the first line it would change, and the rule about
+    // blank lines that changes it, if one does.
+    let spaced = dir.join("spaced.rim");
+    fs::write(&spaced, "fn main()\n  for x in [1]\n    println(\"{x}\")\n  println(\"done\")\n").unwrap();
+    let check = rim(&["fmt", "--check", path_str(&spaced)]);
+    assert!(!check.status.success());
+    assert!(
+        stdout(&check).contains("spaced.rim:4: a blank line goes after a statement of several lines"),
+        "{}",
+        stdout(&check)
+    );
+    fs::remove_file(&spaced).unwrap();
+
     // Only `.rim` files are formatted, also among files named one by one,
     // as a shell glob names them.
     let rust = "fn f() {\n        let x = 1;\n}\n";

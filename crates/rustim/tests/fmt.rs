@@ -6,6 +6,12 @@ use std::path::{Path, PathBuf};
 use rustim::fmt::format;
 use rustim::lexer::{Tok, lex_full};
 
+/// Rust with its blank lines left out: the formatter adds blank lines to a
+/// file, and the generated Rust carries them.
+fn without_blank_lines(rust: &str) -> String {
+    rust.lines().filter(|line| !line.trim().is_empty()).collect::<Vec<_>>().join("\n")
+}
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -101,6 +107,7 @@ fn main()
     // deep comment
     v.push(total)
     // end of if
+
   let s = &v[1..]
   let u: Vec[u8] ! String = Ok(vec(0u8; 4))
   let names = v
@@ -110,15 +117,19 @@ fn main()
       f"{d}!"
     )
     .collect[Vec[_]]()
+
   match total
     1 | 2 -> println("small")
     n @ 3..=9 if n % 2 == 0 -> println("{n}")
     _ ->
       println("big")
+
   let none = None.or(Some(1))
+
   rust
     let raw   =  1;
       let deeper = raw;
+
 tokio.select!
   v = rx.recv() => handle(v),
 
@@ -143,13 +154,14 @@ fn a_string_in_a_raw_block_keeps_its_text_when_the_block_moves() {
     // The block is too deep. Its string has a line deeper than the block,
     // a line of spaces only, and a line to the left of the block.
     let src = "fn message() -> &static str\n      rust\n          let text = \"first\n            second\n        \nthird\";\n      text\n";
-    let want = "fn message() -> &static str\n  rust\n    let text = \"first\n      second\n    \n    third\";\n  text\n";
+    let want = "fn message() -> &static str\n  rust\n    let text = \"first\n      second\n    \n    third\";\n\n  text\n";
     let out = format(src).unwrap();
     assert_eq!(out, want);
     assert_eq!(format(&out).unwrap(), out);
-    // The Rust that comes out is the same before and after.
+    // The Rust that comes out is the same before and after, but for the
+    // blank line that goes after the block.
     let rust = |text: &str| rustim::compile(text).unwrap().rust;
-    assert_eq!(rust(src), rust(&out));
+    assert_eq!(without_blank_lines(&rust(src)), without_blank_lines(&rust(&out)));
     assert!(rust(&out).contains("\"first\n  second\n\nthird\""), "{}", rust(&out));
 }
 
@@ -206,7 +218,7 @@ fn formatting_undoes_reindentation() {
 #[test]
 fn blocks_inside_brackets_are_indented_from_their_line() {
     let messy = "fn f(n: u8, c: bool) -> u8?\n    let b = wrap(if c\n            n*2\n        else\n            n\n        ,5)\n    Some(match b\n            1->2\n            _->0\n    )\n";
-    let clean = "fn f(n: u8, c: bool) -> u8?\n  let b = wrap(if c\n    n * 2\n  else\n    n\n  , 5)\n  Some(match b\n    1 -> 2\n    _ -> 0\n  )\n";
+    let clean = "fn f(n: u8, c: bool) -> u8?\n  let b = wrap(if c\n    n * 2\n  else\n    n\n  , 5)\n\n  Some(match b\n    1 -> 2\n    _ -> 0\n  )\n";
     assert_eq!(format(messy).unwrap(), clean);
     assert_eq!(format(clean).unwrap(), clean);
 }
@@ -237,26 +249,32 @@ fn long_lines_are_wrapped() {
     .filter(u => u.active and u.age >= 18)
     .map(u => u.name.clone())
     .collect[Vec[_]]()
+
   let report = raw_input
     |> clean_whitespace
     |> parse_document(options)?
     |> validate_against(schema)
     |> render(theme)
+
   let adults = vec(
     format_name(user.first_name, user.last_name)
     for user in &registered_users
     if user.age >= 18
   )
+
   let point = Some(Rectangle {
     top_left: Point { x: 0.0, y: 0.0 },
     bottom_right: Point { x: 100.0, y: 200.0 }
   })
+
   let area = first_rectangle.width * first_rectangle.height +
     second_rectangle.width * second_rectangle.height
+
   if first_condition_holds(alpha, beta)
       and second_condition_holds(gamma)
       and third_condition_holds(delta, epsilon)
     go()
+
   for user in registered_users
       .iter()
       .filter(u => u.active)
@@ -264,13 +282,16 @@ fn long_lines_are_wrapped() {
       .filter(p => p.visible)
       .take(9)
     show(user)
+
   println("one long string is a single token, so there is nowhere to break it and the line stays: {names:?}")
   let x = short(a).unwrap_or_else(e => panic("a comment at the end keeps a line as it is: {e} {report}"))  // note
 "#;
     assert_eq!(format(long).unwrap(), wrapped);
     assert_eq!(format(wrapped).unwrap(), wrapped, "wrapping is stable");
-    // The program is the same one.
-    assert_eq!(rustim::compile(long).unwrap().rust, rustim::compile(wrapped).unwrap().rust);
+    // The program is the same one, with the blank lines that go after the
+    // statements now on several lines.
+    let rust = |text: &str| without_blank_lines(&rustim::compile(text).unwrap().rust);
+    assert_eq!(rust(long), rust(wrapped));
 }
 
 #[test]
@@ -310,9 +331,10 @@ fn stable(src: &str) -> String {
 fn a_comment_deeper_than_everything_around_it_goes_with_the_code_after_it() {
     let src = "fn pick(items: &[i64], at: usize) -> i64\n      // Deeper than the body.\n\n  items[at]\n";
     assert_eq!(stable(src), "fn pick(items: &[i64], at: usize) -> i64\n  // Deeper than the body.\n\n  items[at]\n");
-    // A comment that closes the block above it still does.
+    // A comment that closes the block above it still does, and the blank
+    // line after the block goes after it.
     let src = "fn f()\n  if a\n    b()\n    // of the if\n  c()\n";
-    assert_eq!(stable(src), src);
+    assert_eq!(stable(src), "fn f()\n  if a\n    b()\n    // of the if\n\n  c()\n");
     // A line of only a block comment is no line of code either.
     let src = "fn pick(items: &[i64], at: usize) -> i64\n      /* Deeper than the body. */\n\n  items[at]\n";
     assert_eq!(stable(src), "fn pick(items: &[i64], at: usize) -> i64\n  /* Deeper than the body. */\n\n  items[at]\n");
@@ -328,7 +350,7 @@ fn a_comment_after_a_macro_with_a_body_keeps_its_two_spaces() {
 #[test]
 fn a_stray_carriage_return_starts_the_indentation_again() {
     let src = "mod m\n  trait A\n\r    fn a(self)\n  fn u() = 1\n\n// last\n";
-    assert_eq!(stable(src), "mod m\n  trait A\n    fn a(self)\n  fn u() = 1\n\n// last\n");
+    assert_eq!(stable(src), "mod m\n  trait A\n    fn a(self)\n\n  fn u() = 1\n\n// last\n");
 }
 
 /// Found by the fuzz test: a line of raw text is measured as the lexer
@@ -346,7 +368,7 @@ fn a_carriage_return_in_raw_text_is_text() {
 fn a_file_with_windows_line_endings_keeps_them() {
     let src = "fn main()\r\n    let s = \"a\r\nb\"\r\n    go( 1 )\r\n";
     let once = format(src).unwrap();
-    assert_eq!(once, "fn main()\r\n  let s = \"a\r\nb\"\r\n  go(1)\r\n");
+    assert_eq!(once, "fn main()\r\n  let s = \"a\r\nb\"\r\n\r\n  go(1)\r\n");
     assert_eq!(format(&once).unwrap(), once);
 
     let bad = "fn main()\r\n  go(1\r\n  stop(\r\n";
@@ -444,7 +466,7 @@ fn a_comment_in_the_last_statement_of_a_block_stays_in_the_block() {
     let src = "fn total(xs: Vec[i32]) -> i32\n  /* the first */ let n = xs.len() as i32\n  let all = xs.iter().map(x => x * 2).filter(x => x > 0).map(x => x + n).collect[Vec[i32]]().len() as i32\n  add(n, add(all,\n                    /* the last */ 1))\n";
     let once = stable(src);
     let rust = rustim::compile(&once).unwrap().rust;
-    assert_eq!(rust, rustim::compile(src).unwrap().rust);
+    assert_eq!(without_blank_lines(&rust), without_blank_lines(&rustim::compile(src).unwrap().rust));
     assert!(rust.find("/* the last */").unwrap() < rust.rfind('}').unwrap(), "{rust}");
     // Inside brackets a line may start left of its block.
     let src = "fn f() -> i32\n  add(1,\n/* the last */ 2)\n\nfn g() -> i32 = 1\n";
@@ -471,4 +493,141 @@ fn a_comment_after_a_closure_body_as_far_left_as_its_statement_stays_out_of_the_
     let formatted = "fn g(xs: Vec[i32]) -> i32\n  xs.iter().map(x =>\n    x + 1\n  ).sum()\n  /* the sum */\n\nfn h() = 1\n";
     assert_eq!(stable(src), formatted);
     assert_eq!(stable(&src.replace("/* the sum */", "// the sum")), formatted.replace("/* the sum */", "// the sum"));
+}
+
+// ---- blank lines --------------------------------------------------------
+
+/// Format, and check that formatting the result changes nothing.
+fn formatted(src: &str) -> String {
+    let out = format(src).unwrap();
+    assert_eq!(format(&out).unwrap(), out, "formatting twice changed:\n{out}");
+    out
+}
+
+/// Where Rust closes a block of several lines with a `}`, Rustim has a
+/// blank line: after a statement of several lines that another follows.
+#[test]
+fn a_statement_of_several_lines_is_followed_by_a_blank_line() {
+    let src = "fn f(n: i32) -> i32\n  let mut total = 0\n  for i in 0..n\n    total += i\n  if total > 10\n    return 10\n  let names = items\n    .iter()\n    .count()\n  total\n";
+    let want = "fn f(n: i32) -> i32\n  let mut total = 0\n  for i in 0..n\n    total += i\n\n  if total > 10\n    return 10\n\n  let names = items\n    .iter()\n    .count()\n\n  total\n";
+    assert_eq!(formatted(src), want);
+}
+
+/// Lines of one line each stay together, and the last statement of a block
+/// is followed by the line after the block, not by a blank line of its own.
+#[test]
+fn statements_of_one_line_stay_together() {
+    let src = "fn f() -> i32\n  let a = 1\n  let b = 2\n  if a > b\n    go(a)\n    go(b)\n  a + b\n";
+    let out = formatted(src);
+    assert!(out.contains("  let a = 1\n  let b = 2\n  if a > b\n    go(a)\n    go(b)\n\n  a + b\n"), "{out}");
+}
+
+/// An arm of several lines is set apart from the next; arms of one line
+/// stay together.
+#[test]
+fn match_arms_of_several_lines_are_set_apart() {
+    let src = "fn f(x: u8?) -> u8\n  match x\n    Some(0) -> 0\n    Some(n) ->\n      let m = n * 2\n      m + 1\n    None -> 1\n";
+    let want = "fn f(x: u8?) -> u8\n  match x\n    Some(0) -> 0\n    Some(n) ->\n      let m = n * 2\n      m + 1\n\n    None -> 1\n";
+    assert_eq!(formatted(src), want);
+}
+
+/// An item of several lines, or with docs or annotations, has a blank line
+/// on each side. Items of one line may stay together. A blank line follows
+/// the last `use`, and the fields of a type.
+#[test]
+fn items_of_several_lines_have_blank_lines_around_them() {
+    let src = "use std.fmt\nuse std.io\nfn one() -> u8 = 1\nfn two() -> u8 = 2\nfn three() -> u8\n  3\n@derive(Debug)\nstruct P\n  x: u8\n  y: u8\n  fn sum(self) -> u8 = self.x + self.y\n  fn max(self) -> u8 = self.x.max(self.y)\nenum E\n  A\n  B\n  fn first() -> E = E.A\n";
+    let want = "use std.fmt\nuse std.io\n\nfn one() -> u8 = 1\nfn two() -> u8 = 2\n\nfn three() -> u8\n  3\n\n@derive(Debug)\nstruct P\n  x: u8\n  y: u8\n\n  fn sum(self) -> u8 = self.x + self.y\n  fn max(self) -> u8 = self.x.max(self.y)\n\nenum E\n  A\n  B\n\n  fn first() -> E = E.A\n";
+    assert_eq!(formatted(src), want);
+}
+
+/// A field with `pub` before it is a field, and a documented field stays
+/// where its author put it.
+#[test]
+fn fields_stay_as_they_are_written() {
+    let src = "pub struct P\n  pub x: u8\n  /// The other one.\n  pub(crate) y: u8\n\n  z: u8\n";
+    assert_eq!(formatted(src), src);
+}
+
+/// Docs and annotations sit on what they are on, as Clippy wants of Rust.
+#[test]
+fn docs_and_annotations_stay_on_their_item() {
+    let src = "/// Docs.\n\n@inline\n\nfn f() -> u8 = 1\n\n/// A test.\n\ntest \"one\"\n  assert(true)\n";
+    let want = "/// Docs.\n@inline\nfn f() -> u8 = 1\n\n/// A test.\ntest \"one\"\n  assert(true)\n";
+    assert_eq!(formatted(src), want);
+}
+
+/// `//!` belongs to the file, so the blank line after it is the author's.
+#[test]
+fn inner_docs_keep_the_blank_line_after_them() {
+    for src in ["//! The crate.\n\nuse std.fmt\n", "//! The crate.\nuse std.fmt\n", "@!allow(dead_code)\n\nfn f() = ()\n"] {
+        assert_eq!(formatted(src), src);
+    }
+}
+
+/// No blank line at the start of a block, nor before `else`.
+#[test]
+fn no_blank_line_starts_a_block_or_comes_before_else() {
+    let src = "fn f(a: bool) -> u8\n\n  // First.\n\n  if a\n\n    1\n\n  else\n    2\n";
+    let want = "fn f(a: bool) -> u8\n  // First.\n\n  if a\n    1\n  else\n    2\n";
+    assert_eq!(formatted(src), want);
+}
+
+/// A comment directly above a line goes with it: the blank line goes above
+/// the comment. A comment deeper than the line below closes the block above.
+#[test]
+fn a_comment_goes_with_the_line_below_it() {
+    let src = "fn f(n: u8) -> u8\n  for i in 0..n\n    go(i)\n    // After each.\n  // The last step.\n  n\n";
+    let want = "fn f(n: u8) -> u8\n  for i in 0..n\n    go(i)\n    // After each.\n\n  // The last step.\n  n\n";
+    assert_eq!(formatted(src), want);
+}
+
+/// The body of a closure is a block of its own; two closures of one call
+/// are not one block, and what closes the call is not a statement.
+#[test]
+fn closure_bodies_are_blocks_of_their_own() {
+    let src = "fn f(xs: &[u8]) -> u8\n  let r = pick(a =>\n    if a\n      1\n    else\n      2\n  , b =>\n    let c = b\n    c\n  )\n  xs.iter().fold(0, (a, x) =>\n    let y = a + x\n    if y > 9\n      return 9\n    y\n  )\n";
+    let want = "fn f(xs: &[u8]) -> u8\n  let r = pick(a =>\n    if a\n      1\n    else\n      2\n  , b =>\n    let c = b\n    c\n  )\n\n  xs.iter().fold(0, (a, x) =>\n    let y = a + x\n    if y > 9\n      return 9\n\n    y\n  )\n";
+    assert_eq!(formatted(src), want);
+}
+
+/// Lines inside a string and a `rust` block are text: nothing goes in or
+/// out there. The statement they are part of has several lines.
+#[test]
+fn strings_and_rust_blocks_keep_their_lines() {
+    let src = "fn f() -> String\n  let text = \"a\n\nb\"\n  text\n\nrust\n  fn g() {\n\n  }\nfn h() = ()\n";
+    let want = "fn f() -> String\n  let text = \"a\n\nb\"\n\n  text\n\nrust\n  fn g() {\n\n  }\n\nfn h() = ()\n";
+    assert_eq!(formatted(src), want);
+}
+
+/// A macro called among items, as `macro_rules!` is, is an item. In a body
+/// it is a statement, set apart only after it.
+#[test]
+fn a_macro_called_among_items_is_an_item() {
+    let src = "fn f() = ()\nmacro_rules! m\n  () => {};\nfn g() = ()\n";
+    assert_eq!(formatted(src), "fn f() = ()\n\nmacro_rules! m\n  () => {};\n\nfn g() = ()\n");
+    let src = "impl S\n  fn f(self) = ()\n  forward!\n    len -> usize\n";
+    assert_eq!(formatted(src), "impl S\n  fn f(self) = ()\n\n  forward!\n    len -> usize\n");
+    let src = "fn main()\n  let x = 1\n  html!\n    <p>hi</p>\n  go(x)\n";
+    assert_eq!(formatted(src), "fn main()\n  let x = 1\n  html!\n    <p>hi</p>\n\n  go(x)\n");
+}
+
+/// A single-file program's statements follow the same rules.
+#[test]
+fn a_programs_statements_follow_the_rules() {
+    let src = "use std.env\nlet n = env.args().count()\nfor i in 0..n\n  println(\"{i}\")\nprintln(\"done\")\n";
+    let want = "use std.env\n\nlet n = env.args().count()\nfor i in 0..n\n  println(\"{i}\")\n\nprintln(\"done\")\n";
+    assert_eq!(formatted(src), want);
+}
+
+/// `rim fmt --check` names the first line it would change, and the rule
+/// about blank lines that changes it.
+#[test]
+fn the_first_change_names_its_rule() {
+    use rustim::fmt::first_change;
+    let src = "fn f()\n  for i in 0..3\n    go(i)\n  done()\n";
+    assert_eq!(first_change(src), Some((4, Some("a blank line goes after a statement of several lines"))));
+    assert_eq!(first_change("/// Docs.\n\nfn f() = ()\n"), Some((2, Some("no blank line goes between docs or annotations and what they are on"))));
+    assert_eq!(first_change("fn f()  = ()\n"), Some((1, None)));
+    assert_eq!(first_change(&formatted(src)), None);
 }

@@ -458,7 +458,7 @@ pub fn f(x: Option<u8>) -> bool {
     }
 }
 ");
-        assert_eq!(rim, "pub fn f(x: u8?) -> bool\n  match x\n    Some(n) if (do\n      let m = n * 2\n      m > 4\n    ) -> true\n    _ -> false\n");
+        assert_eq!(rim, "pub fn f(x: u8?) -> bool\n  match x\n    Some(n) if (do\n      let m = n * 2\n      m > 4\n    ) -> true\n\n    _ -> false\n");
         let imported = import("pub fn g(x: Option<u8>) -> bool {\n    matches!(x, None::<u8>)\n}\n");
         assert_eq!(imported.raw, vec![(1, "a pattern with generic arguments".to_string())], "{}", imported.rim);
     }
@@ -847,6 +847,7 @@ fn bits() -> u32
   @cfg(target_pointer_width = \"64\")
   do
     64
+
   @cfg(not(target_pointer_width = \"64\"))
   do
     32
@@ -855,9 +856,11 @@ fn fill(set: &mut Set, xs: &[u8]) -> () ! Error
   xs.iter().for_each(x =>
     _ = set.insert(*x)
   )
+
   let done = do
     custom!(set)
     ()
+
   report!(done)
   ()
 ";
@@ -1043,6 +1046,7 @@ macro_rules! n
 fn f() = ()
 
 struct S
+
 impl S
   /// Doc.
   // Before an attribute over several lines.
