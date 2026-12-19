@@ -197,6 +197,8 @@ struct Diagnostics {
     uris: HashMap<PathBuf, String>,
     /// Syntax errors in open documents, found as they are edited.
     syntax: HashMap<PathBuf, Vec<Value>>,
+    /// What Rustim's own lints find in open documents, as they are edited.
+    lints: HashMap<PathBuf, Vec<Value>>,
     /// What the last check of each project found, by file.
     checked: HashMap<PathBuf, HashMap<PathBuf, Vec<Value>>>,
 }
@@ -213,18 +215,27 @@ impl Shared {
     }
 
     /// Tell the editor what is currently known about a file. A syntax error
-    /// hides rustc's messages, which were about an earlier version.
+    /// hides the lints and rustc's messages, which were about an earlier
+    /// version.
     fn publish(&self, path: &Path) {
         let (uri, list) = {
             let d = self.diagnostics.lock().unwrap_or_else(PoisonError::into_inner);
             let uri = d.uris.get(path).cloned().unwrap_or_else(|| path_to_uri(path));
             let list = match d.syntax.get(path).filter(|s| !s.is_empty()) {
                 Some(syntax) => syntax.clone(),
-                None => d.checked.values().filter_map(|files| files.get(path)).flatten().cloned().collect(),
+                None => {
+                    let checked = d.checked.values().filter_map(|files| files.get(path)).flatten();
+                    d.lints.get(path).into_iter().flatten().chain(checked).cloned().collect()
+                }
             };
             (uri, list)
         };
         self.client.notify("textDocument/publishDiagnostics", json!({ "uri": uri, "diagnostics": list }));
+    }
+
+    /// Keep what the lints found in a file, for its next `publish`.
+    fn set_lints(&self, path: &Path, found: Vec<Value>) {
+        self.diagnostics.lock().unwrap_or_else(PoisonError::into_inner).lints.insert(path.to_path_buf(), found);
     }
 
     fn set_syntax(&self, path: &Path, error: Option<Value>) {
@@ -253,6 +264,31 @@ fn syntax_diagnostic(source: &str, diag: &Diag) -> Value {
     // Underline at least one character, and a whole one.
     let span = Span::new(diag.span.start, diag.span.end.max(diag.span.start + 1)).within(source);
     json!({ "range": range(source, span), "severity": 1, "source": "rim", "code": diag.code().id, "message": message })
+}
+
+/// What Rustim's own lints find in a document, at the levels its package
+/// sets for them.
+fn lint_diagnostics(source: &str, path: &Path) -> Vec<Value> {
+    let found = rustim::lint::check(source);
+    if found.is_empty() {
+        return Vec::new();
+    }
+    // A manifest that does not say what it should leaves the lints as they
+    // are by default; `rim clippy` says what is wrong with it.
+    let levels = project::lint_levels(path).unwrap_or_default();
+    found
+        .into_iter()
+        .filter_map(|warning| {
+            let severity = match levels.get(warning.lint).copied().unwrap_or(project::Level::Warn) {
+                project::Level::Allow => return None,
+                project::Level::Warn => 2,
+                project::Level::Deny => 1,
+            };
+            let message = format!("{}\nhelp: {}", warning.message, warning.help);
+            let range = range(source, warning.span.within(source));
+            Some(json!({ "range": range, "severity": severity, "source": "rim", "code": warning.lint, "message": message }))
+        })
+        .collect()
 }
 
 /// One place a rustc message points at, in a file of the project.
@@ -680,6 +716,7 @@ impl Server {
                 doc.sync(&out.rust);
                 doc.stale = false;
                 doc.compiled = Some(Arc::new(Compiled { src: doc.text.clone(), rust: out.rust, map: out.map }));
+                self.shared.set_lints(&doc.path, lint_diagnostics(&doc.text, &doc.path));
                 self.shared.set_syntax(&doc.path, None);
             }
             Err(diag) => {
@@ -784,7 +821,11 @@ impl Server {
             analyzer.notify("textDocument/didClose", json!({ "textDocument": { "uri": path_to_uri(file) } }));
         }
         // Without the buffer, what is on disk counts again.
-        self.shared.diagnostics.lock().unwrap_or_else(PoisonError::into_inner).syntax.remove(&doc.path);
+        {
+            let mut d = self.shared.diagnostics.lock().unwrap_or_else(PoisonError::into_inner);
+            d.syntax.remove(&doc.path);
+            d.lints.remove(&doc.path);
+        }
         self.shared.publish(&doc.path);
         self.shared.diagnostics.lock().unwrap_or_else(PoisonError::into_inner).uris.remove(&doc.path);
     }

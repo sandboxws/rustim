@@ -10,6 +10,7 @@ pub mod depth;
 pub mod emit;
 pub mod fmt;
 pub mod lexer;
+pub mod lint;
 pub mod parser;
 pub mod resolve;
 pub mod respell;

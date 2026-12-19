@@ -353,6 +353,46 @@ fn clippy_speaks_rustim_and_leaves_generated_code_alone() {
     assert!(stderr(&out).contains("error[clippy::redundant_static_lifetimes]"), "{}", stderr(&out));
 }
 
+/// Rustim's own lints come before Clippy's, at the level the package sets.
+#[test]
+fn clippy_runs_rustims_own_lints_first() {
+    let dir = scratch("own-lints");
+    copy_dir(&root().join("tests/fixtures/lints"), &dir);
+    let main = dir.join("src/main.rim");
+    let dense: String = (0..21).map(|i| format!("  let _x{i} = {i}\n")).collect();
+    fs::write(&main, format!("{}\n@allow(dead_code)\nfn dense()\n{dense}", fs::read_to_string(&main).unwrap())).unwrap();
+
+    let out = rim(&["clippy", "--path", path_str(&dir)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err = stderr(&out);
+    let ours = err.find("warning[dense_body]: this function runs 21 lines without a blank line");
+    assert!(err.contains("--> src/main.rim:16:1"), "{err}");
+    assert!(err.contains("note: on by default; `dense_body = \"allow\"` in `[package.metadata.rustim.lints]` turns it off"), "{err}");
+    let clippys = err.find("warning[clippy::redundant_static_lifetimes]");
+    assert!(ours.is_some() && clippys.is_some() && ours < clippys, "{err}");
+
+    let manifest = dir.join("Cargo.toml");
+    let manifest_text = fs::read_to_string(&manifest).unwrap();
+    let set = |line: &str| {
+        fs::write(&manifest, format!("{manifest_text}\n[package.metadata.rustim.lints]\n{line}\n")).unwrap();
+        rim(&["clippy", "--path", path_str(&dir)])
+    };
+    let out = set("dense_body = \"deny\"");
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("error[dense_body]: this function runs 21 lines"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("`dense_body = \"deny\"` is set in `[package.metadata.rustim.lints]`"), "{}", stderr(&out));
+    let out = set("dense_body = \"allow\"");
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("dense_body"), "{}", stderr(&out));
+    let out = set("dense_body = \"loud\"");
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("the level of `dense_body` is \"allow\", \"warn\" or \"deny\""), "{}", stderr(&out));
+    let out = set("dense_bodies = \"allow\"");
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("Rustim has no lint `dense_bodies`; it has `dense_body`"), "{}", stderr(&out));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn doc_and_bench_run_on_the_project() {
     let dir = scratch("doc");

@@ -6,7 +6,7 @@ use std::io::IsTerminal;
 use rustim::{Span, line_col};
 use serde_json::Value;
 
-use crate::project::Project;
+use crate::project::{Level, Project};
 
 /// Run part of the compiler so that a panic in it, which is a bug, is an
 /// error with the panic's message instead of the end of the process: the
@@ -143,6 +143,24 @@ pub fn syntax_error(path: &str, src: &str, diag: &rustim::Diag) {
         eprintln!("   {} help: {help}", style.gutter("="));
     }
     eprintln!("   {} note: `rim explain {code}` says more about this kind of error", style.gutter("="));
+    eprintln!();
+}
+
+/// Report what one of Rustim's own lints found, as rustc reports its lints.
+/// `set`: the package's manifest sets the level, which is not the default.
+pub fn lint(path: &str, src: &str, warning: &rustim::lint::Warning, level: Level, set: bool) {
+    let style = Style::new();
+    let (word, setting) = if level == Level::Deny { ("error", "deny") } else { ("warning", "warn") };
+    eprintln!("{}{}: {}", style.level(word), style.bold(&format!("[{}]", warning.lint)), style.bold(&warning.message));
+    excerpts(&style, &[Mark { path, src, span: warning.span, primary: true, label: String::new() }]);
+    eprintln!("   {} help: {}", style.gutter("="), warning.help);
+    let lint = warning.lint;
+    let note = if set {
+        format!("`{lint} = \"{setting}\"` is set in `[package.metadata.rustim.lints]`")
+    } else {
+        format!("on by default; `{lint} = \"allow\"` in `[package.metadata.rustim.lints]` turns it off")
+    };
+    eprintln!("   {} note: {note}", style.gutter("="));
     eprintln!();
 }
 

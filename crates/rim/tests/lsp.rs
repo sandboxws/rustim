@@ -217,6 +217,12 @@ impl Editor {
         }
     }
 
+    /// Forget the diagnostics on `uri` seen so far, so that the next wait
+    /// finds what was published after them.
+    fn forget(&mut self, uri: &str) {
+        self.seen.retain(|m| !(m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == uri));
+    }
+
     fn open(&mut self, path: &Path) -> (String, String) {
         let (uri, text) = (uri(path), fs::read_to_string(path).unwrap());
         let document = json!({ "uri": uri, "languageId": "rustim", "version": 1, "text": text });
@@ -302,6 +308,32 @@ fn errors_formatting_and_the_outline() {
     editor.replace(&main_uri, &text);
     let edits = editor.request("textDocument/formatting", json!({ "textDocument": { "uri": main_uri }, "options": {} }));
     assert_eq!(edits, json!([]), "formatted text needs no edits");
+
+    // Rustim's own lint warns while typing about a long body with no blank
+    // line, at the level the package sets.
+    let dense: String = (0..21).map(|i| format!("  let x{i} = {i}\n")).collect();
+    let long = format!("{text}\nfn dense()\n{dense}");
+    editor.forget(&main_uri);
+    editor.replace(&main_uri, &long);
+    let found = editor.diagnostics(&main_uri, |d| !d.is_empty());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["source"], "rim");
+    assert_eq!(found[0]["code"], "dense_body");
+    assert_eq!(found[0]["severity"], 2);
+    assert!(found[0]["message"].as_str().unwrap().starts_with("this function runs 21 lines without a blank line\nhelp: "));
+    assert_eq!(found[0]["range"]["start"], at(&long, "fn dense", 0, 0));
+    assert_eq!(found[0]["range"]["end"], at(&long, "fn dense", 0, "fn dense".len()));
+    let manifest = dir.join("crates/app/Cargo.toml");
+    let manifest_text = fs::read_to_string(&manifest).unwrap();
+    for (level, severity) in [("deny", Some(1)), ("allow", None)] {
+        editor.forget(&main_uri);
+        fs::write(&manifest, format!("{manifest_text}\n[package.metadata.rustim.lints]\ndense_body = \"{level}\"\n")).unwrap();
+        editor.replace(&main_uri, &format!("{long}\n"));
+        let found = editor.diagnostics(&main_uri, |_| true);
+        assert_eq!(found.first().map(|d| d["severity"].as_u64().unwrap()), severity, "{level}: {found:?}");
+    }
+    fs::write(&manifest, &manifest_text).unwrap();
+    editor.replace(&main_uri, &text);
 
     // The outline of a file with types, methods and tests.
     let (lib_uri, lib_text) = editor.open(&lib);

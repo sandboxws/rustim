@@ -857,6 +857,19 @@ pub fn first_change(src: &str) -> Option<(usize, Option<&'static str>)> {
     Some((at + 1, changes.iter().find(|c| c.line == at && c.added == added).map(|c| c.rule.describe())))
 }
 
+/// The bodies of the functions and tests of a file, for the lints, with
+/// spans in the file as it is: after its byte order mark, and with its
+/// `\r\n` line endings.
+pub(crate) fn bodies(src: &str) -> Vec<blank::Body> {
+    let mark = if src.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
+    let text = &src[mark..];
+    let mut found = blank::bodies(&text.replace("\r\n", "\n"));
+    for body in &mut found {
+        body.span = Span::new(mark + with_carriage_returns(text, body.span.start), mark + with_carriage_returns(text, body.span.end));
+    }
+    found
+}
+
 fn format_lf(src: &str) -> Result<String, Diag> {
     format_noted(src).map(|(text, _)| text)
 }

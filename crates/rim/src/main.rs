@@ -9,6 +9,8 @@ mod relay;
 mod report;
 mod runnables;
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -380,14 +382,21 @@ fn dispatch(cmd: Cmd) -> Result<i32, String> {
         Cmd::Clippy { mut scope, mut cargo, mut args } => {
             take_path(&mut cargo, &mut scope.path);
             take_runner_args(&mut cargo, &mut args);
-            let mut extra = scope.cargo_args();
-            extra.extend(cargo);
+            let mut cargo_args = vec!["clippy".to_string()];
+            cargo_args.extend(scope.cargo_args());
+            cargo_args.extend(cargo);
             if !args.is_empty() {
-                extra.push("--".into());
-                extra.extend(args);
+                cargo_args.push("--".into());
+                cargo_args.extend(args);
             }
-            let (_, ok) = build(&scope.path, "clippy", false, &extra)?;
-            Ok(if ok.is_some() { 0 } else { 1 })
+            let Some(project) = generate(&scope.path)? else {
+                return Err("could not compile the project".into());
+            };
+            // Rustim's own lints first, then Clippy's.
+            let denied = lint(&project, &scope)?;
+            let ok = run_cargo(&project, &cargo_args)?.is_some();
+            project::sync_lock(&project);
+            Ok(if ok && !denied { 0 } else { 1 })
         }
         Cmd::Doc { open, no_deps, scope } => {
             let mut extra = scope.cargo_args();
@@ -592,6 +601,39 @@ fn build(
     let result = run_cargo(&project, &args)?;
     project::sync_lock(&project);
     Ok((project, result))
+}
+
+/// Report what Rustim's own lints find in the files of the packages that
+/// `rim clippy` checks: the one it was started in or `-p` names, or every
+/// member. Whether a package denies a lint that was found.
+fn lint(project: &Project, scope: &Scope) -> Result<bool, String> {
+    let package = scope.package.as_ref().or(project.package.as_ref()).filter(|_| !scope.workspace);
+    // The levels each package sets, read once, and also where nothing is
+    // found: a mistake in them is reported all the same.
+    let mut levels_of = HashMap::new();
+    let mut denied = false;
+    for file in &project.files {
+        let checked = match package {
+            Some(name) => file.package.as_ref() == Some(name),
+            None => !project::is_external(&file.package_dir),
+        };
+        if !checked {
+            continue;
+        }
+        let levels = match levels_of.entry(file.package_dir.clone()) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => new.insert(project::lint_levels(&file.rim_path)?),
+        };
+        for warning in &rustim::lint::check(&file.source) {
+            let set = levels.get(warning.lint).copied();
+            let level = set.unwrap_or(project::Level::Warn);
+            if level != project::Level::Allow {
+                denied |= level == project::Level::Deny;
+                report::lint(&file.display_path, &file.source, warning, level, set.is_some());
+            }
+        }
+    }
+    Ok(denied)
 }
 
 /// `rim cargo ...`: any cargo command, run on the generated project.

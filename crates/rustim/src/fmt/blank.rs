@@ -28,6 +28,7 @@ use std::collections::HashMap;
 
 use super::{Formatter, mismatch};
 use crate::lexer::{Lexed, Tok, Token, lex_full};
+use crate::span::Span;
 
 /// A rule about blank lines, named when `rim fmt --check` meets a file that
 /// breaks it.
@@ -94,8 +95,9 @@ enum Kind {
 struct Unit {
     /// Its first line: that of its docs and annotations, if it has any.
     lead: usize,
-    /// The line its code starts on.
+    /// The line its code starts on, and the token it starts with.
     head: usize,
+    code: usize,
     level: usize,
     block: usize,
     kind: Kind,
@@ -339,7 +341,7 @@ fn units(f: &Formatter, lexed: &Lexed, n: usize) -> (Vec<Unit>, Vec<usize>) {
             Some((at, b)) if b == block => at,
             _ => line,
         };
-        let word = item_word(toks, code);
+        let word = item_word(toks, code).map(|(word, _)| word);
         let holds_fields = matches!(word, Some("struct" | "enum" | "union"));
         let holds_items = holds_fields || matches!(word, Some("mod" | "impl" | "trait" | "extern"));
         let among_items = owner[block].map_or(block == 0, |o| units[o].holds_items);
@@ -353,7 +355,7 @@ fn units(f: &Formatter, lexed: &Lexed, n: usize) -> (Vec<Unit>, Vec<usize>) {
             None => Kind::Stmt,
         };
         last_in[block] = Some(units.len());
-        units.push(Unit { lead, head: line, level: info.level, block, kind, holds_fields, holds_items });
+        units.push(Unit { lead, head: line, code, level: info.level, block, kind, holds_fields, holds_items });
     }
     (units, elses)
 }
@@ -372,15 +374,16 @@ fn macro_call(toks: &[Token], mut i: usize) -> bool {
 }
 
 /// The item a line of code starts, by its keyword: `fn`, `struct`, `use`,
-/// `test`, `rust` for a `rust` block, and so on. `None` for a statement.
-fn item_word(toks: &[Token], mut i: usize) -> Option<&str> {
+/// `test`, `rust` for a `rust` block, and so on, with the keyword's token.
+/// `None` for a statement.
+fn item_word(toks: &[Token], mut i: usize) -> Option<(&str, usize)> {
     let tok = |i: usize| toks.get(i).map(|t| &t.tok);
     let word = |i: usize| match tok(i) {
         Some(Tok::Ident(s)) => Some(s.as_str()),
         _ => None,
     };
     if matches!(tok(i), Some(Tok::RawRust(_))) {
-        return Some("rust");
+        return Some(("rust", i));
     }
     // `pub`, `pub(crate)`, `pub(in path)`: a field after it is no item.
     if word(i) == Some("pub") {
@@ -398,13 +401,89 @@ fn item_word(toks: &[Token], mut i: usize) -> Option<&str> {
             Some("fn" | "async" | "unsafe" | "const" | "extern" | "impl" | "trait") => i += 1,
             // `const NAME: T = ...` is an item; `const`, `unsafe` and
             // `async` with a block are statements.
-            _ => return (w == "const" && matches!(tok(i + 1), Some(Tok::Ident(_)))).then_some("const"),
+            _ => return (w == "const" && matches!(tok(i + 1), Some(Tok::Ident(_)))).then_some(("const", i)),
         }
     }
-    match word(i)? {
-        w @ ("fn" | "struct" | "enum" | "trait" | "impl" | "use" | "mod" | "type" | "static" | "extern") => Some(w),
-        "union" if matches!(tok(i + 1), Some(Tok::Ident(_))) => Some("union"),
-        "test" if matches!(tok(i + 1), Some(Tok::Str { .. })) => Some("test"),
-        _ => None,
+    let word = match word(i)? {
+        w @ ("fn" | "struct" | "enum" | "trait" | "impl" | "use" | "mod" | "type" | "static" | "extern") => w,
+        "union" if matches!(tok(i + 1), Some(Tok::Ident(_))) => "union",
+        "test" if matches!(tok(i + 1), Some(Tok::Str { .. })) => "test",
+        _ => return None,
+    };
+    Some((word, i))
+}
+
+/// The body of a function or test, as the lint about long bodies sees it.
+pub(crate) struct Body {
+    /// `fn name` or `test "what it checks"`.
+    pub span: Span,
+    pub test: bool,
+    /// How many lines it runs, and whether one of them is blank.
+    pub lines: usize,
+    pub blank: bool,
+}
+
+/// The bodies of the functions and tests of a text with `\n` line endings,
+/// nested ones too. `fn f() = x`, and a function with no body, have none.
+pub(crate) fn bodies(text: &str) -> Vec<Body> {
+    let Ok(lexed) = lex_full(text) else { return Vec::new() };
+    let lines: Vec<&str> = text.lines().collect();
+    let f = Formatter::new(text, &lexed);
+    let toks = &lexed.toks;
+    let last_line_of = |t: &Token| f.line_of(t.span.end.max(t.span.start + 1) - 1);
+    let mut found = Vec::new();
+    for unit in units(&f, &lexed, lines.len()).0 {
+        let Some((word @ ("fn" | "test"), kw)) = item_word(toks, unit.code) else { continue };
+        // The header ends at the first line break outside brackets, and a
+        // block opens there; `fn f() = x` has an `=` before it.
+        let mut depth = 0usize;
+        let mut open = None;
+        for (k, t) in toks.iter().enumerate().skip(kw) {
+            match t.tok {
+                Tok::Punct("(" | "[" | "{") => depth += 1,
+                Tok::Punct(")" | "]" | "}") => depth = depth.saturating_sub(1),
+                Tok::Punct("=") | Tok::Eof if depth == 0 => break,
+                Tok::Newline if depth == 0 => {
+                    open = matches!(toks.get(k + 1).map(|t| &t.tok), Some(Tok::Indent)).then_some(k + 1);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let Some(open) = open else { continue };
+        // The body ends on the last line of its last token. A `rust`
+        // block's token is its keyword, and its lines are raw.
+        let mut level = 0usize;
+        let mut last = None;
+        for t in &toks[open..] {
+            match t.tok {
+                Tok::Indent => level += 1,
+                Tok::Dedent => {
+                    level -= 1;
+                    if level == 0 {
+                        break;
+                    }
+                }
+                Tok::Newline | Tok::Eof => {}
+                Tok::RawRust(_) => {
+                    let at = f.line_of(t.span.start);
+                    let raw = lexed.raw_blocks.iter().find(|&&(start, end)| end > start && f.line_of(start) == at + 1);
+                    last = Some(raw.map_or(at, |&(_, end)| f.line_of(end - 1)));
+                }
+                _ => last = Some(last_line_of(t)),
+            }
+        }
+        // `open - 1` is the line break that ends the header.
+        let first = last_line_of(&toks[open - 2]) + 1;
+        let Some(last) = last.filter(|&last| last >= first) else { continue };
+        // What to point at: the keyword and the name after it.
+        let name = toks.get(kw + 1).filter(|t| !matches!(t.tok, Tok::Newline | Tok::Indent | Tok::Dedent | Tok::Eof));
+        found.push(Body {
+            span: Span::new(toks[kw].span.start, name.map_or(toks[kw].span.end, |t| t.span.end)),
+            test: word == "test",
+            lines: last + 1 - first,
+            blank: (first..=last).any(|l| lines.get(l).is_some_and(|line| line.trim().is_empty())),
+        });
     }
+    found
 }

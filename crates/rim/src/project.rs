@@ -6,7 +6,7 @@
 //! file, and running cargo there. The shadow copy mirrors the layout of the
 //! project, so paths between the packages of a workspace stay as written.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -509,6 +509,61 @@ fn check_edition(dir: &Path, doc: &DocumentMut) -> Result<(), Failure> {
         )),
         None => Ok(()),
     }
+}
+
+/// How much one of Rustim's own lints matters to a package.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Allow,
+    Warn,
+    Deny,
+}
+
+/// The levels that the package `file` is in sets for Rustim's lints, by
+/// name, in its manifest:
+///
+/// ```toml
+/// [package.metadata.rustim.lints]
+/// dense_body = "allow"
+/// ```
+///
+/// A lint it does not name warns.
+pub fn lint_levels(file: &Path) -> Result<HashMap<String, Level>, Failure> {
+    let file = canonical(file).unwrap_or_else(|_| file.to_path_buf());
+    let Some(dir) = file.ancestors().skip(1).find(|dir| dir.join("Cargo.toml").is_file()) else {
+        return Ok(HashMap::new());
+    };
+    let doc = load(dir)?;
+    let manifest = dir.join("Cargo.toml");
+    let manifest = manifest.display();
+    let Some(lints) = doc.get("package").and_then(|p| p.get("metadata")).and_then(|m| m.get("rustim")).and_then(|r| r.get("lints"))
+    else {
+        return Ok(HashMap::new());
+    };
+    let Some(lints) = lints.as_table_like() else {
+        return Err(format!("{manifest}: `[package.metadata.rustim.lints]` is a table of lints and their levels"));
+    };
+    let mut levels = HashMap::new();
+    for (name, value) in lints.iter() {
+        if !rustim::lint::LINTS.contains(&name) {
+            let known: Vec<String> = rustim::lint::LINTS.iter().map(|lint| format!("`{lint}`")).collect();
+            return Err(format!("{manifest}: Rustim has no lint `{name}`; it has {}", known.join(", ")));
+        }
+        let level = match value.as_str() {
+            Some("allow") => Level::Allow,
+            Some("warn") => Level::Warn,
+            Some("deny") => Level::Deny,
+            _ => return Err(format!("{manifest}: the level of `{name}` is \"allow\", \"warn\" or \"deny\"")),
+        };
+        levels.insert(name.to_string(), level);
+    }
+    Ok(levels)
+}
+
+/// Whether a package of the shadow copy, at `dir` in it, is one used through
+/// a `path` dependency from outside the project.
+pub fn is_external(dir: &Path) -> bool {
+    dir.starts_with(EXTERNAL_DIR)
 }
 
 /// Call `f` on every `path = "..."` of a dependency in a manifest.
