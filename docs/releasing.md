@@ -27,7 +27,9 @@ marketplace link to it.
    `editors/tree-sitter-rustim/tree-sitter.json`; the tag in the `url` of
    `packaging/homebrew/rustim.rb`; the `rustim-X.Y.Z` in `README.md` and
    `editors/vscode/README.md`. Write the release notes as the first section
-   of `CHANGELOG.md`, and add a section to `editors/vscode/CHANGELOG.md`.
+   of `CHANGELOG.md`, and add a section to `editors/vscode/CHANGELOG.md`:
+   in each, the `Unreleased` section, if there is one, named for the
+   version.
    `cargo test -p rustim-cli --test release` checks that all of these
    agree, and that each package has the `LICENSE`. Commit.
 2. **Check.**

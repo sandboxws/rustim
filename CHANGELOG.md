@@ -3,6 +3,22 @@
 Each section is the notes of a release on GitHub. The editor extensions
 keep their own lists: `editors/vscode/CHANGELOG.md`.
 
+## Unreleased
+
+### The `rim` tool
+
+- `rim fmt` puts a blank line where a block of several lines ends, where
+  Rust has a `}`, and around an item of several lines or one with docs or
+  annotations. It takes out a blank line at the start of a block, before
+  `else`, and between docs or annotations and what they are on. A file
+  formatted by 1.0 can fail `rim fmt --check` until it is formatted again,
+  which changes no program. `--check` names the first line it would
+  change, and the rule.
+- Rustim's own lints, which `rim clippy` runs before Clippy's and `rim lsp`
+  reports as you type. The first, `dense_body`, warns of a function or test
+  that runs over 20 lines without a blank line. A package sets a lint's
+  level in `[package.metadata.rustim.lints]`: `dense_body = "allow"`.
+
 ## 1.0.0
 
 The first release. Edition 1 of the language is stable: `docs/spec.md` is

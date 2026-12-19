@@ -53,9 +53,10 @@ fn every_file_names_the_version_of_the_workspace() {
             wrong.push(format!("{path} lacks {text:?}"));
         }
     }
-    // The notes of the release are the first section of the changelog.
+    // The notes of the release are the first section of the changelog,
+    // after the notes of what is not released yet.
     let changelog = read("CHANGELOG.md");
-    let first = changelog.lines().find(|l| l.starts_with("## ")).unwrap_or("");
+    let first = changelog.lines().filter(|l| l.starts_with("## ")).find(|l| *l != "## Unreleased").unwrap_or("");
     if first != format!("## {v}") {
         wrong.push(format!("CHANGELOG.md starts with {first:?}, not \"## {v}\""));
     }

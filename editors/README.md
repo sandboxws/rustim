@@ -13,6 +13,7 @@ Two parts, which an editor can use together or alone:
 | Feature | Needs |
 |---|---|
 | syntax errors as you type | nothing |
+| Rustim's own lints as you type, at the levels of `[package.metadata.rustim.lints]` | nothing |
 | rustc's errors and warnings, on open and on save | cargo |
 | formatting (the same as `rim fmt`) | nothing |
 | outline of the file | nothing |

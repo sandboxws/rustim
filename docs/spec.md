@@ -133,6 +133,7 @@ Rustim writes both paths and member access with `.`:
 
 ```
 use std.collections.HashMap
+
 let m = HashMap.new()
 let n = m.len()
 let pi = std.f64.consts.PI.sqrt()
@@ -238,6 +239,7 @@ A lifetime is a lowercase name in a parameter list. There is no apostrophe.
 
 ```
 fn longest[a](x: &a str, y: &a str) -> &a str
+
 struct Parser[a, T: a]
   input: &a str
   extra: T
@@ -329,6 +331,7 @@ pub struct Config
 
 @derive(Debug, Clone, Copy)
 struct Meters(f64)
+
 struct Marker
 
 @derive(Debug)
@@ -405,9 +408,11 @@ struct Vec2
 
   fn +(own self, other: Vec2) -> Vec2 = Vec2 { x: self.x + other.x, y: self.y + other.y }
   fn -(own self) -> Vec2 = Vec2 { x: -self.x, y: -self.y }
+
   fn +=(mut self, other: Vec2)
     self.x += other.x
     self.y += other.y
+
   fn [](self, i: usize) -> &f64 = if i == 0 then &self.x else &self.y
   fn ==(self, other: &Vec2) -> bool = self.x == other.x and self.y == other.y
 ```
@@ -918,6 +923,7 @@ fn word_bits() -> u32
   @cfg(target_pointer_width = "64")
   do
     64
+
   @cfg(not(target_pointer_width = "64"))
   do
     32
@@ -1123,7 +1129,7 @@ declared in `Cargo.toml` exactly as in Rust, and every crate works.
 | `rim check [cargo options]` | report errors without producing a binary |
 | `rim test [testname] [-- args]` | run `test` blocks and any other Rust tests, as `cargo test` does: a test name runs only the tests whose name contains it, cargo's options such as `--release` or `--lib` go before `--`, and the test runner's after it. In place of a name, `file.rim` runs the tests written in a file, and `file.rim:LINE` the one written over that line, in the file's package |
 | `rim bench [-- args]` | run the benchmarks |
-| `rim clippy [cargo options] [-- args]` | lint with Clippy: `rim clippy --all-targets -- -D warnings` |
+| `rim clippy [cargo options] [-- args]` | lint, with Rustim's own lints and then Clippy: `rim clippy --all-targets -- -D warnings` |
 | `rim doc [--open] [--no-deps]` | build the documentation |
 | `rim cargo <command> [args]` | run any other cargo command on the project |
 | `rim publish [args]` | publish the package as plain Rust |
@@ -1343,12 +1349,14 @@ loops, and no pipes, comprehensions or trailing closures are introduced.
 ### Formatting
 
 `rim fmt` rewrites files in place; `rim fmt --check` changes nothing and fails
-if a file is not formatted. The formatter:
+if a file is not formatted, naming the first line it would change. The
+formatter:
 
 - indents with two spaces per level;
 - normalizes spacing inside a line (`a+b` becomes `a + b`, `f( x )` becomes
   `f(x)`);
 - removes trailing whitespace and collapses runs of blank lines;
+- puts in and takes out blank lines by the rules below;
 - keeps your line breaks, and the alignment of a multi-line `where` clause;
 - breaks a line that is wider than 100 columns:
   - a method chain before each call's dot, a pipeline before each `|>`, and
@@ -1362,18 +1370,69 @@ if a file is not formatted. The formatter:
 A line with a comment at its end, and a line whose only long part is a
 string, are left as they are.
 
-It never touches the inside of string literals, `rust` blocks, raw macro
-bodies or attribute arguments. Before writing a file it checks that the
+Rust closes a block with a `}` on a line of its own, and Rustim does not, so
+a blank line shows where a block of several lines ends. The rules follow
+those of the languages Rustim draws on: Rust's style guide and rustfmt,
+PEP 8, RuboCop, ktlint and the Elixir style guide.
+
+1. A blank line goes around an item of several lines, and around one with
+   docs or annotations. Items of one line (`use`, `const`, `fn f() = x`)
+   may stay together. A blank line goes after the last `use`, and between
+   a type's fields and what follows them. Fields and variants stay as they
+   are written.
+2. A blank line goes after a statement or match arm of several lines that
+   another one follows in its block.
+3. No blank line goes between docs or annotations and what they are on.
+4. No blank line goes at the start of a block, or before `else`.
+
+A comment directly above a line goes with it: a blank line that the line
+needs goes above the comment. Any other blank line you write stays, one at
+most. Here the loop ends at the blank line:
+
+```
+fn total(xs: &[i32]) -> i32
+  let mut sum = 0
+  for x in xs
+    sum += x
+
+  sum
+```
+
+Without it, `rim fmt --check` says `would reformat src/lib.rim:5: a blank
+line goes after a statement of several lines`.
+
+The formatter never touches the inside of string literals, `rust` blocks,
+raw macro bodies or attribute arguments. Before writing a file it checks that the
 result has exactly the same tokens and comments as the original, and that
 a line it wrapped leaves the file translating to the same Rust, so
 formatting cannot change what a program means.
 
+### Lints
+
+`rim clippy` runs Rustim's own lints before Clippy's, and `rim lsp` reports
+them as you type. There is one:
+
+- `dense_body`: a function or test whose body runs more than 20 lines with
+  no blank line in it. PEP 8 asks for blank lines "to indicate logical
+  sections", and a body that long has more than one. It has no automatic
+  fix: where the steps of a body begin is the author's to say.
+
+A lint warns unless its package says otherwise, in its manifest:
+
+```toml
+[package.metadata.rustim.lints]
+dense_body = "allow"
+```
+
+The levels are `"allow"`, `"warn"` and `"deny"`, which makes `rim clippy`
+fail.
+
 ### Editor support
 
 `rim lsp` is a language server for any editor that speaks the Language Server
-Protocol. It reports syntax errors as you type and rustc's errors and
-warnings when a file is opened or saved, formats, and gives the outline of a
-file.
+Protocol. It reports syntax errors and Rustim's own lints as you type and
+rustc's errors and warnings when a file is opened or saved, formats, and
+gives the outline of a file.
 
 Hover, go to definition, find references and completion need type
 information, which Rustim leaves to Rust. For those the server runs

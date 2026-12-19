@@ -216,4 +216,6 @@ A panic names the line of the `.rim` file, in `rim run` and in `rim test`.
 outline, and through rust-analyzer hover, go to definition, references,
 completion, rename and type hints, all in Rustim spelling.
 [editors/README.md](../editors/README.md) has the setup for VS Code, Neovim,
-Helix and Zed. `rim fmt` formats, and never changes a token.
+Helix and Zed. `rim fmt` formats, and never changes a token. It puts a blank
+line where a block of several lines ends, where Rust has a `}`, and
+`rim clippy` warns of a function that runs over 20 lines without one.

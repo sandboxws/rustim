@@ -185,11 +185,11 @@ mistake and its correction.
 | `rim run`, `rim build`, `rim check` | as in cargo |
 | `rim run <file.rim>` | run a single-file program |
 | `rim test [name]`, `rim bench` | run `test` blocks (those whose name contains `name`; `file.rim:12`, the one written there), and benchmarks |
-| `rim clippy`, `rim doc` | lint, and build the documentation |
+| `rim clippy`, `rim doc` | lint (Rustim's own lints, then Clippy's), and build the documentation |
 | `rim cargo <command>` | any other cargo command: `rim cargo add serde` |
 | `rim publish` | publish the package as plain Rust |
 | `rim lsp` | the language server for editors |
-| `rim fmt` | format `.rim` files |
+| `rim fmt` | format `.rim` files, with a blank line where a block of several lines ends |
 | `rim emit <file>` | print the Rust generated for one file |
 | `rim explain <code>` | say more about an error: `rim explain RIM0007` |
 | `rim eject <dir>` | write the project out as a plain Rust crate |
@@ -208,10 +208,11 @@ mistake and its correction.
 
 ## Editor support
 
-`rim lsp` is a language server: syntax errors as you type, rustc's errors
-on save, formatting, the outline, and (through rust-analyzer, on the
-generated Rust) hover, go to definition, find references, completion,
-rename, signature help, type hints and the "import this name" fix.
+`rim lsp` is a language server: syntax errors and Rustim's own lints as you
+type, rustc's errors on save, formatting, the outline, and (through
+rust-analyzer, on the generated Rust) hover, go to definition, find
+references, completion, rename, signature help, type hints and the "import
+this name" fix.
 
 - **VS Code:** `editors/vscode` is the extension, with syntax highlighting
   and the client for the server. From a checkout:

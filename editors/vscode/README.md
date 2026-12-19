@@ -4,11 +4,11 @@ For Rustim (`.rim`) files:
 
 - syntax highlighting, comment toggling, bracket matching and indentation
   rules. Raw `rust` blocks and raw macro bodies are highlighted as Rust;
-- through the language server (`rim lsp`): syntax errors as you type, rustc's
-  errors and warnings on save, formatting, the outline, and with
-  rust-analyzer installed, hover, go to definition, find references,
-  completion, rename, signature help, type and parameter hints, and a quick
-  fix that imports a name;
+- through the language server (`rim lsp`): syntax errors and Rustim's own
+  lints as you type, rustc's errors and warnings on save, formatting, the
+  outline, and with rust-analyzer installed, hover, go to definition, find
+  references, completion, rename, signature help, type and parameter hints,
+  and a quick fix that imports a name;
 - a code lens over each test, each `fn main` and each single-file program
   that runs it in a terminal.
 
