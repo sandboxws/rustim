@@ -43,6 +43,7 @@ fn paths(x: Never, bytes: &[u8], t: libc.timeval) -> usize
   let sum = add(1, @cfg(unix) 2)
   const
     assert(usize.BITS >= 32, "usize too small")
+
   unsafe extern "C" fn hook(code: i32) = ()
   @allow(unreachable_code)
   match x {}
@@ -52,6 +53,7 @@ fn word_bits() -> u32
   @cfg(target_pointer_width = "64")
   do
     64
+
   @cfg(not(target_pointer_width = "64"))
   do
     32
@@ -65,6 +67,7 @@ fn message() -> &static str
     second
       third
     fourth";
+
   text
 
 // A last `()` closes a block: the macro before it is a statement.
@@ -74,14 +77,18 @@ fn port(text: &str) -> u16 ! Error
     Err(e) ->
       bail!("bad port: {e}")
       ()
+
   let done = () =>
     select! { port }
     ()
+
   // So is a block: its value is not the closure's.
   let close = (fd: i32) =>
     unsafe
       libc.close(fd)
+
     ()
+
   Ok(port)
 
 // A function declared in a body, or in an `extern` block, is called where

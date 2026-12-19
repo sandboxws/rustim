@@ -116,6 +116,7 @@ trait Tally[T: Hash + Eq] for Vec[T]
     let mut counts = HashMap.new()
     for item in self
       *counts.entry(item).or_insert(0) += 1
+
     counts
 
 unsafe trait Longest[a, const N: usize = 4]: Sized for &a [&a str; N] where Self: Copy
@@ -129,13 +130,17 @@ struct Vec2
 
   /// Adds two vectors.
   fn +(own self, other: Vec2) -> Vec2 = Vec2.new(self.x + other.x, self.y + other.y)
+
   fn +(self, other: &Vec2) -> Vec2 = Vec2.new(self.x + other.x, self.y + other.y)
   fn -(own self) -> Self = Self.new(-self.x, -self.y)
+
   fn *[S: Into[f64]](own self, k: S) -> Vec2 where S: Copy
     let k = k.into()
     Vec2.new(self.x * k, self.y * k)
+
   fn +=(mut self, other: Vec2)
     self.x += other.x
+
   fn [](self, i: usize) -> &f64 = if i == 0 then &self.x else &self.y
   fn [](mut self, i: usize) -> &mut f64 = if i == 0 then &mut self.x else &mut self.y
   fn ==(self, other: &Vec2) -> bool = self.x == other.x and self.y == other.y
@@ -145,6 +150,7 @@ struct Flags(u8)
 impl Flags
   fn |(own self, other: Flags) -> Flags = Flags(self.0 | other.0)
   fn not(own self) -> Flags = Flags(not self.0)
+
   fn <<=(mut self, n: u32)
     self.0 <<= n
 
@@ -170,6 +176,7 @@ pub struct Cursor[a]
 
   // A receiver whose lifetime has a name.
   fn rest(&a self) -> &a str = self.text
+
   fn advance(&a mut self) -> &a str
     self.text = &self.text[1..]
     self.text
@@ -241,18 +248,25 @@ fn pick_test() -> u8 = 2
 
 test "match"
   assert(true)
+
 test "Move"
   assert(true)
+
 test "x²"
   assert(true)
+
 test "٣ items"
   assert(true)
+
 test r"raw name"
   assert(true)
+
 test r#"a "quoted" one"#
   assert(true)
+
 test "pick"
   assert_eq(pick_test(), 2)
+
 test "pick_test"
   assert_eq(pick(), 1)
 
@@ -263,6 +277,7 @@ pub trait Grow for u32
     by += 0
     self += by
     self
+
   fn shift(mut self, (a, b): (u32, u32)) = *self += a + b
   fn add_ref(self, ref other: u32) -> u32 = self + other
 
@@ -279,8 +294,10 @@ pub trait Hollers for str
   @must_use
   @inline
   fn shout(self) -> String = self.to_uppercase()
+
   @cfg(windows)
   fn crlf(self) -> String = format("{self}\r\n")
+
   @deprecated(note = "use shout")
   fn yell(self) -> String = self.shout()
 
@@ -289,6 +306,7 @@ pub struct Vv(i32)
 impl Vv
   @cfg(windows)
   fn +(own self, o: Vv) -> Vv = Vv(self.0 + o.0)
+
   @inline
   fn -(own self, o: Vv) -> Vv = Vv(self.0 - o.0)
 

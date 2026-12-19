@@ -8,10 +8,14 @@ enum Shape
 fn area(a: bool, b: bool) -> f64
   let Shape.Rect { w, h } = Shape.Rect { w: 1.0, h: 2.0 } else
     return 0.0
+
   let true = a and b else
     return 0.0
+
   let false = a or not b else
     return 1.0
+
   let Some(n) = Some(1) else
     return 2.0
+
   w * h * n as f64

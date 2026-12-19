@@ -67,6 +67,7 @@ struct Matrix[const R: usize, const C: usize]
     for r in 0..R
       for c in 0..C
         out[c][r] = self.cells[r][c]
+
     Matrix { cells: out }
 
 fn largest[T: PartialOrd + Copy](items: &[T]) -> T?
@@ -74,6 +75,7 @@ fn largest[T: PartialOrd + Copy](items: &[T]) -> T?
   for item in items
     if *item > best
       best = *item
+
   Some(best)
 
 fn total_area(shapes: &[Box[dyn Shape]]) -> f64
@@ -88,8 +90,10 @@ fn main()
     Box.new(Circle { radius: 1.0 }),
     Box.new(Rect { w: 2.0, h: 3.0 }),
   )
+
   for s in &shapes
     println("{s.describe()}")
+
   println("total area: {total_area(&shapes):.3}")
 
   let mut stack = Stack[i32].new()

@@ -75,6 +75,7 @@ pub struct Nodes
       self.slots[at] = node
     else
       self.slots.push(node)
+
     at
 
   /// Give back the slot of a node that is in no ring, for `add` to reuse.
@@ -165,6 +166,7 @@ pub struct PriorityLruCache
   pub fn put(mut self, key: i32, value: i32, priority: i32)
     if self.capacity == 0  // 1.
       return
+
     if let Some(&node) = self.items.get(&key)  // 2.
       self.nodes[node].value = value
       if self.nodes[node].priority == priority
@@ -172,10 +174,13 @@ pub struct PriorityLruCache
       else
         self.discard(node)
         self.nodes[node].priority = priority
+
       self.attach(node)
       return
+
     if self.items.len() >= self.capacity  // 3.
       self.evict()
+
     let node = self.nodes.add(key, value, priority)  // 4.
     self.items.insert(key, node)
     self.attach(node)
@@ -187,6 +192,7 @@ pub struct PriorityLruCache
     if not self.buckets.contains_key(&priority)
       self.buckets.insert(priority, Bucket.new(&mut self.nodes, priority))
       self.heap.push(Reverse(priority))
+
     self.buckets[&priority].append(&mut self.nodes, node)
 
   /// Unlink `node`, and remove its bucket if that leaves it empty.
@@ -200,6 +206,7 @@ pub struct PriorityLruCache
     let bucket = &self.buckets[&priority]
     if not bucket.is_empty(&self.nodes)
       return
+
     self.nodes.release(bucket.root)
     self.buckets.remove(&priority)
     if self.heap.len() > 2 * self.buckets.len() + 8
@@ -216,6 +223,7 @@ pub struct PriorityLruCache
       if not self.buckets.contains_key(&lowest)
         self.heap.pop()
         continue
+
       let oldest = self.buckets[&lowest].oldest(&self.nodes)  // 2.
       self.discard(oldest)
       self.items.remove(&self.nodes[oldest].key)
@@ -232,11 +240,13 @@ fn ring(nodes: &Nodes, bucket: &Bucket) -> Vec[i32]
     assert_eq(nodes[nodes[node].next].prev, node)
     forward.push(nodes[node].key)
     node = nodes[node].next
+
   let mut backward = Vec.new()
   let mut node = nodes[bucket.root].prev
   while node != bucket.root
     backward.push(nodes[node].key)
     node = nodes[node].prev
+
   backward.reverse()
   assert_eq(backward, forward)
   forward
@@ -260,6 +270,7 @@ fn assert_consistent(cache: &PriorityLruCache)
     assert(keys.iter().all(key => cache.nodes[cache.items[key]].priority == priority))
     assert(cache.heap.iter().any(.0 == priority))
     seen.extend(keys)
+
   seen.sort()
   assert_eq(seen, sorted_keys(&cache.items))
   assert(cache.items.len() <= cache.capacity)
@@ -284,6 +295,7 @@ test "a bucket appends the newest node, and unlinking takes it out"
   let added = vec(nodes.add(key, key, 0) for key in 0..3)
   for &node in &added
     bucket.append(&mut nodes, node)
+
   assert_eq(ring(&nodes, &bucket), [0, 1, 2])
   assert_eq(bucket.oldest(&nodes), added[0])
 
@@ -406,6 +418,7 @@ test "an update never evicts"
   cache.put(2, 2, 2)
   for value in 0..10
     cache.put(2, value, value % 3)
+
   assert_eq(cache.get(1), Some(1))
   assert_eq(cache.get(2), Some(9))
 
@@ -441,6 +454,7 @@ test "a heap of mostly stale priorities is rebuilt"
   for priority in 1..200
     cache.put(1, priority, priority)
     assert(cache.heap.len() <= 2 * cache.buckets.len() + 9)
+
   assert_eq(cache.get(1), Some(199))
   assert_eq(sorted_keys(&cache.buckets), [199])
   assert_consistent(&cache)
@@ -469,6 +483,7 @@ test "a mix of operations matches a model"
           Some((_, used, value)) ->
             *used = clock
             assert_eq(cache.get(key), Some(*value))
+
           None -> assert_eq(cache.get(key), None)
       else
         let (value, priority) = (rng.between(0, 99), rng.between(-2, 3))
@@ -477,6 +492,7 @@ test "a mix of operations matches a model"
           if not entries.contains_key(&key) and entries.len() >= capacity
             let lowest = *entries.keys().min_by_key(k => entries[*k]).unwrap()
             entries.remove(&lowest)
+
           entries.insert(key, (priority, clock, value))
 
       assert_consistent(&cache)

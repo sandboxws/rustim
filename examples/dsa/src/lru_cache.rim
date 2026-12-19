@@ -86,6 +86,7 @@ impl[K: Hash + Eq + Clone, V: Clone, C: Fn() -> f64] LruCache[K, V, C]
   pub fn with_timer(capacity: usize, ttl: f64?, timer: C) -> Self ! &static str
     if ttl.is_some_and(ttl => not ttl.is_finite() or ttl < 0.0)
       return Err("ttl must be finite and non-negative")
+
     Ok(LruCache { capacity, ttl, timer, state: Mutex.new(State.new()) })
 
   /// A copy of the value of `key`, or `None` if it is not here or has
@@ -110,11 +111,13 @@ impl[K: Hash + Eq + Clone, V: Clone, C: Fn() -> f64] LruCache[K, V, C]
     let now = self.expire(&mut state)  // 1.
     if self.capacity == 0 or self.ttl == Some(0.0)
       return
+
     state.items.insert(key.clone(), value)  // 2.
     state.items.move_to_end(&key)
     if let (Some(now), Some(ttl)) = (now, self.ttl)  // 3.
       state.expires_at.insert(key.clone(), now + ttl)
       state.expires_at.move_to_end(&key)
+
     if state.items.len() > self.capacity  // 4.
       if let Some((oldest, _)) = state.items.pop_first()
         state.expires_at.remove(&oldest)
@@ -137,8 +140,10 @@ impl[K: Hash + Eq + Clone, V: Clone, C: Fn() -> f64] LruCache[K, V, C]
     while let Some((_, &deadline)) = state.expires_at.first()
       if deadline > now
         break
+
       if let Some((key, _)) = state.expires_at.pop_first()
         state.items.remove(&key)
+
     Some(now)
 
   fn lock(self) -> MutexGuard[_, State[K, V]] = self.state.lock().unwrap()
@@ -267,6 +272,7 @@ test "a stored None or zero is a hit, and is made the most recently used"
 
 test "any hashable key and any value, and instances are independent"
   use std.collections.HashMap
+
   let first = LruCache.new(1)
   let second = LruCache.new(1)
   let key = ("task", 1)
@@ -282,6 +288,7 @@ test "any hashable key and any value, and instances are independent"
 
 test "a mix of operations matches a model"
   use std.collections.HashMap
+
   for capacity in [0, 1, 3, 7]
     let cache = LruCache.new(capacity)
     let mut values: HashMap[usize, i32?] = HashMap.new()
@@ -438,6 +445,7 @@ test "caches expire on their own clocks"
 
 test "with a ttl, a mix of operations matches a model"
   use std.collections.HashMap
+
   for capacity in [0, 1, 3]
     for ttl in [0.0, 0.5, 3.0]
       let clock = FakeClock.default()

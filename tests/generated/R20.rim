@@ -20,6 +20,7 @@ fn total(mut v: Vec[i32]) -> i32
   let mut sum = 0
   while let Some(n) = &mut v |> Vec.pop
     sum += n
+
   sum
 
 fn evens(v: Vec[i32]) -> Vec[i32] = (x for x in v |> twice if &x |> even).collect()

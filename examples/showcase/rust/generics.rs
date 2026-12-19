@@ -37,6 +37,7 @@ where
     for item in items {
         groups.entry(key(&item)).or_insert_with(Vec::new).push(item);
     }
+
     groups
 }
 

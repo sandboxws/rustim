@@ -6,6 +6,7 @@ fn main() -> () ! ParseFloatError
   let url = "  Hello, Rustim World!  "
     |> slugify
     |> prefix("https://blog.example.com/")
+
   println("{url}")
 
   // Without the pipes: round_to(mean(readings(text)?), 1)
@@ -13,6 +14,7 @@ fn main() -> () ! ParseFloatError
     |> readings?
     |> mean
     |> round_to(1)
+
   println("average: {average} °C")
   Ok(())
 

@@ -7,10 +7,12 @@ fn main() -> Result<(), ParseFloatError> {
         slugify("  Hello, Rustim World!  "),
         "https://blog.example.com/",
     );
+
     println!("{url}");
 
     // Without the pipes: round_to(mean(readings(text)?), 1)
     let average = round_to(mean(readings("21.5 22.0 19.5 23.25")?), 1);
+
     println!("average: {average} °C");
     Ok(())
 }

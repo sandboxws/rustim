@@ -71,7 +71,9 @@ pub fn build_tree(values: &[i32?]) -> Tree
       if let Some(Some(_)) = values.get(next)
         *child = Some(next)
         queue.push_back(next)
+
       next += 1
+
   let mut nodes: Vec[Tree] = values.iter().map(_ => None).collect()
   for at in (0..values.len()).rev()  // 2.
     if let Some(val) = values[at]
@@ -81,7 +83,9 @@ pub fn build_tree(values: &[i32?]) -> Tree
         left: left.and_then(child => nodes[child].take()),
         right: right.and_then(child => nodes[child].take()),
       }
+
       nodes[at] = Some(Box.new(node))
+
   nodes.into_iter().next().flatten()
 
 /// Read a tree as LeetCode prints it, such as `"[1, null, 2, 3]"`.
@@ -94,6 +98,7 @@ pub fn parse_tree(text: &str) -> Tree
     if item == "null" then None else Some(item.parse().expect("a number or null"))
     for item in inner.split(',').map(.trim()) if not item.is_empty()
   )
+
   build_tree(&values)
 
 test "build tree reads level order, with no slots under a missing node"
@@ -121,4 +126,5 @@ test "a chain a million nodes deep is built and dropped without recursion"
   while let Some(current) = node
     depth += 1
     node = current.left.as_deref()
+
   assert_eq(depth, n)

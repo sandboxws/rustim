@@ -16,6 +16,7 @@ fn literals()
     r#"quote " inside"#,
     true
   )
+
   let b = [1, 2, 3]
   let c = [0u8; 16]
   let d = ()
@@ -66,27 +67,36 @@ fn control(xs: &[i32], opt: i32?) -> i32
   let b = match opt
     Some(n) if n > 0 -> n
     Some(_) | None -> 0
+
   let c = loop
     break 7
+
   let mut i = 0
   while i < 3
     i += 1
+
   for x in xs.iter().rev()
     if *x == 0
       continue
+
     i += x
+
   outer: for x in xs
     for y in xs
       if x == y
         continue outer
+
       if x + y > 10
         break outer
+
   if let Some(n) = opt
     return n
   else if a > b
     return a
+
   let Some(n) = opt else
     return c
+
   n + i
 
 fn closures() -> i32
@@ -96,6 +106,7 @@ fn closures() -> i32
   let block = (x: i32) =>
     let y = x * 2
     y + 1
+
   let moved = move () => add(1, 2)
   let ignore = (_: i32) => 0
   let mut total = 0
@@ -110,8 +121,10 @@ fn structs(base: Point) -> Point
   let Line { start: Point { x: sx, .. }, .. } = Line { start: p, end: q }
   if p == (Point { x: 0, y: 0 }) or q == Point { x: sx, y: why }
     return Point.origin()
+
   while q != Point { x: 0, y: 0 }
     break
+
   match q
     Point { x: 0, y } -> Point { x: y, y: 0 }
     Point { mut x, ref y } ->
@@ -126,15 +139,18 @@ fn patterns(v: (i32, &str)?, bytes: &[u8], c: char) -> u8
     Some((-5 | -6, _)) -> 4
     Some(pair @ (_, _)) -> pair.0 as u8
     None -> 0
+
   match bytes
     [] -> 0
     [b'a', rest @ ..] -> rest.len() as u8
     [first, .., last] -> first + last
     [only] -> *only
+
   match c
     'a'..='z' | 'A'..='Z' -> 1
     '0'..='9' -> 2
     _ -> 3
+
   match &v
     &Some((ref n, _)) -> *n as u8
     &None -> 0
@@ -144,20 +160,26 @@ fn blocks(p: *const u8) -> u8
   let b = unsafe
     let q = p.add(1)
     *q
+
   let fut = async move
     a + b
+
   let g = async x => x
   do
     let scoped = a
     drop(scoped)
+
   let c = do
     let t = a + b
     t * 2
+
   let d = search: loop
     for i in 0..c
       if i > 3
         break search i
+
     break 0
+
   a + b
 
 fn pipes(raw: &str, n: i32) -> Config ! Error
@@ -165,8 +187,10 @@ fn pipes(raw: &str, n: i32) -> Config ! Error
   let boxed = n + 1 |> double |> Some |> Box.new
   let seen = items.iter().copied()
     |> HashSet[i32].from_iter
+
   if total |> is_big
     total |> dbg
+
   let lens = words.iter().map(w => w.len() |> double).collect[Vec[_]]()
   let page = (raw |> fetch.await?).len()
   raw |> clean |> Config.load(boxed)?
@@ -185,6 +209,7 @@ fn comprehensions(users: &[User], words: &[&str], k: i32) -> Vec[i32] ! ParseInt
     if w.len() > 2 then &w[..2] else w
     for w in words
   )
+
   let merged = zip((x for x in names), lens)
   Ok(vec(
     w.parse[i32]()?
@@ -205,9 +230,11 @@ fn trailing_closures(app: &mut App, items: &[u8]) -> i32
   app.get("/users/:id") req =>
     let id = req.param("id")?.parse[u64]()?
     db.find(id)
+
   let handle = thread.spawn move () =>
     let report = build()
     send(report)
+
   items.iter().for_each x => println("{x}")
   let sum = fold(0, 1) (a, b) => a + b
   let typed = fold(0, 1) (a: i32, b: i32) -> i32 => a + b

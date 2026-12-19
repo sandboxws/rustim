@@ -12,6 +12,7 @@ mod m1
 
   test "paths"
     use super.Kind as K
+
     assert(super.LIMIT == 1)
     assert(self::LIMIT == 2)
     let k: super.Kind = super.Kind.B
@@ -23,5 +24,6 @@ mod m1
     mod inner
       pub fn mine() -> i32 = super.LIMIT
       pub fn top() -> i32 = super.super.LIMIT
+
     assert(inner.mine() == 2)
     assert(inner.top() == 1)

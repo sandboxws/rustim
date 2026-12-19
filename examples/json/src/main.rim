@@ -17,6 +17,7 @@ fn main() -> () ! serde_json.Error
     {"id": 1, "displayName": "Ada", "tags": ["admin"]},
     {"id": 2, "displayName": "Linus", "email": "linus@example.com"}
   ]"#
+
   let users: Vec[User] = serde_json.from_str(text)?
   for u in &users
     let email = u.email.as_deref().unwrap_or("none")

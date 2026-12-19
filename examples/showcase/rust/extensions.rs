@@ -31,6 +31,7 @@ impl<T: Ord> Tally<T> for [T] {
         for item in self {
             *counts.entry(item).or_default() += 1;
         }
+
         counts
     }
 }

@@ -7,9 +7,11 @@ macro_rules! square /* the rules */
 fn four() -> i32
   rust /* in Rust */  // twice
     let two = 2;
+
   square!(2)
 
 fn checked(n: i32) -> i32
   log.debug! /* noisy */
     "n = {}", n
+
   n

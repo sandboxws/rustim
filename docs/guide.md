@@ -175,6 +175,7 @@ fn checksum(bytes: &[u8]) -> u32
     for b in bytes {
         sum = sum.rotate_left(5) ^ u32::from(*b);
     }
+
   sum
 ```
 

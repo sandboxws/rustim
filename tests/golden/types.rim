@@ -140,6 +140,7 @@ pub fn local_union() -> u32
   union Bits
     i: u32
     f: f32
+
   let union = 2
   let b = Bits { f: 1.0 }
   (unsafe b.i) + union
@@ -162,6 +163,7 @@ pub fn then_in_vec(c: bool) -> Vec[u8] = vec(if c then 1 else 2, 3)
 macro_rules! getter (
   ($name:ident) => { pub fn $name(&self) -> u8 { self.$name } }
 )
+
 macro_rules! seven [
   () => { 7 }
 ]
@@ -171,6 +173,7 @@ pub struct Pair
   b: u8
 
   getter!(a)
+
   rust
     pub fn second(&self) -> u8 { self.b }
 

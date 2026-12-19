@@ -15,11 +15,14 @@ impl<'a> Config<'a> {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
+
             let Some((key, value)) = line.split_once('=') else {
                 return Err(format!("line {}: expected `key = value`", n + 1));
             };
+
             entries.insert(key.trim(), value.trim());
         }
+
         Ok(Config { entries })
     }
 
@@ -38,6 +41,7 @@ impl<'a> fmt::Display for Config<'a> {
         for (key, value) in &self.entries {
             writeln!(f, "{key:>5} = {value}")?;
         }
+
         Ok(())
     }
 }

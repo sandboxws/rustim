@@ -12,12 +12,14 @@ fn holds(n: i32, f: impl Fn(i32) -> bool) -> bool = f(n)
 fn small(n: i32) -> bool
   if matches(apply(n) x => x * 2, 0..=10)
     return true
+
   false
 
 fn evens(xs: &[i32]) -> usize
   let mut k = 0
   while matches(xs.get(k), Some(&v) if holds(v) x => x % 2 == 0)
     k += 1
+
   k
 
 fn doubled(n: i32) -> i32

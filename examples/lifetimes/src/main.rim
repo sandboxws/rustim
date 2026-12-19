@@ -13,6 +13,7 @@ struct Parser[a]
     let rest = self.src[self.pos..].trim_start()
     if rest.is_empty()
       return None
+
     let start = self.src.len() - rest.len()
     let len = rest.find(char.is_whitespace).unwrap_or(rest.len())
     self.pos = start + len
@@ -56,6 +57,7 @@ fn main()
     match parser.next_word()
       Some(w) -> best = longest(best, w)
       None -> break scan
+
   println("longest word: {best} (parser stopped at {position(&parser)})")
 
   let words = Parser.new(GREETING).collect[Vec[_]]()

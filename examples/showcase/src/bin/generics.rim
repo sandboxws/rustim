@@ -23,6 +23,7 @@ fn group_by[T, K](items: Vec[T], key: impl Fn(&T) -> K) -> BTreeMap[K, Vec[T]]
   let mut groups = BTreeMap.new()
   for item in items
     groups.entry(key(&item)).or_insert_with(Vec.new).push(item)
+
   groups
 
 fn largest[T: PartialOrd + Copy](xs: &[T]) -> T?

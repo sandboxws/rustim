@@ -56,6 +56,7 @@ use crate.trees.helpers.TreeNode
 pub fn right_side_view(root: &TreeNode?) -> Vec[i32]
   let Some(root) = root else  // 1.
     return Vec.new()
+
   let mut view = Vec.new()
   let mut queue = VecDeque.from([root])
   while not queue.is_empty()
@@ -64,8 +65,10 @@ pub fn right_side_view(root: &TreeNode?) -> Vec[i32]
       let node = queue.pop_front().unwrap()
       if i == level_size - 1  // 3. the last in this level
         view.push(node.val)
+
       queue.extend(node.left.as_deref())  // 4.
       queue.extend(node.right.as_deref())
+
   view
 
 /// LeetCode 111 · Minimum Depth of Binary Tree.
@@ -96,12 +99,15 @@ pub fn right_side_view(root: &TreeNode?) -> Vec[i32]
 pub fn min_depth(root: &TreeNode?) -> usize
   let Some(root) = root else  // 1.
     return 0
+
   let mut queue = VecDeque.from([(root, 1)])  // 2.
   while let Some((node, depth)) = queue.pop_front()
     if node.left.is_none() and node.right.is_none()  // 3. the first leaf is the nearest
       return depth
+
     queue.extend(node.left.as_deref().map(child => (child, depth + 1)))  // 4.
     queue.extend(node.right.as_deref().map(child => (child, depth + 1)))
+
   unreachable("a tree that is not empty has a leaf")
 
 /// LeetCode 103 · Binary Tree Zigzag Level Order Traversal.
@@ -123,6 +129,7 @@ pub fn min_depth(root: &TreeNode?) -> usize
 pub fn zigzag_level_order(root: &TreeNode?) -> Vec[Vec[i32]]
   let Some(root) = root else  // 1.
     return Vec.new()
+
   let mut levels = Vec.new()
   let mut left_to_right = true
   let mut queue = VecDeque.from([root])
@@ -133,10 +140,13 @@ pub fn zigzag_level_order(root: &TreeNode?) -> Vec[Vec[i32]]
       row.push(node.val)
       queue.extend(node.left.as_deref())
       queue.extend(node.right.as_deref())
+
     if not left_to_right  // 3.
       row.reverse()
+
     levels.push(row)
     left_to_right = not left_to_right  // 4.
+
   levels
 
 /// LeetCode 637 · Average of Levels in Binary Tree.
@@ -156,6 +166,7 @@ pub fn zigzag_level_order(root: &TreeNode?) -> Vec[Vec[i32]]
 pub fn average_of_levels(root: &TreeNode?) -> Vec[f64]
   let Some(root) = root else  // 1.
     return Vec.new()
+
   let mut averages = Vec.new()
   let mut queue = VecDeque.from([root])
   while not queue.is_empty()
@@ -166,7 +177,9 @@ pub fn average_of_levels(root: &TreeNode?) -> Vec[f64]
       total += i64.from(node.val)  // 3.
       queue.extend(node.left.as_deref())
       queue.extend(node.right.as_deref())
+
     averages.push(total as f64 / level_size as f64)  // 4.
+
   averages
 
 @cfg(test)
@@ -183,6 +196,7 @@ test "right side view keeps the last node of each level"
     ("[1, 2, 3, 4]", vec(1, 3, 4)),
     ("[1, 2]", vec(1, 2)),
   ]
+
   for (text, expected) in cases
     assert_eq(right_side_view(tree(text).as_deref()), expected, "{text}")
 
@@ -195,6 +209,7 @@ test "min depth stops at the nearest leaf"
     ("[1, 2, 3, 4, 5]", 2),
     ("[1, null, 2, null, 3]", 3)
   ]
+
   for (text, expected) in cases
     assert_eq(min_depth(tree(text).as_deref()), expected, "{text}")
 
@@ -206,6 +221,7 @@ test "zigzag level order reverses every other row"
     ("[1, 2, 3, 4, null, null, 5]", vec(vec(1), vec(3, 2), vec(4, 5))),
     ("[1, 2, 3, 4, 5, 6, 7, 8]", vec(vec(1), vec(3, 2), vec(4, 5, 6, 7), vec(8))),
   ]
+
   for (text, expected) in cases
     assert_eq(zigzag_level_order(tree(text).as_deref()), expected, "{text}")
 
@@ -216,5 +232,6 @@ test "average of levels divides as floats"
     (EXAMPLE, vec(3.0, 14.5, 11.0)),
     ("[1, -1, 2]", vec(1.0, 0.5))
   ]
+
   for (text, expected) in cases
     assert_eq(average_of_levels(tree(text).as_deref()), expected, "{text}")

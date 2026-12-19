@@ -9,12 +9,16 @@ enum Never
 fn g3(n: Never)
   for _ in Data0 {}
     1
+
   if let _ = [1; Data0 {}] and true
     2
+
   while Data0 {} == Data0 {}
     3
+
   match Data0 {}
     _ -> 4
+
   match Data0 {} {}
 
 fn g4(ok: bool, n: Never) -> i32

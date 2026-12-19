@@ -32,6 +32,7 @@ fn retry<T>(times: u32, mut attempt: impl FnMut(u32) -> Tried<T>) -> Tried<T> {
             break;
         }
     }
+
     last
 }
 
@@ -42,6 +43,7 @@ fn main() {
         let address = format!("{user}@example.com");
         format!("sent a confirmation to {address}")
     });
+
     events.emit("signup", "ada");
 
     let answer = retry(3, |n| {
@@ -52,11 +54,13 @@ fn main() {
             Ok(n * 14)
         }
     });
+
     println!("{answer:?}");
 
     let worker = thread::spawn(move || {
         let total: u64 = (1..=1_000).sum();
         total
     });
+
     println!("worker: {}", worker.join().unwrap());
 }

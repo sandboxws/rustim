@@ -17,6 +17,7 @@ fn main()
     for a in 1..b
     if a * a + b * b == c * c
   )
+
   println("{triples:?}")
 
   println("{parse_all("90 85 77"):?}")

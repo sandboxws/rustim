@@ -28,9 +28,11 @@ fn parse_duration(text: &str) -> Result<u64, String> {
             }
         }
     }
+
     if !digits.is_empty() {
         return Err(format!("`{digits}` has no unit"));
     }
+
     Ok(total)
 }
 

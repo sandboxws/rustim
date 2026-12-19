@@ -5,12 +5,14 @@
 fn report(xs: &[i32])
   if xs.is_empty()
     println("nothing to report{return}")
+
   println("{xs.len()} items")
 
 fn countdown(mut n: u32)
   loop
     if n == 0
       println("liftoff{break}")
+
     print("{n} ")
     n -= 1
 
@@ -18,4 +20,5 @@ fn labels(xs: Vec[i32]) -> Vec[String]
   let mut out = Vec.new()
   for x in xs
     out.push(if x % 2 == 0 then f"#{x}" else f"{continue}")
+
   out

@@ -42,6 +42,7 @@ fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                 num.push(d);
                 chars.next();
             }
+
             tokens.push(Token::Num(
                 num.parse().map_err(|_| format!("bad number `{num}`"))?,
             ));
@@ -51,6 +52,7 @@ fn tokenize(src: &str) -> Result<Vec<Token>, String> {
             return Err(format!("unexpected `{c}`"));
         }
     }
+
     Ok(tokens)
 }
 
@@ -81,6 +83,7 @@ impl Parser {
             self.pos += 1;
             lhs = Expr::Bin(Box::new(lhs), op, Box::new(operand(self)?));
         }
+
         Ok(lhs)
     }
 
@@ -128,6 +131,7 @@ fn main() {
         "2 +",
         "2 ^ 3",
     ];
+
     for src in inputs {
         match calc(src) {
             Ok(value) => {

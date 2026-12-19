@@ -24,6 +24,7 @@ struct Inventory[a]
     let have = self.stock.get_mut(item).ok_or(StockError.Unknown)?
     if *have < qty
       return Err(StockError.Short { have: *have, want: qty })
+
     *have -= qty
     Ok(*have)
 

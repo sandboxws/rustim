@@ -46,6 +46,7 @@ test "last in, first out, and peek leaves the top in place"
   let mut stack = Stack.new()
   for value in [3, 1, 3, -2]
     stack.push(value)
+
   assert_eq(stack.len(), 4)
   assert(not stack.is_empty())
   assert_eq(stack.peek(), Some(&-2))
@@ -68,6 +69,7 @@ test "values move in and out, and stacks are independent"
   assert_eq(first.pop(), Some(None))
   let Some(Some(top)) = first.peek() else
     panic("the payload is on top")
+
   assert_eq(top.as_ptr(), address, "the same String, not a copy")
   assert(second.is_empty())
 

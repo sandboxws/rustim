@@ -6,10 +6,12 @@ fn sum_of_indexes(xs: Vec[i32]) -> usize
   let mut total = 0
   for i in 0..vec(x for x in xs if x > 0).len()
     total += i
+
   total
 
 fn last_index(xs: Vec[i32]) -> usize
   let mut last = 0
   for i in 1..=vec(x for x in xs if x > 0).len()
     last = i
+
   last

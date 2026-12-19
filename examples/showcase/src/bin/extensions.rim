@@ -13,6 +13,7 @@ trait Tally[T: Ord] for [T]
     let mut counts = BTreeMap.new()
     for item in self
       *counts.entry(item).or_default() += 1
+
     counts
 
 trait Human for Duration

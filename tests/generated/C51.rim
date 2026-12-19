@@ -9,22 +9,32 @@ fn pick(flag: bool)
     true ->
       rust
         unsafe { count() } // the count
+
       ()
+
     false -> ()
+
   let called = do
     rust
       let n = 2;
       n * 3
+
     ()
+
   let looped = do
     rust
       'outer: loop { break 'outer 1 }
+
     ()
+
   let declared = do
     rust
       fn helper() -> i32 { 1 }
+
     ()
+
   let stated = do
     rust
       let n = 1;
+
     ()

@@ -15,8 +15,10 @@ fn f(p: Point) -> i32
 fn g(p: Point)
   while () => Point { x: 1, y: 2 } == p
     break
+
   match () => Point { x: 1, y: 2 }
     f -> f()
+
   for f in () => Point { x: 1, y: 2 }
     f()
 

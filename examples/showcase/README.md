@@ -36,7 +36,7 @@ is as rustfmt lays it out, with the same comments.
 | `interop` | a `rust` block, and a `.rs` module that calls back into Rustim | 16 | 19 |
 | `calculator` | a tokenizer, a parser that knows precedence, and an evaluator | 78 | 128 |
 
-Every line is 80 columns or less, and every file but `calculator` is 44
+Every line is 80 columns or less, and every file but `calculator` is 48
 lines or less, so a file fits one picture. The highlighting of
 [editors/vscode](../../editors/vscode) or the tree-sitter grammar makes
 them read as they should.

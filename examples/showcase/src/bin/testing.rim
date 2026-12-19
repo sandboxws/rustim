@@ -12,9 +12,12 @@ fn parse_duration(text: &str) -> u64 ! String
         let n: u64 = digits.parse().map_err(_ => f"no number before `{c}`")?
         total += n * if c == 'h' then 3600 else if c == 'm' then 60 else 1
         digits.clear()
+
       other -> return Err(f"unknown unit `{other}`")
+
   if not digits.is_empty()
     return Err(f"`{digits}` has no unit")
+
   Ok(total)
 
 fn main()

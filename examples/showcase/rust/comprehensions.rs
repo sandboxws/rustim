@@ -32,6 +32,7 @@ fn main() {
         }
         out
     };
+
     println!("{triples:?}");
 
     println!("{:?}", parse_all("90 85 77"));

@@ -31,11 +31,13 @@ fn tokenize(src: &str) -> Vec[Token] ! String
       while let Some(&d) = chars.peek() and (d.is_ascii_digit() or d == '.')
         num.push(d)
         chars.next()
+
       tokens.push(Token.Num(num.parse().map_err(_ => f"bad number `{num}`")?))
     else if "+-*/()".contains(c)
       tokens.push(Token.Sym(c))
     else if not c.is_whitespace()
       return Err(f"unexpected `{c}`")
+
   Ok(tokens)
 
 type Parsed = Expr ! String
@@ -57,6 +59,7 @@ struct Parser
     while let Some(Token.Sym(op)) = self.peek() and ops.contains(op)
       self.pos += 1
       lhs = Expr.Bin(Box.new(lhs), op, Box.new(operand(self)?))
+
     Ok(lhs)
 
   fn sum(mut self) -> Parsed = self.chain("+-", Parser.product)
@@ -70,6 +73,7 @@ struct Parser
         match self.next()
           Some(Token.Sym(')')) -> Ok(inner)
           _ -> Err("expected `)`".to_string())
+
       Some(Token.Sym(c)) -> Err(f"unexpected `{c}`")
       None -> Err("unexpected end".to_string())
 
@@ -85,6 +89,7 @@ fn main()
     "1 + 2 * 3", "(1 + 2) * 3", "1.5 * 4 - 0.5",
     "1 / (2 - 2)", "2 +", "2 ^ 3",
   ]
+
   for src in inputs
     match calc(src)
       Ok(value) -> println("{src:<14} = {value}")

@@ -21,6 +21,7 @@ fn structures()
   let mut stack = Stack.new()
   for word in ["first", "second", "third"]
     stack.push(word)
+
   println("  peek         {:?}", stack.peek())
   println("  pop order    {:?}", vec(stack.pop().unwrap() for _ in 0..stack.len()))
 
@@ -44,6 +45,7 @@ fn structures()
   let mut dsu = Dsu.new(6)
   for (a, b) in [(0, 1), (1, 2), (3, 4)]
     dsu.union(a, b)
+
   println("  groups       {}", dsu.count)
   println("  0 and 2      {}", dsu.connected(0, 2))
   println("  0 and 3      {}", dsu.connected(0, 3))
@@ -66,6 +68,7 @@ fn structures()
     cache.get(&"fourth"),
     cache.len()
   )
+
   let now = Rc.new(Cell.new(0.0))
   let clock = now.clone()
   let expiring = LruCache.with_timer(2, Some(5.0), move () => clock.get()).unwrap()
@@ -124,6 +127,7 @@ fn trees()
   match graphs.shortest_path(&graph, 0, 4)
     Some(edges) -> println("  0 -> 4       {edges} edges")
     None -> println("  0 -> 4       no path")
+
   println("  components   {}", graphs.count_components(&graph))
 
   println("practice_graphs")
@@ -134,6 +138,7 @@ fn trees()
     "  01 matrix    {:?}",
     practice_graphs.update_matrix(&[vec(0, 0, 0), vec(0, 1, 0), vec(1, 1, 1)])
   )
+
   let grid = [vec(0, 0, 0), vec(1, 1, 0), vec(1, 1, 0)]
   match practice_graphs.shortest_path_binary_matrix(&grid)
     Some(cells) -> println("  shortest     {cells} cells")

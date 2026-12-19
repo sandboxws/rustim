@@ -69,6 +69,7 @@ use crate.trees.helpers.{Tree, TreeNode}
 pub fn max_depth(root: &TreeNode?) -> usize
   let Some(node) = root else  // 1.
     return 0
+
   let left = max_depth(node.left.as_deref())  // 2.
   let right = max_depth(node.right.as_deref())
   1 + left.max(right)  // 3.
@@ -100,6 +101,7 @@ pub fn max_depth(root: &TreeNode?) -> usize
 pub fn invert_tree(root: &mut Tree)
   let Some(node) = root else  // 1.
     return
+
   std.mem.swap(&mut node.left, &mut node.right)  // 2. Python's `a, b = b, a`
   invert_tree(&mut node.left)  // 3.
   invert_tree(&mut node.right)
@@ -136,6 +138,7 @@ pub fn is_same_tree(p: &TreeNode?, q: &TreeNode?) -> bool
       p.val == q.val  // 2.
         and is_same_tree(p.left.as_deref(), q.left.as_deref())  // 3.
         and is_same_tree(p.right.as_deref(), q.right.as_deref())
+
     _ -> false
 
 /// LeetCode 572 · Subtree of Another Tree.
@@ -168,8 +171,10 @@ pub fn is_same_tree(p: &TreeNode?, q: &TreeNode?) -> bool
 pub fn is_subtree(root: &TreeNode?, sub: &TreeNode?) -> bool
   if is_same_tree(root, sub)  // 1.
     return true
+
   let Some(node) = root else  // 2.
     return false
+
   is_subtree(node.left.as_deref(), sub) or is_subtree(node.right.as_deref(), sub)  // 3.
 
 /// LeetCode 112 · Path Sum.
@@ -202,9 +207,11 @@ pub fn is_subtree(root: &TreeNode?, sub: &TreeNode?) -> bool
 pub fn has_path_sum(root: &TreeNode?, target: i32) -> bool
   let Some(node) = root else  // 1.
     return false
+
   let remaining = target - node.val  // 2.
   if node.left.is_none() and node.right.is_none()  // 3. a leaf ends the path
     return remaining == 0
+
   // 4. `or` skips the right subtree once the left one succeeds.
   has_path_sum(node.left.as_deref(), remaining) or has_path_sum(node.right.as_deref(), remaining)
 
@@ -244,10 +251,12 @@ pub fn path_sum_ii(root: &TreeNode?, target: i32) -> Vec[Vec[i32]]
   fn walk(node: &TreeNode?, remaining: i32, path: &mut Vec[i32], paths: &mut Vec[Vec[i32]])
     let Some(node) = node else
       return
+
     path.push(node.val)  // 1. choose
     let remaining = remaining - node.val
     if node.left.is_none() and node.right.is_none() and remaining == 0
       paths.push(path.clone())  // 2. a copy: `path` keeps changing
+
     walk(node.left.as_deref(), remaining, path, paths)  // 3. explore
     walk(node.right.as_deref(), remaining, path, paths)
     path.pop()  // 4. undo
@@ -290,6 +299,7 @@ pub fn diameter(root: &TreeNode?) -> usize
   fn height(node: &TreeNode?, best: &mut usize) -> usize
     let Some(node) = node else  // 1.
       return 0
+
     let left = height(node.left.as_deref(), best)  // 2.
     let right = height(node.right.as_deref(), best)
     *best = (*best).max(left + right)  // 3. the path that turns here
@@ -338,9 +348,11 @@ pub fn is_valid_bst(root: &TreeNode?) -> bool
   fn valid(node: &TreeNode?, low: i64, high: i64) -> bool
     let Some(node) = node else  // 2.
       return true
+
     let val = i64.from(node.val)
     if not (low < val and val < high)  // 3.
       return false
+
     // 4. Left children must stay below val, right children above it.
     valid(node.left.as_deref(), low, val) and valid(node.right.as_deref(), val, high)
 
@@ -383,10 +395,12 @@ pub fn kth_smallest(root: &TreeNode?, k: usize) -> i32?
     while let Some(node) = current
       stack.push(node)
       current = node.left.as_deref()
+
     let node = stack.pop()?  // every node is counted, and k was not reached
     count += 1  // 2.
     if count == k  // 3. stop early: no need to visit the rest
       return Some(node.val)
+
     current = node.right.as_deref()
 
 /// LeetCode 236 · Lowest Common Ancestor of a Binary Tree.
@@ -423,10 +437,12 @@ pub fn lowest_common_ancestor[a](root: &a TreeNode?, p: &TreeNode, q: &TreeNode)
   let node = root?  // 1.
   if std.ptr.eq(node, p) or std.ptr.eq(node, q)
     return Some(node)
+
   let left = lowest_common_ancestor(node.left.as_deref(), p, q)  // 2.
   let right = lowest_common_ancestor(node.right.as_deref(), p, q)
   if left.is_some() and right.is_some()  // 3. one on each side
     return Some(node)
+
   left.or(right)  // 4.
 
 /// LeetCode 235 · Lowest Common Ancestor of a Binary Search Tree.
@@ -467,6 +483,7 @@ pub fn lowest_common_ancestor_bst[a](root: &a TreeNode?, p: &TreeNode, q: &TreeN
       node = current.right.as_deref()
     else  // 4. the split point
       return Some(current)
+
   None
 
 @cfg(test)
@@ -479,8 +496,10 @@ fn find(root: &TreeNode?, val: i32) -> &TreeNode
   while let Some(node) = stack.pop()
     if node.val == val
       return node
+
     stack.extend(node.right.as_deref())
     stack.extend(node.left.as_deref())
+
   panic("no node holds {val}")
 
 test "max depth counts the nodes of the longest path"
@@ -497,6 +516,7 @@ test "invert tree mirrors in place"
     invert_tree(&mut root)
     before.reverse()
     assert_eq(crate.trees.dfs.inorder(root.as_deref()), before, "{text}")
+
   let mut root = tree("[4, 2, 7, 1, 3]")
   invert_tree(&mut root)
   assert_eq(crate.trees.dfs.preorder(root.as_deref()), vec(4, 7, 2, 3, 1))
@@ -513,6 +533,7 @@ test "has path sum needs a path that ends at a leaf"
     ("[-2, null, -3]", -5, true),
     ("[1, -2, 3]", -1, true),
   ]
+
   for (text, target, expected) in cases
     assert_eq(has_path_sum(tree(text).as_deref(), target), expected, "{text} {target}")
 
@@ -524,6 +545,7 @@ test "diameter counts the edges of the longest path"
     ("[1, 2, 3, 4, 5]", 3),
     ("[1, 2, null, 3, 4, 5, null, null, 6]", 4)
   ]
+
   for (text, expected) in cases
     assert_eq(diameter(tree(text).as_deref()), expected, "{text}")
 
@@ -537,6 +559,7 @@ test "is valid bst holds every node to its bounds"
     ("[2, null, 2]", false),
     ("[-2147483648, null, 2147483647]", true),
   ]
+
   for (text, expected) in cases
     assert_eq(is_valid_bst(tree(text).as_deref()), expected, "{text}")
 
@@ -562,6 +585,7 @@ test "is same tree compares shapes and values"
     ("[1, 2, 1]", "[1, 1, 2]", false),
     ("[0, null, 0]", "[0, null, 0]", true),
   ]
+
   for (first, second, expected) in cases
     assert_eq(
       is_same_tree(tree(first).as_deref(), tree(second).as_deref()),
@@ -578,6 +602,7 @@ test "is subtree matches down to the leaves"
     ("[1, 2, 3]", "[2, 3]", false),
     ("[]", "[1]", false),
   ]
+
   for (text, sub, expected) in cases
     assert_eq(is_subtree(tree(text).as_deref(), tree(sub).as_deref()), expected, "{text} {sub}")
 
@@ -594,6 +619,7 @@ test "path sum ii finds every path"
     ("[-2, null, -3]", -5, vec(vec(-2, -3))),
     ("[1, 2, 2]", 3, vec(vec(1, 2), vec(1, 2))),
   ]
+
   for (text, target, expected) in cases
     assert_eq(path_sum_ii(tree(text).as_deref(), target), expected, "{text} {target}")
 
@@ -604,6 +630,7 @@ test "kth smallest counts from 1"
     ("[5, 3, 6, 2, 4, null, null, 1]", 3, 3),
     ("[5, 3, 6, 2, 4, null, null, 1]", 6, 6),
   ]
+
   for (text, k, expected) in cases
     assert_eq(kth_smallest(tree(text).as_deref(), k), Some(expected), "{text} {k}")
 

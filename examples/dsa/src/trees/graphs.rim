@@ -61,6 +61,7 @@ pub fn build_graph(n: usize, edges: &[(usize, usize)]) -> Vec[Vec[usize]]
   for &(a, b) in edges
     graph[a].push(b)  // undirected: store the edge from both ends
     graph[b].push(a)
+
   graph
 
 /// Return the nodes reachable from `start` in recursive DFS order.
@@ -103,11 +104,13 @@ pub fn dfs_iterative(graph: &[Vec[usize]], start: usize) -> Vec[usize]
   while let Some(node) = stack.pop()
     if visited[node]  // 2. pushed twice; the first pop already ran
       continue
+
     visited[node] = true  // 3.
     order.push(node)
     for &neighbor in graph[node].iter().rev()  // 4.
       if not visited[neighbor]
         stack.push(neighbor)
+
   order
 
 /// Return the nodes reachable from `start` in BFS order.
@@ -132,6 +135,7 @@ pub fn bfs(graph: &[Vec[usize]], start: usize) -> Vec[usize]
       if not visited[neighbor]  // 3. mark on queue, not on pop
         visited[neighbor] = true
         queue.push_back(neighbor)
+
   order
 
 /// Return the fewest edges from `start` to `target`, or `None` if it cannot
@@ -155,10 +159,12 @@ pub fn shortest_path(graph: &[Vec[usize]], start: usize, target: usize) -> usize
   while let Some((node, steps)) = queue.pop_front()
     if node == target  // 3. this also covers start == target
       return Some(steps)
+
     for &neighbor in &graph[node]
       if distance[neighbor].is_none()  // 2.
         distance[neighbor] = Some(steps + 1)
         queue.push_back((neighbor, steps + 1))
+
   None
 
 /// Return the number of connected components.
@@ -179,6 +185,7 @@ pub fn count_components(graph: &[Vec[usize]]) -> usize
   for node in 0..graph.len()
     if visited[node]  // 1.
       continue
+
     components += 1  // 2.
     visited[node] = true  // 3. walk the whole component
     let mut stack = vec(node)
@@ -187,6 +194,7 @@ pub fn count_components(graph: &[Vec[usize]]) -> usize
         if not visited[neighbor]
           visited[neighbor] = true
           stack.push(neighbor)
+
   components
 
 test "build graph gives every node an entry"
@@ -225,6 +233,7 @@ test "shortest path counts edges"
     (0, 5, None),
     (5, 6, Some(1))
   ]
+
   for (start, target, expected) in cases
     assert_eq(shortest_path(&graph, start, target), expected, "{start} -> {target}")
 
@@ -236,6 +245,7 @@ test "count components counts isolated nodes too"
     (0, vec(), 0),
     (4, vec((0, 1), (2, 3)), 2)
   ]
+
   for (n, edges, expected) in cases
     assert_eq(count_components(&build_graph(n, &edges)), expected, "{n} {edges:?}")
 

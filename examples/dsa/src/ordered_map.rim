@@ -76,6 +76,7 @@ impl[K: Hash + Eq + Clone, V] OrderedMap[K, V]
     if let Some(&at) = self.index.get(&key)
       self.entries[at].value = value
       return
+
     let at = self.entries.len()
     self.index.insert(key.clone(), at)
     self.entries.push(Entry { key, value, prev: None, next: None })
@@ -111,12 +112,15 @@ impl[K: Hash + Eq + Clone, V] OrderedMap[K, V]
     if at < self.entries.len()  // 3.
       if let Some(index) = self.index.get_mut(&self.entries[at].key)
         *index = at
+
       match self.entries[at].prev
         Some(prev) -> self.entries[prev].next = Some(at)
         None -> self.first = Some(at)
+
       match self.entries[at].next
         Some(next) -> self.entries[next].prev = Some(at)
         None -> self.last = Some(at)
+
     (entry.key, entry.value)
 
   /// Join the neighbours of the entry at `at` to each other; its own links
@@ -126,6 +130,7 @@ impl[K: Hash + Eq + Clone, V] OrderedMap[K, V]
     match prev
       Some(prev) -> self.entries[prev].next = next
       None -> self.first = next
+
     match next
       Some(next) -> self.entries[next].prev = prev
       None -> self.last = prev
@@ -137,6 +142,7 @@ impl[K: Hash + Eq + Clone, V] OrderedMap[K, V]
     match self.last
       Some(last) -> self.entries[last].next = Some(at)
       None -> self.first = Some(at)
+
     self.last = Some(at)
 
 impl[K: Hash + Eq + Clone, V] Default for OrderedMap[K, V]
@@ -146,6 +152,7 @@ test "keys keep the order they first went in"
   let mut map = OrderedMap.new()
   for (key, value) in [("a", 1), ("b", 2), ("c", 3)]
     map.insert(key, value)
+
   map.insert("a", 10)
   assert_eq(vec(*key for key in map.keys()), ["a", "b", "c"])
   assert_eq(map.get(&"a"), Some(&10))
@@ -157,6 +164,7 @@ test "move to end, pop first and remove keep the links whole"
   let mut map = OrderedMap.new()
   for key in 0..5
     map.insert(key, key * 10)
+
   map.move_to_end(&1)
   map.move_to_end(&9)
   assert_eq(Vec.from_iter(map.keys().copied()), [0, 2, 3, 4, 1])
@@ -184,12 +192,15 @@ test "a mix of operations matches a list of pairs"
         match at
           Some(at) -> model[at].1 = step
           None -> model.push((key, step))
+
       1 ->
         map.move_to_end(&key)
         if let Some(at) = at
           let entry = model.remove(at)
           model.push(entry)
+
       2 -> assert_eq(map.remove(&key), at.map(at => model.remove(at).1))
       _ -> assert_eq(map.pop_first(), if model.is_empty() then None else Some(model.remove(0)))
+
     assert_eq(vec((*key, *map.get(key).unwrap()) for key in map.keys()), model)
     assert_eq(map.first(), model.first().map(entry => (&entry.0, &entry.1)))

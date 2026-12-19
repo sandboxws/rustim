@@ -12,7 +12,9 @@ fn main()
       s.spawn(move () => chunk.iter().map(.len()).sum[usize]())
       for chunk in words.chunks(2)
     )
+
     vec(h.join().unwrap() for h in handles)
+
   println("letters per pair of words: {letters:?}")
 
   // Workers send their results over a channel.
@@ -22,6 +24,7 @@ fn main()
     thread.spawn move () =>
       let total = (n * id for n in 1..=10).sum[u32]()
       tx.send((id, total)).unwrap()
+
   drop(tx)
 
   let mut results = vec(r for r in rx)

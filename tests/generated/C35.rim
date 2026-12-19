@@ -13,5 +13,6 @@ fn f() = ()
 mod m1
   @!allow(unused)
   //! The module.
+
   test "second"
     assert(true)

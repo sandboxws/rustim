@@ -127,6 +127,7 @@ fn collatz(start: u64) -> u32
   while n != 1
     n = if n % 2 == 0 then n / 2 else 3 * n + 1
     steps += 1
+
   steps
 
 fn find_pair(grid: &Grid, target: u8) -> (usize, usize)?
@@ -136,6 +137,7 @@ fn find_pair(grid: &Grid, target: u8) -> (usize, usize)?
       if *cell == target
         found = Some((r, c))
         break rows
+
   found
 
 fn drain(stack: &mut Vec[i32]) -> i32
@@ -143,7 +145,9 @@ fn drain(stack: &mut Vec[i32]) -> i32
   while let Some(top) = stack.pop()
     if top < 0
       continue
+
     total += top
+
   total
 
 fn slices(items: &[i32]) -> String
@@ -188,8 +192,10 @@ fn threads() -> u32
       *guard += i
     )
   ).collect()
+
   for h in handles
     h.join().unwrap()
+
   *counter.lock().unwrap()
 
 // ---- unsafe and raw pointers ----
@@ -214,11 +220,14 @@ fn scopes(m: &Mutex[Vec[i32]]) -> usize
   do
     let mut guard = m.lock().unwrap()
     guard.push(1)
+
   let first = found: loop
     for x in m.lock().unwrap().iter()
       if *x > 0
         break found *x
+
     break 0
+
   first as usize + m.lock().unwrap().len()
 
 // ---- macro definitions, unions, safe foreign functions ----
@@ -239,6 +248,7 @@ unsafe extern "C"
 fn newer() -> String
   @allow(unused_variables)
   let unused = 0
+
   let add = (a: i32, b: i32) -> i32 => a + b
   let size = const std.mem.size_of[u64]()
   let bits = Bits { float: 1.0 }
@@ -246,12 +256,15 @@ fn newer() -> String
   let grade = found: do
     if int > 10
       break found "big"
+
     "small"
+
   // A `match` can open its block inside the call's parentheses.
   let parsed: i32 ! std.num.ParseIntError = Ok(match "7".parse[i32]()
     Ok(n) -> square!(n)
     Err(e) -> return f"{e}"
   )
+
   f"{add(1, 2)} {size} {int:#x} {grade} {parsed:?} {labs(-4)}"
 
 // ---- async (defined but not run: std has no executor) ----
@@ -259,6 +272,7 @@ fn newer() -> String
 async fn fetch(id: u32) -> String ! String
   if id == 0
     return Err("no such id".to_string())
+
   Ok(f"item {id}")
 
 async fn fetch_both() -> (String, String) ! String
@@ -314,6 +328,7 @@ fn parse_kv(line: &str) -> (&str, i32)?
 
   let Some((key, value)) = line.split_once('=') else
     return None
+
   let value = clean(value)
   if let Ok(n) = value.parse[i32]() and n >= 0
     Some((clean(key), n))
@@ -345,6 +360,7 @@ fn main()
     lhs: Box.new(Expr.Num(6.0)),
     rhs: Box.new(Expr.Neg(Box.new(Expr.Num(-7.0)))),
   }
+
   println("{e.eval():?}")
   let bad = Expr.Bin { op: '/', lhs: Box.new(Expr.Num(1.0)), rhs: Box.new(Expr.Num(0.0)) }
   println("{bad.eval():?}")

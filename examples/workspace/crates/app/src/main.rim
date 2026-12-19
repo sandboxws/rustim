@@ -10,9 +10,11 @@ fn main()
     Shape.Rect { width: 2.0, height: 4.5 },
     Shape.Circle { radius: 0.25 },
   )
+
   print("{HEADING}")
   for shape in &all
     println("  {shape.name()}: {round_to(shape.area(), 2)}")
+
   if let Some(biggest) = largest(&all)
     println("largest: {biggest.name()}")
 

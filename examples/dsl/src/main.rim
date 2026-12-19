@@ -50,6 +50,7 @@ struct Router
     for (pattern, handler) in &self.routes
       if let Some(params) = match_route(pattern, path)
         return handler(&Request { path: path.to_string(), params })
+
     Err(f"no route for {path}")
 
 // `/users/:id` against `/users/7` gives `{id: 7}`.
@@ -58,8 +59,10 @@ fn match_route(pattern: &str, path: &str) -> HashMap[String, String]?
   let parts = path.split('/').collect[Vec[_]]()
   let fits = names.len() == parts.len()
     and names.iter().zip(&parts).all(((n, p)) => n.starts_with(':') or n == p)
+
   if not fits
     return None
+
   Some(HashMap.from_iter(
     (&n[1..], p) |> owned
     for (n, p) in names.iter().zip(parts)
@@ -109,6 +112,7 @@ fn main() -> () ! String
     let id = req.param("id")?.parse[u64]().map_err(.to_string())?
     let found = directory.iter().find(.id == id).ok_or(f"no user {id}")?
     Ok(f"{found.name}, {found.age}")
+
   app.get("/hello/:name") req => Ok(req.param("name")?.shout())
   app.get("/health") _req => "ok".to_string() |> Ok
 
@@ -126,6 +130,7 @@ fn main() -> () ! String
     (t, tagged.iter().filter(.1 == t).count())
     for t in ["admin", "ops"]
   )
+
   println("{adults:?} {years} {tagged:?} admin={by_tag["admin"]} ops={by_tag["ops"]}")
 
   // `?` inside the eager form leaves `main`, as it would in a loop.

@@ -63,12 +63,14 @@ use crate.trees.helpers.TreeNode
 pub fn bfs(root: &TreeNode?) -> Vec[i32]
   let Some(root) = root else  // 1.
     return Vec.new()
+
   let mut result = Vec.new()
   let mut queue = VecDeque.from([root])  // 2.
   while let Some(node) = queue.pop_front()  // 3. FIFO: oldest first, so shallower first
     result.push(node.val)
     queue.extend(node.left.as_deref())
     queue.extend(node.right.as_deref())
+
   result
 
 /// Return one list of values per level (LeetCode 102).
@@ -83,6 +85,7 @@ pub fn bfs(root: &TreeNode?) -> Vec[i32]
 pub fn level_order(root: &TreeNode?) -> Vec[Vec[i32]]
   let Some(root) = root else  // 1.
     return Vec.new()
+
   let mut levels = Vec.new()
   let mut queue = VecDeque.from([root])
   while not queue.is_empty()
@@ -93,7 +96,9 @@ pub fn level_order(root: &TreeNode?) -> Vec[Vec[i32]]
       row.push(node.val)
       queue.extend(node.left.as_deref())
       queue.extend(node.right.as_deref())
+
     levels.push(row)  // 4.
+
   levels
 
 test "bfs and level order"
@@ -105,6 +110,7 @@ test "bfs and level order"
     ("[1, 2, 3, 4, 5, 6, 7]", Vec.from_iter(1..8), vec(vec(1), vec(2, 3), vec(4, 5, 6, 7))),
     ("[0, 0, null, 0]", vec(0, 0, 0), vec(vec(0), vec(0), vec(0))),
   ]
+
   for (text, flat, levels) in cases
     let tree = crate.trees.helpers.parse_tree(text)
     assert_eq(bfs(tree.as_deref()), flat, "{text}")

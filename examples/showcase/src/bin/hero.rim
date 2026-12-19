@@ -12,9 +12,12 @@ struct Config[a]
       let line = line.trim()
       if line.is_empty() or line.starts_with('#')
         continue
+
       let Some((key, value)) = line.split_once('=') else
         return Err(f"line {n + 1}: expected `key = value`")
+
       entries.insert(key.trim(), value.trim())
+
     Ok(Config { entries })
 
   fn get(self, key: &str) -> &a str?
@@ -28,6 +31,7 @@ struct Config[a]
     fn fmt(self, f: &mut fmt.Formatter) -> fmt.Result
       for (key, value) in &self.entries
         writeln(f, "{key:>5} = {value}")?
+
       Ok(())
 
 fn main() -> () ! String

@@ -32,10 +32,13 @@ fn formatting(name: &str, n: usize, v: Vec[u8]) -> String
   let empty: Vec[u8] = vec()
   if n > 100
     panic("too many: {v.len()}")
+
   if n > 50
     todo()
+
   if n > 25
     unreachable("n = {n}")
+
   s + &t
 
 // A function defined in this file wins over the builtin of the same name.
@@ -58,6 +61,7 @@ fn third_party(x: u32, items: Vec[u32]) -> u32
   tokio.select!
     v = async { 1 } => v,
     else => 0,
+
   let same = matches(x, 1 | 2 | 3)
   let big = matches(items.first(), Some(n) if *n > 10)
   let w = stringify!(x + 1)
@@ -78,14 +82,17 @@ lazy_static.lazy_static!
 
 fn inline_raw() -> u8
   let a = 1
+
   rust
     let b: u8 = { a + 1 };
+
   b
 
 // A macro defined inside a function is an item there: no `;` after it.
 fn local_macro() -> u8
   macro_rules! two
     () => { 2 };
+
   two!()
 
 // A macro that stands for a type takes its tokens in braces.

@@ -16,6 +16,7 @@ fn main() {
             }
             out
         };
+
         {
             let iter2 = IntoIterator::into_iter(handles);
             let mut out = Vec::with_capacity(iter2.size_hint().0);
@@ -25,6 +26,7 @@ fn main() {
             out
         }
     });
+
     println!("letters per pair of words: {letters:?}");
 
     // Workers send their results over a channel.
@@ -36,6 +38,7 @@ fn main() {
             tx.send((id, total)).unwrap()
         });
     }
+
     drop(tx);
 
     let mut results = {

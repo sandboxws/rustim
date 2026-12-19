@@ -23,6 +23,7 @@ fn retry[T](times: u32, mut attempt: impl FnMut(u32) -> Tried[T]) -> Tried[T]
     last = attempt(n)
     if last.is_ok()
       break
+
   last
 
 fn main()
@@ -31,14 +32,17 @@ fn main()
   events.on("signup") user =>
     let address = f"{user}@example.com"
     f"sent a confirmation to {address}"
+
   events.emit("signup", "ada")
 
   let answer = retry(3) n =>
     println("attempt {n}")
     if n < 3 then Err(f"attempt {n} failed") else Ok(n * 14)
+
   println("{answer:?}")
 
   let worker = thread.spawn move () =>
     let total: u64 = (1..=1_000).sum()
     total
+
   println("worker: {worker.join().unwrap()}")
